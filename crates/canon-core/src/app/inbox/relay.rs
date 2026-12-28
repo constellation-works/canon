@@ -1,7 +1,5 @@
 //! The scribe relay's local list and pickup spool.
 
-use super::scribe::{AUTHOR, Listing, TAG};
-use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeSet;
@@ -9,6 +7,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
+
+use super::scribe::{AUTHOR, Listing, TAG};
+use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 
 const FORMAT: u64 = 1;
 

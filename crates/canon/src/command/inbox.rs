@@ -2,20 +2,21 @@
 //! handler maps its arguments to the `inbox` app's `Command`, calls
 //! `app::inbox::exec`, and turns the `Outcome` into a payload (STD-02 R2).
 
-use super::change::{input, written};
-use crate::error::usage_error;
-use crate::output::{
-    InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxItem, InboxLinked,
-    InboxListPayload, InboxSkipped, InboxUnnoted, Output, Payload,
-};
 use canon_core::app::inbox::{self, Filter, Imported, Listed, Outcome, Resolution, Scribe};
-use canon_core::contract::{ItemId, Kind, StateName};
+use canon_core::contract::{ItemId, Kind, StateName, WireItem};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::{Args, Subcommand, ValueEnum};
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::PathBuf;
+
+use super::change::{input, written};
+use crate::error::usage_error;
+use crate::output::{
+    InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxLinked, InboxListPayload,
+    InboxSkipped, InboxUnnoted, Output, Payload,
+};
 
 pub(super) const INBOX_EXAMPLES: &str = "\
 Examples:
@@ -109,8 +110,7 @@ pub(crate) struct InboxListArgs {
     #[arg(long, value_name = "KIND")]
     #[serde(default)]
     pub(crate) kind: Option<String>,
-    /// Only this state: open, drafted, applied, rejected or covered
-    /// [default: open and drafted]
+    /// open, drafted, applied, rejected or covered [default: open and drafted]
     #[arg(long, value_name = "STATE")]
     #[serde(default)]
     pub(crate) state: Option<String>,
@@ -124,7 +124,7 @@ pub(crate) struct InboxListArgs {
     pub(crate) canon: Option<String>,
     /// The directory whose canon.toml names the canon
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
 }
 
@@ -169,8 +169,7 @@ pub(crate) struct InboxResolveArgs {
     /// The item's id
     #[arg(value_name = "ID")]
     pub(crate) id: String,
-    /// The drafted change landed as this version: STD-nn@version
-    /// [default: none; one outcome required]
+    /// Applied as this STD-nn@version [default: none; one outcome required]
     #[arg(long, value_name = "STD-nn@v")]
     #[serde(default)]
     pub(crate) applied: Option<String>,
@@ -198,17 +197,23 @@ enum ScribeSource {
 #[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct InboxImportArgs {
     /// Where the entries come from: scribe [default: none; required]
-    #[arg(long, value_name = "SOURCE", value_parser = ["scribe"], required = true)]
+    #[arg(
+        long,
+        value_name = "SOURCE",
+        value_parser = ["scribe"],
+        required = true,
+        hide_possible_values = true
+    )]
     pub(crate) from: String,
     /// File them for this canon [default: the one DIR names]
     #[arg(long, value_name = "NAME")]
     #[serde(default)]
     pub(crate) canon: Option<String>,
-    /// Read scribe directly or through a local relay spool [default: cli]
+    /// How to read scribe [default: cli]
     #[arg(long, value_enum, value_name = "SOURCE")]
     #[serde(skip)]
     scribe_source: Option<ScribeSource>,
-    /// For cli, the program, found on PATH unless a path [default: scribe]
+    /// For cli, the program to run [default: scribe]
     #[arg(
         long,
         value_name = "PROGRAM",
@@ -218,8 +223,7 @@ pub(crate) struct InboxImportArgs {
     // Not a tool input: an MCP client never names a program canon runs.
     #[serde(skip, default = "scribe")]
     pub(crate) scribe_program: String,
-    /// Relay spool (required for relay) or scribe store
-    /// [default: for cli, $SCRIBE_ROOT else ~/.scribe]
+    /// Spool or store [default: for cli, $SCRIBE_ROOT else ~/.scribe]
     #[arg(long, value_name = "DIR")]
     // Not a tool input: a client could point it at a store it wrote, and
     // its entries would be filed as the owner's words.
@@ -227,18 +231,13 @@ pub(crate) struct InboxImportArgs {
     pub(crate) scribe_root: Option<PathBuf>,
     /// The directory whose canon.toml names the canon
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
 }
 
 /// The default scribe program.
 fn scribe() -> String {
     String::from("scribe")
-}
-
-/// The default directory: the one the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run one `inbox` verb through the `inbox` app against `runtime` for
@@ -347,7 +346,7 @@ pub(super) fn output(outcome: Outcome) -> Output {
         }) => {
             let payload = InboxListPayload {
                 canon,
-                items: items.iter().map(InboxItem::from).collect(),
+                items: items.iter().map(WireItem::from).collect(),
                 bad: bad.iter().map(InboxBad::from).collect(),
             };
             let mut warnings: Vec<String> = payload
@@ -368,10 +367,10 @@ pub(super) fn output(outcome: Outcome) -> Output {
             output.notice = notice;
             output
         }
-        Outcome::Shown(item) => Output::new(Payload::Item(InboxItem::from(&item))),
+        Outcome::Shown(item) => Output::new(Payload::Item(WireItem::from(&item))),
         Outcome::Changed { item, path } => {
-            let payload = InboxItem::from(&item);
-            let done = match payload.state {
+            let payload = WireItem::from(&item);
+            let done = match payload.state.as_str() {
                 "open" => format!(
                     "filed {} {} for canon {}",
                     payload.kind, payload.id, payload.canon
@@ -419,7 +418,7 @@ fn import_output(imported: Imported) -> Output {
             .into_iter()
             .map(|filed| InboxImported {
                 entry: filed.entry,
-                item: InboxItem::from(&filed.item),
+                item: WireItem::from(&filed.item),
                 unnoted: filed.unnoted.map(InboxUnnoted::from),
             })
             .collect(),

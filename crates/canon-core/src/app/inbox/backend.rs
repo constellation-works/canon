@@ -10,17 +10,18 @@
 //! a retry after a lost reply is not filed twice (STD-03 R31).
 //! docs/reference.md documents the protocol.
 
-use super::Error;
-use super::host::{self, Backend};
-use crate::composition::State;
-use crate::script::{CALL_VARS, Call, CallError, Why};
 use canon_store::contract::{Item, ItemId, StateName, WireItem};
 use canon_store::{BadRecord, BadRecordReason, RecordLocator, Store, Stored};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+
+use super::Error;
+use super::host::{self, Backend};
+use crate::composition::State;
+use crate::format::vendor::digest;
+use crate::redact::Redactor;
+use crate::script::{CALL_VARS, Call, CallError, DiagnosticSource, Diagnostics, Why};
 
 /// The protocol version canon speaks.
 pub(super) const PROTOCOL: u64 = 1;
@@ -34,6 +35,16 @@ const PASSED_CODES: [&str; 4] = [
     "item_changed",
 ];
 
+/// What the command opening the inbox does, which decides whether a failed
+/// backend call may save its stderr.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Access {
+    /// It only reads, so it writes nothing, on failure too (STD-01 R31).
+    Read,
+    /// It writes, so it saves diagnostics, those of its reads included.
+    Write,
+}
+
 /// The deployment's inbox.
 #[derive(Clone, Debug)]
 pub(super) enum Inbox<'a> {
@@ -45,8 +56,8 @@ pub(super) enum Inbox<'a> {
 
 impl<'a> Inbox<'a> {
     /// The inbox `state`'s deployment names: the command in the data
-    /// directory's `config.toml`, else the store.
-    pub(super) fn open(state: &'a State) -> Result<Self, Error> {
+    /// directory's `config.toml`, else the store, opened for `access`.
+    pub(super) fn open(state: &'a State, access: Access) -> Result<Self, Error> {
         let store = state.store();
         let Some(bytes) = store.host_config()? else {
             return Ok(Self::Store(store));
@@ -57,10 +68,12 @@ impl<'a> Inbox<'a> {
         })?;
         Ok(match host.inbox {
             Some(backend) => {
-                Self::Command(call(state, backend).ok_or_else(|| Error::HostConfig {
-                    path: store.host_config_path(),
-                    reason: String::from("[inbox] command must name a program"),
-                })?)
+                Self::Command(
+                    call(state, backend, access).ok_or_else(|| Error::HostConfig {
+                        path: store.host_config_path(),
+                        reason: String::from("[inbox] command must name a program"),
+                    })?,
+                )
             }
             None => Self::Store(store),
         })
@@ -213,14 +226,20 @@ enum Sent {
 
 /// The command's call: its argv, its deadline, and `PATH`, `HOME` and the
 /// names `[inbox] env` allows; `None` for an empty command.
-fn call(state: &State, backend: Backend) -> Option<Call> {
+fn call(state: &State, backend: Backend, access: Access) -> Option<Call> {
     let deadline = backend.deadline();
     let names: Vec<&str> = CALL_VARS
         .into_iter()
         .chain(backend.env.iter().map(String::as_str))
         .collect();
     let vars = state.vars(names);
-    Call::new(backend.command, deadline, vars)
+    let source = DiagnosticSource::InboxBackend;
+    let redactor = Redactor::from_env(state.env());
+    let diagnostics = match access {
+        Access::Read => Diagnostics::unsaved(source, redactor),
+        Access::Write => Diagnostics::new(source, state.store().clone(), redactor),
+    };
+    Call::new(backend.command, deadline, vars, diagnostics)
 }
 
 /// `add`: store `item` under an id the command assigns. The item goes without
@@ -269,11 +288,7 @@ fn unknown_outcome(err: Error) -> Error {
 /// echoes the item whole).
 fn key(wire: &Value) -> Result<String, serde_json::Error> {
     let bytes = serde_json::to_vec(wire)?;
-    let mut key = String::with_capacity(64);
-    for byte in Sha256::digest(bytes) {
-        let _infallible = write!(key, "{byte:02x}");
-    }
-    Ok(key)
+    Ok(digest(&bytes))
 }
 
 /// `list`: every item the command holds, each checked through the

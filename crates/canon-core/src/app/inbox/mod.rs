@@ -22,19 +22,21 @@ mod rule;
 mod scribe;
 mod write;
 
-pub use backend::BackendError;
-pub use import::Scribe;
-pub use relay::RelayError;
-pub use rule::{Filter, NewItem, Oldest, Resolution, Unresolved};
-
-use crate::app::amend::{Amended, Input};
-use crate::composition::{Ctx, Runtime, State};
-use crate::script::Call;
 use canon_store::BadRecord;
 use canon_store::contract::{Item, ItemId, StateName};
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
+
+use crate::app::amend;
+use crate::app::amend::{Amended, Input};
+use crate::composition::{Ctx, Runtime, State};
+use crate::script::Call;
+
+pub use backend::BackendError;
+pub use import::Scribe;
+pub use relay::RelayError;
+pub use rule::{Filter, NewItem, Oldest, Resolution, Unresolved};
 
 /// What the `inbox` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -359,7 +361,7 @@ pub enum Error {
     Relay(#[from] RelayError),
     /// The amend app refused the change, or failed writing it.
     #[error(transparent)]
-    Amend(#[from] crate::app::amend::Error),
+    Amend(#[from] amend::Error),
     /// The directory's `canon.toml` or lock could not be read.
     #[error(transparent)]
     Worktree(#[from] crate::worktree::Error),
@@ -477,7 +479,7 @@ impl App for InboxApp {
     fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
         match command {
             Command::File(new) => file::file(ctx, new),
-            Command::List(filter) => list(ctx, &filter).map(Outcome::Listed),
+            Command::List(filter) => read::list(ctx, &filter).map(Outcome::Listed),
             Command::Show(id) => read::show(ctx, &id),
             Command::Draft { id, input } => draft::draft(ctx, &id, &input),
             Command::Resolve { id, resolution } => resolve::resolve(ctx, &id, &resolution),
@@ -491,35 +493,6 @@ impl App for InboxApp {
     }
 }
 
-/// The items `filter` selects, read inside another app's run (upkeep's):
-/// the same read `canon inbox list` makes, with no audit record of its own.
-///
-/// It fails closed: a store or a declaration it cannot read is an error,
-/// where `canon status` fails open and reports the inbox's code beside the
-/// rest of its reading. A caller that must not fail on the inbox decides
-/// that itself.
-///
-/// # Errors
-///
-/// As `canon inbox list`: the directory's `canon.toml` or lock, or the
-/// store, cannot be read.
-pub(crate) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Listed, Error> {
-    read::list(ctx, filter)
-}
-
-/// Whether the deployment has no inbox at all: no command backend
-/// configured and no store database yet. Reads only; creates nothing.
-///
-/// # Errors
-///
-/// The data directory's `config.toml` or the store cannot be read.
-pub(crate) fn unused(state: &State) -> Result<bool, cw_base::Error> {
-    match backend::Inbox::open(state)? {
-        backend::Inbox::Command(_) => Ok(false),
-        backend::Inbox::Store(store) => Ok(store.read()?.format().is_none()),
-    }
-}
-
 /// The unresolved items of `canon` in the deployment's inbox, by kind, with
 /// the oldest: what `canon status` reports. A store that does not exist
 /// reads as none.
@@ -528,7 +501,7 @@ pub(crate) fn unused(state: &State) -> Result<bool, cw_base::Error> {
 ///
 /// The store's or the command backend's error when it cannot be read.
 pub(crate) fn unresolved(state: &State, canon: &str) -> Result<Unresolved, cw_base::Error> {
-    let inbox = backend::Inbox::open(state)?;
+    let inbox = backend::Inbox::open(state, backend::Access::Read)?;
     let mut unresolved = rule::unresolved(inbox.all()?, canon);
     unresolved.shadowed = inbox.shadowed(state);
     Ok(unresolved)
@@ -554,7 +527,7 @@ fn transition(
 ) -> Result<(Item, PathBuf), Error> {
     let redactor = redact::Redactor::from_env(ctx.state().env());
     let apply = |item| apply(item).and_then(|changed| redactor.item(changed));
-    let inbox = backend::Inbox::open(ctx.state())?;
+    let inbox = backend::Inbox::open(ctx.state(), backend::Access::Write)?;
     if let Some(call) = inbox.command() {
         let (item, expect) = backend::for_write(call, id, inbox.path())?;
         return Ok((send(call, &apply(item)?, &expect)?, inbox.path()));
@@ -574,13 +547,17 @@ fn transition(
     Ok((item, store.path()))
 }
 
+/// Item stamp at whole seconds, matching the RFC 3339 text the store keeps and every surface shows.
+fn stamp(ctx: &Ctx<'_>) -> time::OffsetDateTime {
+    let now = ctx.now();
+    now.replace_nanosecond(0).unwrap_or(now)
+}
+
 /// `at` as RFC 3339 in UTC, as the store keeps it and every surface shows
-/// it.
+/// it: the contract's item-time formatter.
 #[must_use]
 pub fn timestamp(at: time::OffsetDateTime) -> String {
-    at.to_offset(time::UtcOffset::UTC)
-        .format(&time::format_description::well_known::Rfc3339)
-        .unwrap_or_else(|_| at.unix_timestamp().to_string())
+    canon_store::contract::item_time(at)
 }
 
 /// Run one `inbox` command through the kit's chokepoint, for the client

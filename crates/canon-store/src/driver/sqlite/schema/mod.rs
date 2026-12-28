@@ -8,6 +8,7 @@
 //! `json_valid`.
 
 mod inbox;
+mod pending;
 mod setup;
 
 use cw_sqlite::Step;
@@ -28,4 +29,6 @@ pub(crate) const MIGRATIONS: &[Step] = &[
     inbox::CREATE_INBOX,
     // 2
     setup::CREATE_SETUP,
+    // 3
+    pending::CREATE_PENDING,
 ];

@@ -2,10 +2,11 @@
 //! becomes an item, pure (design §12.2). The calls themselves are the
 //! import flow's.
 
-use super::rule::NewItem;
 use canon_store::contract::Kind;
 use serde::Deserialize;
 use std::path::Path;
+
+use super::rule::NewItem;
 
 /// The tag of the entries imported.
 pub(super) const TAG: &str = "standard";
@@ -48,6 +49,9 @@ pub(super) struct Entry {
     /// Where it was said.
     #[serde(default)]
     pub(super) cite: Option<Cite>,
+    /// Related source references.
+    #[serde(default)]
+    pub(super) related: Vec<String>,
     /// Who wrote it.
     pub(super) author: Author,
     /// Its pickups and cancel window.
@@ -63,7 +67,7 @@ impl Entry {
 
     /// When its cancel window ends, while the owner can still cancel it;
     /// `None` once it has passed. An entry that does not say is treated as
-    /// open, as the Orbit intake treats it.
+    /// open until the source confirms the window has passed.
     pub(super) fn cancellable(&self) -> Option<Option<String>> {
         match &self.action {
             Some(action) if action.past_cancel_window => None,
@@ -142,7 +146,23 @@ pub(super) fn correction(entry: &Entry, canon: &str, dir: &Path) -> Result<NewIt
         ));
     };
     let project = words(&entry.project).filter(|project| project != "global");
-    let session = entry.cite.as_ref().and_then(|cite| words(&cite.session));
+    let session = entry
+        .cite
+        .as_ref()
+        .and_then(|cite| words(&cite.session))
+        .or_else(|| {
+            // Scribe checks an explicit quote against its related session. Without
+            // a quote, related references alone do not identify the source of words.
+            words(&entry.quote)?;
+            let mut sessions = entry.related.iter().filter_map(|reference| {
+                reference
+                    .strip_prefix("session:")
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+            });
+            let session = sessions.next()?;
+            sessions.next().is_none().then(|| session.to_owned())
+        });
     Ok(NewItem {
         canon: Some(canon.to_owned()),
         dir: dir.to_path_buf(),

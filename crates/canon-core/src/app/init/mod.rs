@@ -7,10 +7,11 @@
 
 mod create;
 
-use crate::composition::{Ctx, Runtime, State};
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
+
+use crate::composition::{Ctx, Runtime, State};
 
 /// What the `init` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]

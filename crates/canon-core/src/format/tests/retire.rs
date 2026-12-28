@@ -1,8 +1,11 @@
 //! The spliced edits of `[canon] retired` and `[canon.renumbering]`.
+//!
+//! STD-04 R23: pure text splices of declaration edge cases, checked against exact bytes.
+
+use std::collections::BTreeMap;
 
 use crate::format::config::{self, Retired};
 use crate::format::retire::{renumber, set_retired};
-use std::collections::BTreeMap;
 
 /// A format 2 declaration with one retired standard and a budget table.
 const CANON: &str = "\

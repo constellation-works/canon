@@ -2,13 +2,14 @@
 //! arguments to the `init` app's `Command`, calls `app::init::exec`, and
 //! turns the `Outcome` into a payload (STD-02 R2).
 
-use crate::output::{InitPayload, Output, Payload};
 use canon_core::app::init::{self, Outcome};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use crate::output::{InitPayload, Output, Payload};
 
 pub(super) const INIT_EXAMPLES: &str = "\
 Examples:
@@ -35,13 +36,8 @@ pub(crate) struct InitArgs {
     pub(crate) path: Option<String>,
     /// The repository's root, where canon.toml goes; created when missing
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-}
-
-/// The default root: the directory the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `init` through the `init` app against `runtime` for `origin`, pass

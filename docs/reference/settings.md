@@ -4,7 +4,7 @@ reader: Operators and developers configuring canon or reading its audit log.
 question: Which environment variables does canon read, what lives in its data directory, and how do the audit log and exit statuses work?
 summary: Reference for canon environment variables, the data directory, the audit log format and troubleshooting.
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-27
 ---
 
 # Settings
@@ -51,7 +51,7 @@ Passing `--json` together with a `--format` other than `json` is a usage error (
 
 ### Data directory
 
-`canon` creates its data directory with mode `0700` on Unix. The SQLite database, audit log, and lock files it creates use mode `0600`; `canons/` holds Git mirrors whose internal files use Git's modes. Reading commands create and change no file there.
+`canon` creates its data directory with mode `0700` on Unix. The SQLite database, audit log, and lock files it creates use mode `0600`; `canons/` holds Git mirrors whose internal files use Git's modes. Reading commands create and change no file there, even when they fail.
 
 | Path | Role |
 |---|---|
@@ -59,10 +59,10 @@ Passing `--json` together with a `--format` other than `json` is a usage error (
 | `.audit.lock` | Advisory lock file serializing appends to `audit.jsonl`. |
 | `store.db` | Built-in SQLite store for the [inbox](inbox.md) and `setup` receipts, with its `-wal` and `-shm` files. |
 | `config.toml` | Operator-owned settings file; `canon` never writes it. Can configure an inbox [command backend](inbox.md#a-command-backend). |
-| `canons/` | Bare git mirrors created by `canon fetch`. |
+| `canons/` | Git mirrors of canons, created by `canon fetch` or the first `canon adopt`. |
 | `setup.lock` | Advisory lock file serializing `canon setup` runs. |
 
-Reading commands (`lint`, `status` without `--report`, `upkeep` without a subcommand, `health`, `foresight`, `check`, `audit`, `resolve`, `due`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31).
+Reading commands (`lint`, `status`, `check`, `check --by-rule`, `resolve`, `adopt --list`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31). This holds when they fail: a reading command whose [inbox command backend](inbox.md#backend-and-scribe-diagnostics) fails saves no diagnostic, takes no lock there, and works when the directory is read-only. When it shortens the backend's stderr, its error says the rest was not saved.
 
 ## Audit log
 
@@ -79,7 +79,7 @@ Lines are written in `format` 6, the cw-kit audit format. Lines written by earli
 | `surface` | Both | `cli` or `mcp`. |
 | `self_reported_actor` | Both | Claimed user (`USER`, else `USERNAME`) or MCP client name; `<invalid>` if not a plain identifier, or `null` when unset. |
 | `euid` | Both | Host process effective user id on Unix, or `null` on Windows. |
-| `command` | Both | Command name (such as `certify`, `gap`, or `inbox resolve`). |
+| `command` | Both | Command name (such as `baseline`, `gap`, or `inbox resolve`). |
 | `status` | Both | `unknown` on `started`; `success` or `failure` on `outcome`. |
 | `target` | Both | Record id acted on when known, else `null`. |
 | `error_code` | Outcome | Stable error code when `status` is `failure`, else `null`. |

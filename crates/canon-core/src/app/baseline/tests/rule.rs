@@ -1,9 +1,10 @@
 //! The admitted rule, the deviation it needs, the counts and the rewrite
 //! that only lowers but for the admitted rule.
+//! STD-04 R23: pure rewrite and counting rules tested without spawning check.sh.
 
-use crate::app::audit::Finding;
 use crate::app::baseline::rule::{Counts, admitted, counts, deviated, rewrite};
 use crate::app::baseline::{Line, Removed};
+use crate::app::check::Finding;
 use crate::format::baseline::Entry;
 use crate::format::config::{self, Adopt};
 

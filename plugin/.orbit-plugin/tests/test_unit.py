@@ -1,0 +1,1505 @@
+"""The adapter's pure parts, with no canon program: schemas, config, scope checks, the note,
+the inbox item's friction form, the envelope's refusals and the export script."""
+
+import copy
+import errno
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+import support
+from canon_orbit import (canon_cli, cli, context, durable, inbox_backend, orbit_cli, process,
+                         schema)
+from canon_orbit.errors import ToolError
+from canon_orbit.tools import drift, intake, misses, notes, resolve, sync
+
+
+class Schemas(unittest.TestCase):
+
+    def test_every_request_schema_refuses_an_unknown_key(self):
+        for verb in cli.TOOLS:
+            problems = schema.validate(schema.load(verb + ".request"), {"surprise": 1})
+            self.assertTrue(any("surprise" in problem for problem in problems), verb)
+
+    def test_every_tool_in_the_manifest_has_its_schemas_and_a_handler(self):
+        with open(os.path.join(support.PLUGIN, "plugin.yaml"), encoding="utf-8") as handle:
+            names = [line.split(":", 1)[1].strip() for line in handle
+                     if line.startswith("    - name:")]
+        self.assertEqual(sorted(names), sorted(cli.TOOLS))
+        for name in names:
+            for kind in ("request", "response"):
+                self.assertTrue(os.path.isfile(os.path.join(
+                    support.PLUGIN, "schemas", "%s.%s.json" % (name, kind))), name)
+
+    def test_the_manifest_carries_the_workspace_version(self):
+        with open(os.path.join(support.REPO, "Cargo.toml"), encoding="utf-8") as handle:
+            cargo = re.search(r'^version = "([^"]+)"$', handle.read(), re.MULTILINE).group(1)
+        with open(os.path.join(support.PLUGIN, "plugin.yaml"), encoding="utf-8") as handle:
+            manifest = re.search(r"^  version: (\S+)$", handle.read(), re.MULTILINE).group(1)
+        self.assertEqual(manifest, cargo)
+
+    def test_patterns_and_bounds(self):
+        sync_schema = schema.load("sync.request")
+        self.assertTrue(schema.validate(sync_schema, {"canon_commit": "abc1234"}))
+        self.assertEqual(schema.validate(sync_schema, {"canon_commit": "a" * 40}), [])
+
+    def test_removed_keywords_and_non_boolean_additional_properties_raise(self):
+        cases = (
+            {"const": 1},
+            {"maxItems": 2},
+            {"$id": "https://example.invalid/schema"},
+            {"examples": [1]},
+            {"additionalProperties": {"type": "string"}},
+            {"additionalProperties": 1},
+        )
+        for bad in cases:
+            for value in ({}, None):
+                with self.subTest(schema=bad, value=value):
+                    with self.assertRaises(ValueError):
+                        schema.validate(bad, value)
+
+    def test_every_schema_file_uses_only_supported_keywords(self):
+        def check(node, name):
+            schema.validate(node, None)
+            for prop in node.get("properties", {}).values():
+                check(prop, name)
+            if "items" in node:
+                check(node["items"], name)
+
+        for entry in sorted(os.listdir(schema.SCHEMA_DIR)):
+            if entry.endswith(".json"):
+                with self.subTest(schema=entry):
+                    check(schema.load(entry[:-5]), entry)
+
+
+class Config(unittest.TestCase):
+
+    def test_defaults_and_the_unset_sentinel(self):
+        config = context.resolve_config({"canon_root": "", "clones": "/var/tmp"})
+        self.assertEqual((config["canon_root"], config["clones"]), ("", ""))
+        self.assertEqual(config["canon_ref"], "origin/agent-main")
+        self.assertEqual(config["inbox_scope"], "shared")
+
+    def test_a_relative_root_or_a_bad_ref_is_not_configured(self):
+        for raw in ({"canon_mirrors": "/srv/.canon"}, {"canon_root": "canon"},
+                    {"canon_ref": "a b"}, {"inbox_scope": "all"}, {"clones": 3}):
+            with self.assertRaises(ToolError) as caught:
+                context.resolve_config(raw)
+            self.assertEqual(caught.exception.code, "not_configured", raw)
+
+    def test_the_config_schema_admits_only_a_canons_directory_as_mirrors(self):
+        # Orbit applies this schema before it grants the directory.
+        config = schema.load("config")
+        for path in ("", "/var/tmp", "/home/user/.canon/canons", "/srv/canon-data/canons"):
+            self.assertEqual(schema.validate(config, {"canon_mirrors": path}), [], path)
+        for path in ("/", "/home/user", "/home/user/.canon", "/home/user/.canon/canons/..",
+                     "/srv/../etc/canons", "/srv/./canons", "/srv//canons", "~/.canon/canons",
+                     "canons", "/srv/not-canons", "/home/user/.canon/canons/"):
+            self.assertTrue(schema.validate(config, {"canon_mirrors": path}), path)
+
+
+class Scope(unittest.TestCase):
+
+    def test_paths_must_stay_in_the_workspace(self):
+        root = "/work/app"
+        self.assertEqual(resolve.check_path(root, "src/a.rs"), "src/a.rs")
+        self.assertEqual(resolve.check_path(root, "/work/app/src/a.rs"), "src/a.rs")
+        self.assertEqual(resolve.check_path(root, "dir:/work/app/src"), "dir:src")
+        self.assertEqual(resolve.check_path(root, "symbol:/work/app/a.rs#f"), "symbol:a.rs#f")
+        for selector in ("/work/other/a", "../a", "dir:src/../../a", "file:/etc/hosts",
+                         "/work/app/../other"):
+            with self.assertRaises(ToolError) as caught:
+                resolve.check_path(root, selector)
+            self.assertEqual(caught.exception.code, "path_outside_workspace", selector)
+
+
+class Note(unittest.TestCase):
+
+    def test_a_note_reads_back_as_written(self):
+        entries = [{"id": "STD-01", "version": 3, "why": ["glob src/**"],
+                    "citations": {"filer": ["R1"], "review": ["R4"]}}]
+        digest = notes.inputs_digest(["cli"], ["file:src/a.rs"], entries, [])
+        text = notes.format_note(entries, digest)
+        self.assertEqual(text.splitlines()[0],
+                         "standards: STD-01@3 [glob src/**] §R1 (filer) §R4 (review)")
+        parsed = notes.parse_note(text)
+        self.assertEqual(parsed["digest"], digest)
+        self.assertEqual(parsed["entries"], entries)
+        self.assertEqual(notes.latest_note([{"message": "hi"}, {"message": text}]), parsed)
+        self.assertIsNone(notes.parse_note("standards: x\nnope"))
+
+    def test_the_digest_ignores_the_standards_tag_and_order(self):
+        one = notes.inputs_digest(["b", "a", "standards"], ["x", "y"], [], [])
+        self.assertEqual(one, notes.inputs_digest(["a", "b"], ["y", "x"], [], []))
+
+    def test_a_review_citation_needs_an_adopted_standard_and_a_defined_rule(self):
+        class Pins:
+            def standard(self, std_id):
+                return {"STD-01": (3, {1, 2})}.get(std_id)
+
+        notes.require_rule(Pins(), "STD-01", "R2")
+        for std_id, rule, code in (("STD-02", "R1", "standard_not_adopted"),
+                                   ("STD-01", "R9", "rule_not_defined")):
+            with self.assertRaises(ToolError) as caught:
+                notes.require_rule(Pins(), std_id, rule)
+            self.assertEqual(caught.exception.code, code)
+        self.assertIn("STD-01@3 defines no R9", caught.exception.message)
+
+
+class Misses(unittest.TestCase):
+
+    def test_not_cited_findings(self):
+        report = {"findings": [{"summary": "STD-02 §R6 (not cited); also std-3 § R1 (Not Cited)"},
+                               {"summary": "STD-04 §R1 cited"}, "junk"]}
+        self.assertEqual(misses.not_cited(report),
+                         [(0, "STD-02", "R6"), (0, "STD-3", "R1")])
+
+
+class Drift(unittest.TestCase):
+
+    def test_the_target_tags_read_back(self):
+        behind = [{"id": "STD-01", "pinned": 1, "canon": 3},
+                  {"id": "STD-04", "pinned": None, "canon": 2}]
+        self.assertIn("STD-04@? → @2", drift.render("c" * 40, behind)[0])
+        # Orbit stores tags in lower case.
+        tags = [tag.lower() for tag in drift.record_tags("c" * 40, behind)]
+        self.assertEqual(drift.target_of({"tags": tags}), {"STD-01": 3, "STD-04": 2})
+        self.assertEqual(drift.target_of({"tags": ["x-canon-target:std-01@3",
+                                                   "canon-target:std-01@3x"]}), {})
+
+
+class FakeOrbit:
+    """Answers drift's callbacks from a list of open tasks and records each call."""
+
+    def __init__(self, tasks=()):
+        self.tasks = list(tasks)
+        self.calls = []
+        self.requests = []
+
+    def updates(self):
+        return [request for tool, request in self.requests if tool == "orbit.task.update"]
+
+    def call(self, tool, request):
+        self.calls.append(tool)
+        self.requests.append((tool, request))
+        if tool == "orbit.task.list":
+            # Orbit answers with a copy: a change made after the listing does not reach it.
+            return {"tasks": copy.deepcopy(self.tasks), "truncated": False}
+        if tool == "orbit.task.add":
+            return {"id": "T-9", "title": request["title"], "status": "proposed",
+                    "description": request["description"], "tags": request["tags"]}
+        return {"id": request["id"], "title": request.get("title"), "status": "backlog"}
+
+
+class DriftPreflight(unittest.TestCase):
+
+    BEHIND = [{"id": "STD-01", "pinned": 1, "canon": 2}]
+    COMMIT = "c" * 40
+    READY = {"ready": True, "requested": "c" * 40, "commit": "c" * 40,
+             "url": "https://example.invalid/canon", "checked_at": "2026-12-10T00:00:00Z",
+             "standards": [], "changed": ["docs/standards/canon.lock"], "removed": [],
+             "hold": None}
+    HELD = dict(READY, ready=False, commit=None, url=None, changed=[], hold={
+        "code": "canon_source_unreadable", "reason": "r", "route": "o", "retryable": False})
+
+    def ctx(self, tasks=()):
+        return mock.Mock(orbit=FakeOrbit(tasks))
+
+    def test_a_hold_files_nothing(self):
+        ctx = self.ctx()
+        action, task, check = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)
+        self.assertEqual((action, task, check), ("held", None, self.HELD))
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
+
+    OLDER = "a" * 40
+
+    def record(self, target=2, commit=OLDER):
+        """The tags of a task rendered for `STD-01@target` at `commit`."""
+        return drift.record_tags(commit, [{"id": "STD-01", "canon": target}])
+
+    def task(self, record=None, tags=(), description="", status="backlog"):
+        record = self.record() if record is None else record
+        return {"id": "T-1", "status": status, "description": description,
+                "tags": [drift.TAG_SYNC, *record, *tags]}
+
+    def current(self):
+        """The description a ready check at this commit writes for this target."""
+        return drift.render(self.COMMIT, self.BEHIND, self.READY)[1]
+
+    def test_a_hold_holds_an_unstarted_task_and_rewrites_nothing(self):
+        ctx = self.ctx([self.task(record=self.record(target=1))])
+        action, task, check = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)
+        self.assertEqual((action, task["id"], check), ("held", "T-1", self.HELD))
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.list",
+                                           "orbit.task.update"])
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(update["hold"]["reason"],
+                         "canon.drift: canon.sync preflight held (canon_source_unreadable): r")
+        self.assertEqual(update["tags"], [drift.TAG_SYNC, *self.record(target=1),
+                                          drift.HOLD_TAG, drift.NO_DRAIN])
+        self.assertNotIn("description", update)
+        self.assertNotIn("title", update)
+
+    def test_a_hold_reason_is_one_line_within_the_hold_field_bound(self):
+        held = dict(self.HELD, hold=dict(self.HELD["hold"], reason="line\n" + "x" * 400))
+        ctx = self.ctx([self.task()])
+        drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: held)
+        reason = ctx.orbit.updates()[0]["hold"]["reason"]
+        self.assertLessEqual(len(reason), 240)
+        self.assertNotIn("\n", reason)
+
+    def test_a_held_task_already_held_by_the_tool_is_not_written_again(self):
+        ctx = self.ctx([self.task(tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
+        action = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)[0]
+        self.assertEqual(action, "held")
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.list"])
+
+    def test_an_operator_hold_is_left_to_its_operator(self):
+        ctx = self.ctx([self.task(tags=[drift.NO_DRAIN])])
+        action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)
+        self.assertEqual((action, task["id"]), ("held", "T-1"))
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.list"])
+
+    def test_a_ready_check_releases_only_the_hold_the_tool_set(self):
+        record = self.record(commit=self.COMMIT)
+        ctx = self.ctx([self.task(record=record, tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
+        action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        self.assertEqual((action, task["id"]), ("refreshed", "T-1"))
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(update["hold"], {})
+        self.assertEqual(update["tags"], [drift.TAG_SYNC, *record])
+        self.assertNotIn("description", update)
+
+    def test_an_operator_hold_survives_a_ready_check(self):
+        ctx = self.ctx([self.task(tags=[drift.NO_DRAIN])])
+        action = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)[0]
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(action, "refreshed")
+        self.assertNotIn("hold", update)
+        self.assertEqual(update["tags"], [drift.TAG_SYNC, drift.NO_DRAIN,
+                                          *self.record(commit=self.COMMIT)])
+        self.assertIn(drift.INSTRUCTIONS, update["description"])
+
+    def test_an_unchanged_target_gets_the_instructions_and_proof_before_it_starts(self):
+        ctx = self.ctx([self.task()])
+        action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        self.assertEqual(action, "refreshed")
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.list",
+                                           "orbit.task.update"])
+        update = ctx.orbit.updates()[0]
+        self.assertIn(drift.INSTRUCTIONS, update["description"])
+        self.assertIn("Source proof: canon.sync preflight read %s from "
+                      "https://example.invalid/canon" % self.COMMIT, update["description"])
+        self.assertEqual(update["tags"], [drift.TAG_SYNC, *self.record(commit=self.COMMIT)])
+        self.assertNotIn("hold", update)
+
+    def test_a_current_unchanged_task_is_left_alone(self):
+        ctx = self.ctx([self.task(record=self.record(commit=self.COMMIT))])
+        self.assertEqual(drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)[0],
+                         "none")
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.list"])
+
+    def test_a_moved_target_is_rewritten_with_its_proof_and_releases_its_hold(self):
+        ctx = self.ctx([self.task(record=self.record(target=1),
+                                  tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
+        action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(action, "refreshed")
+        self.assertIn("Target: STD-01@2", update["description"])
+        self.assertIn("moved this task's target to STD-01@2", update["comment"])
+        self.assertEqual((update["hold"], update["tags"]),
+                         ({}, [drift.TAG_SYNC, *self.record(commit=self.COMMIT)]))
+
+    def test_a_superseded_target_keeps_its_text_and_releases_its_hold(self):
+        ctx = self.ctx([self.task(record=self.record(target=3),
+                                  tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
+        action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(action, "refreshed")
+        self.assertNotIn("description", update)
+        self.assertEqual(update["hold"], {})
+        self.assertEqual(update["tags"], [drift.TAG_SYNC, *self.record(target=3)])
+
+    def test_a_quoted_copy_of_a_marker_does_not_count(self):
+        """STD-02 §R10: a description may quote another task's lines, or even its tags."""
+        quoted = "\n".join([self.current(), *self.record(commit=self.COMMIT)])
+        for record in ([], self.record(target=1)):
+            with self.subTest(record=record):
+                task = self.task(record=record, description=quoted)
+                held = {"STD-01": 1} if record else {}
+                self.assertEqual(drift.target_of(task), held)
+                ctx = self.ctx([task])
+                self.assertEqual(drift.reconcile(ctx, self.COMMIT, self.BEHIND,
+                                                 lambda: self.READY)[0], "refreshed")
+                self.assertEqual(ctx.orbit.updates()[0]["description"], self.current())
+        # A quoted lower target does not replace the task's own, which is ahead.
+        ctx = self.ctx([self.task(record=self.record(target=3), description="Target: STD-01@1\n")])
+        self.assertEqual(drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)[0],
+                         "none")
+
+    def test_a_ready_preflight_files_the_task_with_its_proof(self):
+        ctx = self.ctx()
+        action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        self.assertEqual(action, "filed")
+        self.assertIn("Source proof: canon.sync preflight read %s from "
+                      "https://example.invalid/canon at 2026-12-10T00:00:00Z" % self.COMMIT,
+                      task["description"])
+        self.assertIn("`preflight: true`", task["description"])
+        self.assertEqual(task["tags"], [*drift.TAGS, *self.record(commit=self.COMMIT)])
+
+    def test_nothing_behind_or_a_started_task_runs_no_preflight(self):
+        def refused():
+            raise AssertionError("no preflight")
+        started = {"id": "T-1", "status": "in-progress", "tags": [drift.TAG_SYNC]}
+        self.assertEqual(drift.reconcile(self.ctx(), self.COMMIT, [], refused)[0], "none")
+        self.assertEqual(drift.reconcile(self.ctx([started]), self.COMMIT, self.BEHIND,
+                                         refused)[0], "in_flight")
+
+    def during_the_preflight(self, ctx, added, check):
+        """A preflight that adds `added` to the stored task while it runs, as an operator would."""
+        def preflight():
+            ctx.orbit.tasks[0]["tags"] = ctx.orbit.tasks[0]["tags"] + added
+            return check
+        return preflight
+
+    def test_a_tag_written_during_the_preflight_survives_every_write(self):
+        """Orbit replaces a task's whole tag list, so a write sends the tags read after the
+        preflight. Guards: an operator's `no-drain` written during the preflight is not dropped by
+        a move, a refresh, a release or a hold (an interleaving that needs a seam, STD-04 §R23)."""
+        kept = [drift.TAG_SYNC, drift.NO_DRAIN, "operator-note", *self.record(commit=self.COMMIT)]
+        cases = {
+            "moved target": (self.record(target=1), [], [drift.NO_DRAIN, "operator-note"],
+                             self.READY, "refreshed", kept),
+            "refreshed proof": (self.record(target=2), [], [drift.NO_DRAIN, "operator-note"],
+                                self.READY, "refreshed", kept),
+            "released hold": (self.record(commit=self.COMMIT), [drift.HOLD_TAG, drift.NO_DRAIN],
+                              ["operator-note"], self.READY, "refreshed",
+                              [drift.TAG_SYNC, *self.record(commit=self.COMMIT), "operator-note"]),
+            "held": (self.record(target=1), [], ["operator-note"], self.HELD, "held",
+                     [drift.TAG_SYNC, *self.record(target=1), "operator-note",
+                      drift.HOLD_TAG, drift.NO_DRAIN]),
+        }
+        for name, (record, tags, added, check, action, wanted) in cases.items():
+            with self.subTest(name):
+                ctx = self.ctx([self.task(record=record, tags=tags)])
+                result = drift.reconcile(ctx, self.COMMIT, self.BEHIND,
+                                         self.during_the_preflight(ctx, added, check))
+                self.assertEqual(result[0], action)
+                self.assertEqual(ctx.orbit.updates()[0]["tags"], wanted)
+
+    def test_a_task_started_during_the_preflight_is_left_alone(self):
+        """The decision after a preflight uses the tasks as Orbit holds them then: a task started
+        meanwhile is not written (drift's module doc: it leaves a started one alone)."""
+        ctx = self.ctx([self.task()])
+
+        def preflight():
+            ctx.orbit.tasks[0]["status"] = "in-progress"
+            return self.READY
+        action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, preflight)
+        self.assertEqual((action, task["id"], task["status"]), ("in_flight", "T-1", "in-progress"))
+        self.assertEqual(ctx.orbit.updates(), [])
+
+
+class SyncPreflight(unittest.TestCase):
+
+    def test_a_reason_keeps_no_credential(self):
+        reason = sync.redact(
+            "git ls-remote https://reader:hunter2@host.example/c.git failed; "
+            "token=abc123 Authorization: Bearer xyz password hunter3 "
+            "ghp_0123456789abcdefABCDEF0123")
+        for secret in ("hunter2", "abc123", "xyz", "hunter3", "ghp_0123456789"):
+            self.assertNotIn(secret, reason)
+        self.assertIn("https://***@host.example/c.git", reason)
+
+    def test_a_hold_names_the_owner_route_and_is_bounded(self):
+        hold = sync.hold("shallow_clone", "x" * 500, False, "a" * 40, "/srv/canon")
+        self.assertEqual(len(hold["reason"]), sync.REASON_WIDTH)
+        self.assertIn("git -C /srv/canon fetch --unshallow", hold["route"])
+        self.assertIn("never edit docs/standards by hand", hold["route"])
+        unknown = sync.hold("something_new", "why", True, "a" * 40, "/srv/canon")
+        self.assertTrue(unknown["route"].startswith(sync.DEFAULT_ROUTE))
+        self.assertTrue(unknown["retryable"])
+        missing = sync.hold("rev_unknown", "no such commit", False, "b" * 40, "/srv/canon")
+        self.assertIn("git -C /srv/canon fetch origin", missing["route"])
+        self.assertIn("b" * 40, missing["route"])
+        timed_out = sync.hold("program_timeout", "slow", True, "a" * 40, "/srv/canon")
+        self.assertIn("within %d s" % sync.PREFLIGHT_TIMEOUT, timed_out["route"])
+
+    def test_a_shallow_clone_with_canon_mirrors_routes_to_the_mirror(self):
+        hold = sync.hold("shallow_clone", "the mirror is a shallow clone", False, "a" * 40,
+                         "/srv/canon", "/srv/mirrors/canons")
+        self.assertIn("/srv/mirrors/canons", hold["route"])
+        self.assertIn("canon fetch", hold["route"])
+        self.assertIn("canon.drift", hold["route"])
+        self.assertNotIn("/srv/canon", hold["route"])
+        self.assertIn("If the source is itself shallow", hold["route"])
+        self.assertIn("never edit docs/standards by hand", hold["route"])
+        other = sync.hold("rev_unknown", "no such commit", False, "b" * 40, "/srv/canon",
+                          "/srv/mirrors/canons")
+        self.assertIn("git -C /srv/canon fetch origin", other["route"])
+
+    def test_a_shallow_mirror_hold_from_the_preflight_names_the_mirror(self):
+        ctx = mock.MagicMock(config={"canon_mirrors": "/srv/mirrors/canons"},
+                             workspace_root="/srv/repo")
+        ctx.now.return_value = 0
+        refused = ToolError("shallow_clone", "the mirror /srv/mirrors/canons/c is a shallow clone")
+        with mock.patch.object(sync, "staged_sync", side_effect=refused):
+            record = sync.preflight(ctx, "/srv/canon", "a" * 40)
+        self.assertFalse(record["ready"])
+        self.assertEqual(record["hold"]["code"], "shallow_clone")
+        self.assertIn("/srv/mirrors/canons", record["hold"]["route"])
+        self.assertNotIn("git -C /srv/canon", record["hold"]["route"])
+
+    def test_the_request_takes_a_boolean_preflight(self):
+        request = schema.load("sync.request")
+        self.assertEqual(schema.validate(request, {"preflight": True}), [])
+        self.assertTrue(schema.validate(request, {"preflight": "yes"}))
+
+
+class Inbox(unittest.TestCase):
+    ITEM = {"canon": "example", "kind": "gap", "rule": "STD-01@1 §R2", "repo": "app",
+            "at": "T-1", "text": "two\nlines ```", "state": "open", "updated": "t1",
+            "filed": "t0"}
+
+    def test_the_friction_body_round_trips(self):
+        text = inbox_backend.body(self.ITEM)
+        self.assertEqual(inbox_backend.parse_keyed(text), (self.ITEM, None))
+        self.assertTrue(inbox_backend.title(dict(self.ITEM, text="x" * 500)).endswith("…"))
+
+    def test_an_add_key_is_read_only_before_the_final_block(self):
+        key = "a" * 64
+        text = inbox_backend.body(self.ITEM, key)
+        self.assertEqual(inbox_backend.parse_keyed(text), (self.ITEM, key))
+        self.assertEqual(inbox_backend.parse_keyed(inbox_backend.body(self.ITEM)),
+                         (self.ITEM, None))
+        # A key line quoted in the text, before a quoted block, is not the final block's key.
+        quoted = dict(self.ITEM, text="Add key: %s\ncanoninbox v1\n```json\n{}\n```" % ("b" * 64))
+        self.assertEqual(inbox_backend.parse_keyed(inbox_backend.body(quoted)), (quoted, None))
+
+    def test_a_repeated_key_answers_with_the_first_stored_item_and_files_nothing(self):
+        key = "c" * 64
+        stored = dict(self.ITEM, text="first")
+        records = [{"canonical_id": "FR-0010", "body": inbox_backend.body(stored, key)},
+                   {"canonical_id": "FR-0002", "body": inbox_backend.body(stored, key)}]
+        backend = self.backend(records)
+        answer = backend.add(dict(self.ITEM, text="retry", filed="t9"), key)
+        self.assertEqual(answer, dict(stored, id="FR-0002"))
+        self.assertEqual(backend.orbit.updates, [])
+        with self.assertRaises(ToolError) as caught:
+            inbox_backend._key("not-a-key")
+        self.assertEqual(caught.exception.code, "invalid_request")
+
+    def test_a_draft_keeps_the_add_key_so_a_late_retry_still_dedupes(self):
+        key = "e" * 64
+        backend = self.backend([{"canonical_id": "FR-0001",
+                                 "body": inbox_backend.body(self.ITEM, key)}])
+        backend.replace({"item": dict(self.ITEM, id="FR-0001", state="drafted", updated="t2"),
+                         "expect_state": "open", "expect_updated": "t1"}, "draft")
+        [update] = backend.orbit.updates
+        self.assertIn("Add key: %s" % key, update["body"])
+        retried = self.backend([{"canonical_id": "FR-0001", "body": update["body"]}])
+        answer = retried.add(dict(self.ITEM, text="retry", filed="t9"), key)
+        self.assertEqual(answer["id"], "FR-0001")
+        self.assertEqual(retried.orbit.updates, [])
+        # A friction stored without a key stays without one across a draft.
+        plain = self.backend([{"canonical_id": "FR-0002",
+                               "body": inbox_backend.body(self.ITEM)}])
+        plain.replace({"item": dict(self.ITEM, id="FR-0002", state="drafted", updated="t2"),
+                       "expect_state": "open", "expect_updated": "t1"}, "draft")
+        [plain_update] = plain.orbit.updates
+        self.assertNotIn("Add key:", plain_update["body"])
+
+    def test_a_long_title_is_cut_on_a_word_and_marked(self):
+        head = "[canon] gap STD-01@1 §R2: "
+        title = inbox_backend.title(dict(self.ITEM, text=" ".join(["word"] * 60)))
+        self.assertEqual(title, head + " ".join(["word"] * 18) + "…")
+        self.assertLessEqual(len(title), inbox_backend.TITLE_LIMIT)
+        self.assertEqual(inbox_backend.title(dict(self.ITEM, text="short text")),
+                         head + "short text")
+        cut = inbox_backend.title(dict(self.ITEM, text="x" * 500))
+        self.assertEqual(cut, head + "…")
+        self.assertLessEqual(len(cut), inbox_backend.TITLE_LIMIT)
+
+    def test_a_header_one_character_past_the_limit_is_cut_at_its_last_word_that_fits(self):
+        # The header is 121 characters. The last space inside the limit is the one before `§R2`,
+        # so the title keeps the rule up to its version and drops the rest of the rule and text.
+        rule = "STD-%s@1 §R2" % ("1" * 97)
+        item = dict(self.ITEM, rule=rule, text="The text the title leaves out.")
+        title = inbox_backend.title(item)
+        self.assertEqual(title, "[canon] gap STD-%s@1…" % ("1" * 97))
+        self.assertLessEqual(len(title), inbox_backend.TITLE_LIMIT)
+        self.assertIn(rule, inbox_backend.body(item))
+
+    def backend(self, frictions):
+        class Fake:
+            def __init__(self):
+                self.updates = []
+
+            def call(self, tool, payload):
+                if tool == "orbit.search":
+                    return {"results": [
+                        {"kind": "friction", "canonical_id": record["canonical_id"],
+                         "snippet": record["body"]} for record in frictions]}
+                self.updates.append(payload)
+                return {}
+        return inbox_backend.Backend(Fake(), "workspace")
+
+    def test_flat_hits_and_nested_records_both_list(self):
+        body = inbox_backend.body(self.ITEM)
+        flat = {"kind": "friction", "id": "F1", "canonical_id": "FR-0001", "snippet": body,
+                "status": "open", "title": "t", "source": "lexical", "workspace": None}
+        nested = {"kind": "friction", "record": {"canonical_id": "FR-0002", "body": body}}
+
+        class Fake:
+            def call(self, tool, payload):
+                return {"results": [flat, nested, {"kind": "friction", "snippet": "other"}]}
+        items, bad = inbox_backend.Backend(Fake(), "workspace").list()
+        self.assertEqual(([item["id"] for item in items], bad), (["FR-0001", "FR-0002"], []))
+
+    def test_a_draft_is_compared_before_it_is_written(self):
+        record = {"canonical_id": "FR-0001", "body": inbox_backend.body(self.ITEM)}
+        backend = self.backend([record])
+        item = dict(self.ITEM, id="FR-0001", state="drafted", updated="t2")
+        with self.assertRaises(ToolError) as caught:
+            backend.replace({"item": item, "expect_state": "open", "expect_updated": "t0"},
+                            "draft")
+        self.assertEqual(caught.exception.code, "item_changed")
+        self.assertEqual(backend.orbit.updates, [])
+        backend.replace({"item": item, "expect_state": "open", "expect_updated": "t1"}, "draft")
+        [update] = backend.orbit.updates
+        self.assertEqual((update["id"], update["status"]), ("FR-0001", "triaged"))
+
+    def test_a_closed_item_and_a_bad_block(self):
+        closed = dict(self.ITEM, state="applied")
+        backend = self.backend([{"canonical_id": "FR-1", "body": inbox_backend.body(closed)},
+                                {"canonical_id": "FR-2", "body": "canoninbox v1\n```json\n{"}])
+        with self.assertRaises(ToolError) as caught:
+            backend.replace({"item": dict(closed, id="FR-1"), "expect_state": "applied",
+                             "expect_updated": "t1"}, "resolve")
+        self.assertEqual(caught.exception.code, "item_closed")
+        items, bad = backend.list()
+        self.assertEqual(([item["id"] for item in items], [entry["id"] for entry in bad]),
+                         (["FR-1"], ["FR-2"]))
+
+    def test_inbox_config_forwards_orbit_root_to_inbox_backend(self):
+        self.assertIn("ORBIT_ROOT", canon_cli.INBOX_ENV)
+        config = canon_cli.inbox_config()
+        env_line = next(line for line in config.splitlines() if line.startswith("env = "))
+        self.assertIn("ORBIT_ROOT", json.loads(env_line.split("= ", 1)[1]))
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "config.toml")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("[inbox]\nenv = []\n")
+            canon_cli.prepare_data_root(root)
+            with open(path, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), config)
+
+class ItemIds(unittest.TestCase):
+    """An id is a token a command line cannot read as an option."""
+    REFUSED = ["-", "-1", "-x", "--help", "--rejected", "", "a b", "a/b", "FR-1\n", "a" * 65, 7]
+
+    def test_the_backend_refuses_an_id_outside_the_token(self):
+        for good in ("FR-0001", "42", "a.b_c:d-", "a" * 64):
+            self.assertEqual(inbox_backend._id(good), good)
+        for bad in self.REFUSED:
+            with self.subTest(bad=bad):
+                with self.assertRaises(ToolError) as caught:
+                    inbox_backend._id(bad)
+                self.assertEqual(caught.exception.code, "item_not_found")
+
+    def test_the_amend_schema_refuses_an_item_outside_the_token(self):
+        request = schema.load("amend.request")
+        for bad in self.REFUSED:
+            with self.subTest(bad=bad):
+                self.assertTrue(schema.validate(request, {"item": bad}))
+        for good in ("FR-0001", "42", "a.b_c:d-", "a" * 64):
+            with self.subTest(good=good):
+                self.assertEqual(schema.validate(request, {"item": good}), [])
+
+    def test_intake_files_nothing_for_an_id_outside_the_token(self):
+        ctx = mock.Mock(config={"decision_crew": "owner"})
+        for bad in self.REFUSED:
+            with self.subTest(bad=bad):
+                with self.assertRaises(ToolError) as caught:
+                    intake._file_all(ctx, [{"id": "FR-0001"}, {"id": bad}], {})
+                self.assertEqual(caught.exception.code, "item_bad")
+                with self.assertRaises(ToolError):
+                    intake.amend_payload({"id": bad}, "T-1")
+        ctx.orbit.call.assert_not_called()
+
+    def test_the_amend_task_commands_pass_the_id_as_a_value(self):
+        text = intake.amend_payload({"id": "FR-0001"}, "T-1")["description"]
+        commands = re.findall(r"`(canon [^`]*FR-0001[^`]*)`", text)
+        self.assertEqual(len(commands), 5)
+        for command in commands:
+            self.assertRegex(command, r"( -- |--item=)FR-0001$")
+
+
+    def test_a_title_names_no_task(self):
+        ctx = mock.Mock()
+        ctx.orbit.call.return_value = {"tasks": [
+            {"id": "T-1", "title": intake.DECIDE % "FR-0001", "tags": ["canon-intake"]}]}
+        self.assertEqual(intake._known_tasks(ctx), {})
+
+    def test_a_lost_add_reply_files_nothing_twice(self):
+        """Orbit files the task and the reply is lost, once for each task of the pair."""
+        for lost in (1, 2):
+            with self.subTest(lost=lost):
+                tasks, state = [], {}
+
+                def call(tool, payload, tasks=tasks, lost=lost):
+                    if tool == "orbit.task.list":
+                        return {"tasks": list(tasks)}
+                    tasks.append(dict(payload, id="T-%d" % (len(tasks) + 1)))
+                    if len(tasks) == lost and not call.failed:
+                        call.failed = True
+                        raise ToolError("orbit_callback_failed", "no reply")
+                    return {"id": tasks[-1]["id"]}
+
+                call.failed = False
+                ctx = mock.Mock(config={"decision_crew": "owner", "amend_approval": "decision"})
+                ctx.orbit.call.side_effect = call
+                with self.assertRaises(ToolError):
+                    intake._file_all(ctx, [{"id": "FR-0001"}], state)
+                state = json.loads(json.dumps(state))
+                filed = intake._file_all(ctx, [{"id": "FR-0001"}], state)["filed"]
+                self.assertEqual(filed, [{"item": "FR-0001", "decision_task": "T-1",
+                                          "amend_task": "T-2"}])
+                self.assertEqual(len(tasks), 2)
+
+    def test_an_item_tag_keeps_ids_apart_that_differ_only_in_case(self):
+        tags = {intake.item_tag(item, part).lower()
+                for item in ("FR-0001", "fr-0001") for part in ("decide", "amend")}
+        self.assertEqual(len(tags), 4)
+        self.assertEqual(intake.item_tag("FR-0001", "amend"),
+                         intake.item_tag("FR-0001", "amend").lower())
+
+    def test_amend_approval_is_decision_or_text(self):
+        self.assertEqual(context.resolve_config({})["amend_approval"], "decision")
+        self.assertEqual(context.resolve_config({"amend_approval": "text"})["amend_approval"], "text")
+        with self.assertRaises(ToolError) as caught:
+            context.resolve_config({"amend_approval": "never"})
+        self.assertEqual(caught.exception.code, "not_configured")
+
+
+class SyncTargets(unittest.TestCase):
+    """The workspace files a sync reads and writes: never git's own, never through a link."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = os.path.realpath(temp.name)
+
+    def write(self, relative, text="text\n"):
+        path = os.path.join(self.root, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as handle:
+            handle.write(text)
+
+    def link(self, target):
+        path = os.path.join(self.root, "AGENTS.md")
+        if os.path.lexists(path):
+            os.remove(path)
+        os.symlink(target, path)
+
+    def test_the_instruction_file_is_never_a_git_file(self):
+        # `.git` as a linked worktree's or a submodule's file, then as a directory.
+        for target in (".git", "sub/.git", "upper/.GIT", "main/.git/config"):
+            self.write(target)
+            self.link(target)
+            with self.subTest(target=target):
+                with self.assertRaises(ToolError) as caught:
+                    sync.instruction_target(self.root)
+                self.assertEqual(caught.exception.code, "path_outside_workspace")
+
+    def test_the_root_git_directory_is_refused(self):
+        self.write(".git/config")
+        self.link(".git/config")
+        with self.assertRaises(ToolError) as caught:
+            sync.instruction_target(self.root)
+        self.assertEqual(caught.exception.code, "path_outside_workspace")
+
+    def test_an_ordinary_link_and_a_near_name_still_resolve(self):
+        for target in ("docs/guide.md", ".github/AGENTS.md", "x.git/AGENTS.md"):
+            self.write(target)
+            self.link(target)
+            self.assertEqual(sync.instruction_target(self.root), os.path.join(self.root, target))
+
+    def test_a_vendored_directory_behind_a_link_is_refused(self):
+        self.write("elsewhere/standards/README.md")
+        os.symlink("elsewhere", os.path.join(self.root, "docs"))
+        with self.assertRaises(ToolError) as caught:
+            sync._stage(mock.Mock(state=self.root), self.root)
+        self.assertEqual(caught.exception.code, "path_outside_workspace")
+
+
+class DurableWrite(unittest.TestCase):
+
+    def test_a_file_is_replaced_whole_or_left_as_it_was(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "record.json")
+            with open(path, "wb") as handle:
+                handle.write(b"old")
+            os.chmod(path, 0o600)
+            durable.replace_file(path, b"new", 0o640)
+            with open(path, "rb") as handle:
+                self.assertEqual(handle.read(), b"new")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
+
+            failure = OSError(errno.EIO, "rename failed")
+            with mock.patch.object(durable.os, "replace", side_effect=failure):
+                with self.assertRaises(OSError) as caught:
+                    durable.replace_file(path, b"newer", 0o600)
+            self.assertIs(caught.exception, failure)
+            with open(path, "rb") as handle:
+                self.assertEqual(handle.read(), b"new")
+            self.assertEqual(os.listdir(tmp), ["record.json"])
+
+
+class SyncWriteBack(unittest.TestCase):
+
+    def test_only_changed_files_are_replaced_and_stale_ones_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+            stage, root = os.path.join(tmp, "stage"), os.path.join(tmp, "root")
+            for top in (stage, root):
+                os.makedirs(os.path.join(top, "docs", "standards", "STD-01"))
+                with open(os.path.join(top, "AGENTS.md"), "w") as handle:
+                    handle.write("# A\n")
+                with open(os.path.join(top, "docs", "standards", "same.md"), "w") as handle:
+                    handle.write("same\n")
+            with open(os.path.join(stage, "docs", "standards", "STD-01", "new.md"), "w") as h:
+                h.write("new\n")
+            with open(os.path.join(root, "docs", "standards", "old.md"), "w") as handle:
+                handle.write("old\n")
+            changed, removed = sync.write_back(stage, root)
+            self.assertEqual((changed, removed),
+                             (["docs/standards/STD-01/new.md"], ["docs/standards/old.md"]))
+
+
+class Export(unittest.TestCase):
+    """scripts/export-orbit-plugin.py, run on a commit of a scratch repository that holds the
+    script, the plugin and a stray file, so the test needs no commit of the canon repository."""
+
+    def commit_plugin(self, tmp):
+        repo = os.path.join(tmp, "repo")
+        os.makedirs(os.path.join(repo, "scripts"))
+        shutil.copy(os.path.join(support.REPO, "scripts", "export-orbit-plugin.py"),
+                    os.path.join(repo, "scripts"))
+        shutil.copytree(os.path.join(support.REPO, "scripts", "bounded_run"),
+                        os.path.join(repo, "scripts", "bounded_run"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(support.PLUGIN, os.path.join(repo, "plugin", ".orbit-plugin"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        with open(os.path.join(repo, "other.txt"), "w") as handle:
+            handle.write("not exported\n")
+        support.git(repo, "init", "-q")
+        support.git(repo, "add", "-A")
+        support.git(repo, "commit", "-q", "-m", "plugin")
+        return repo, support.git(repo, "rev-parse", "HEAD")
+
+    def export(self, repo, rev, out):
+        os.makedirs(out)
+        done = subprocess.run(["python3", "-I", os.path.join(repo, "scripts",
+                                                              "export-orbit-plugin.py"),
+                               "--rev", rev, "--out", out],
+                              capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        with open(os.path.join(out, "canon-adapter-export.json"), encoding="utf-8") as handle:
+            manifest = json.load(handle)
+        with open(os.path.join(out, "canon-adapter-export.tar.gz"), "rb") as handle:
+            archive = handle.read()
+        return manifest, archive
+
+    def test_the_archive_holds_the_runnable_plugin_and_no_test_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, commit = self.commit_plugin(tmp)
+            manifest, archive = self.export(repo, commit, os.path.join(tmp, "a"))
+            again, archive_again = self.export(repo, commit, os.path.join(tmp, "b"))
+            self.assertEqual((manifest, archive), (again, archive_again))
+            self.assertEqual(manifest["canon_commit"], commit)
+            self.assertEqual(manifest["binary"]["revision"], commit)
+            self.assertIn("--rev %s --locked canon" % commit, manifest["binary"]["obtain"])
+            self.assertEqual(manifest["archive"]["sha256"], hashlib.sha256(archive).hexdigest())
+            with tarfile.open(os.path.join(tmp, "a", "canon-adapter-export.tar.gz")) as tar:
+                members = sorted(member.name[len("canon-adapter/"):]
+                                 for member in tar.getmembers() if member.isfile())
+            self.assertEqual(members, sorted(item["path"] for item in manifest["files"]))
+            self.assertIn("plugin/.orbit-plugin/plugin.yaml", members)
+            self.assertIn("plugin/.orbit-plugin/bin/canon-orbit", members)
+            self.assertIn("plugin/.orbit-plugin/README.md", members)
+            self.assertFalse([name for name in members
+                              if "/tests/" in name or not name.startswith("plugin/.orbit-plugin/")])
+            self.assertFalse(manifest["goldens"]["shipped"])
+
+    def test_a_private_task_id_refuses_the_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = self.commit_plugin(tmp)
+            with open(os.path.join(repo, "plugin", ".orbit-plugin", "README.md"), "a") as handle:
+                handle.write("See " + "ORB" + "-1.\n")
+            support.git(repo, "commit", "-q", "-am", "leak")
+            out = os.path.join(tmp, "out")
+            os.makedirs(out)
+            done = subprocess.run(["python3", "-I", os.path.join(repo, "scripts",
+                                                              "export-orbit-plugin.py"),
+                                   "--rev", "HEAD", "--out", out],
+                                  capture_output=True, text=True, timeout=60, check=False)
+            self.assertEqual((done.returncode, os.listdir(out)), (1, []))
+
+
+class CallbackRefusal(unittest.TestCase):
+    """An `orbit tool run` refusal is reported by its JSON error, past any log line before it."""
+
+    WARN = ('2026-12-09T04:18:03.163449Z  WARN orbit.core.actor: no actor identity resolved; '
+            'recording last-resort unknown actor="unknown"')
+
+    def call(self, stderr, stdout=""):
+        with tempfile.TemporaryDirectory() as root:
+            fake = os.path.join(root, "orbit")
+            with open(fake, "w", encoding="utf-8") as handle:
+                handle.write("#!%s\nimport sys\nsys.stdout.write(%r)\nsys.stderr.write(%r)\n"
+                             "sys.exit(1)\n" % (sys.executable, stdout, stderr))
+            os.chmod(fake, 0o700)
+            orbit = orbit_cli.Orbit(root)
+            orbit.program = fake
+            with self.assertRaises(ToolError) as caught:
+                orbit.call("orbit.friction", {"action": "add"})
+        return caught.exception
+
+    def test_the_json_error_after_a_warning_is_the_message(self):
+        error = self.call(self.WARN + "\n" + self.WARN + "\n"
+                          + '{"error":"capability denied: friction write","code":"denied"}\n')
+        self.assertEqual(error.code, "orbit_callback_failed")
+        self.assertEqual(error.message,
+                         "orbit.friction failed: capability denied: friction write (denied)")
+        self.assertIn("WARN", error.detail["stderr"])
+
+    def test_a_plain_error_line_after_a_warning_is_the_message(self):
+        error = self.call(self.WARN + "\nerror: the store is locked\n")
+        self.assertEqual(error.message, "orbit.friction failed: error: the store is locked")
+
+    def test_only_log_lines_name_the_exit_status(self):
+        self.assertEqual(self.call(self.WARN + "\n").message, "orbit.friction failed: exit 1")
+
+
+class Process(unittest.TestCase):
+    """The child runner: within-limit output, a deadline and a cap enforced while draining."""
+
+    def child(self, source, **options):
+        return process.run([sys.executable, "-I", "-c", source], **options)
+
+    def test_within_the_cap_both_streams_and_the_exit_code_come_back(self):
+        code, out, err = self.child(
+            "import sys; sys.stdout.write('héllo'); sys.stderr.write('warn'); sys.exit(3)",
+            output_cap=64)
+        self.assertEqual((code, out, err), (3, "héllo", "warn"))
+
+    def test_output_of_exactly_the_cap_is_kept(self):
+        _, out, _ = self.child("import sys; sys.stdout.write('a' * 8)", output_cap=8)
+        self.assertEqual(out, "a" * 8)
+
+    def test_stdin_reaches_the_child(self):
+        _, out, _ = self.child("import sys; sys.stdout.write(sys.stdin.read().upper())",
+                               stdin="abc", output_cap=64)
+        self.assertEqual(out, "ABC")
+
+    def test_stdout_past_the_cap_stops_the_child_while_it_is_still_writing(self):
+        started = time.monotonic()
+        with self.assertRaises(ToolError) as caught:
+            self.child("import sys\nwhile True: sys.stdout.write('x' * 4096); sys.stdout.flush()",
+                       output_cap=8, timeout=30)
+        self.assertLess(time.monotonic() - started, 20)
+        error = caught.exception
+        self.assertEqual(error.code, "program_output_too_large")
+        self.assertFalse(error.retryable)
+        self.assertEqual(error.detail, {"stream": "stdout", "limit_bytes": 8})
+        self.assertIn("8 bytes", error.message)
+
+    def test_stderr_past_the_cap_is_refused_and_named(self):
+        with self.assertRaises(ToolError) as caught:
+            self.child("import sys; sys.stderr.write('e' * 100)", output_cap=8)
+        self.assertEqual(caught.exception.code, "program_output_too_large")
+        self.assertEqual(caught.exception.detail["stream"], "stderr")
+
+    def test_timeout_and_output_cap_sweep_the_group_before_reaping_its_leader(self):
+        cases = (
+            ({"timeout": 0}, "program_timeout", True, None),
+            ({"output_cap": 8}, "program_output_too_large", False,
+             {"stream": "stdout", "limit_bytes": 8}),
+        )
+        for options, code, retryable, detail in cases:
+            with self.subTest(code=code), tempfile.TemporaryFile() as stdout, \
+                    tempfile.TemporaryFile() as stderr:
+                stdout.write(b"output beyond the cap")
+                stdout.seek(0)
+                child = mock.Mock(pid=123, returncode=None, stdin=None,
+                                  stdout=stdout, stderr=stderr)
+                events = []
+                leader_exited = False
+                descendant_alive = True
+
+                def signal_group(pgid, sig):
+                    nonlocal leader_exited, descendant_alive
+                    self.assertEqual(pgid, child.pid)
+                    self.assertIsNone(child.returncode, "group signalled after leader reap")
+                    events.append(sig)
+                    if sig == signal.SIGTERM:
+                        leader_exited = True
+                    elif sig == signal.SIGKILL:
+                        self.assertTrue(leader_exited)
+                        descendant_alive = False
+                    elif not descendant_alive:
+                        raise ProcessLookupError
+                    elif code == "program_output_too_large":
+                        raise PermissionError(errno.EPERM, "Group probe unavailable")
+
+                def reap(timeout):
+                    self.assertTrue(leader_exited)
+                    events.append(("reap", timeout))
+                    child.returncode = -signal.SIGTERM
+                    return child.returncode
+
+                child.wait.side_effect = reap
+                with mock.patch.object(process.subprocess, "Popen", return_value=child), \
+                        mock.patch.object(process.os, "killpg", side_effect=signal_group), \
+                        mock.patch.object(process, "time", wraps=time) as clock:
+                    clock.sleep.side_effect = lambda delay: events.append(("grace", delay))
+                    with self.assertRaises(ToolError) as caught:
+                        process.run(["fixture"], **options)
+
+                error = caught.exception
+                self.assertEqual((error.code, error.retryable, error.detail),
+                                 (code, retryable, detail))
+                self.assertEqual(events, [
+                    signal.SIGTERM, ("grace", process.KILL_GRACE_SECONDS), 0,
+                    signal.SIGKILL, ("reap", process.KILL_GRACE_SECONDS),
+                ])
+                self.assertFalse(descendant_alive)
+
+    def _wait_until_zombie(self, pid, timeout=5):
+        if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+            os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+            return
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            stat = subprocess.check_output(
+                ["ps", "-o", "stat=", "-p", str(pid)], text=True
+            ).strip()
+            if stat.startswith("Z"):
+                return
+            time.sleep(0.01)
+        self.fail("child %d did not exit into zombie state within %ds" % (pid, timeout))
+
+    def test_zombie_leader_killpg_eperm_preserves_cap_tool_error_and_reaps(self):
+        real_popen = subprocess.Popen
+        spawned = []
+
+        def record_popen(*args, **kwargs):
+            child = real_popen(*args, **kwargs)
+            spawned.append(child)
+            return child
+
+        def wait_then_eperm(pgid, sig):
+            # Force the child to exit into an unreaped zombie before killpg,
+            # then raise Darwin's EPERM so both Linux and macOS cover the path.
+            self.assertTrue(spawned)
+            self._wait_until_zombie(spawned[-1].pid)
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        with mock.patch.object(process.subprocess, "Popen", side_effect=record_popen), \
+                mock.patch.object(process.os, "killpg", side_effect=wait_then_eperm):
+            with self.assertRaises(ToolError) as caught:
+                self.child("import sys; sys.stderr.write('e' * 100)", output_cap=8)
+        self.assertEqual(caught.exception.code, "program_output_too_large")
+        self.assertEqual(caught.exception.detail["stream"], "stderr")
+        self.assertEqual(len(spawned), 1)
+        self.assertIsNotNone(spawned[0].returncode)
+
+    def test_stop_reaps_exited_zombie_leader_with_real_killpg(self):
+        with subprocess.Popen(
+            [sys.executable, "-I", "-c", "import sys; sys.exit(0)"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        ) as child:
+            # Wait for the child to exit while keeping it unreaped (zombie).
+            self._wait_until_zombie(child.pid)
+            process._stop(child)
+            self.assertEqual(child.returncode, 0)
+
+    def test_stop_waits_out_killpg_eperm_while_the_leader_is_exiting(self):
+        # Hold the leader alive through EPERM, then release it when _stop
+        # enters the bounded wait. The old poll-only cleanup must raise.
+        with subprocess.Popen(
+            [sys.executable, "-I", "-c",
+             "import sys; print('ready', flush=True); sys.stdin.read()"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            text=True,
+        ) as child:
+            self.assertEqual(child.stdout.readline(), "ready\n")
+            real_wait = child.wait
+            signals = []
+
+            def eperm(pgid, sig):
+                self.assertEqual(pgid, child.pid)
+                self.assertIsNone(child.poll())
+                signals.append(sig)
+                raise PermissionError(errno.EPERM, "Operation not permitted")
+
+            def release_and_wait(timeout=None):
+                self.assertEqual(timeout, process.EXIT_SETTLE_SECONDS)
+                child.stdin.close()
+                return real_wait(timeout=timeout)
+
+            try:
+                with mock.patch.object(process.os, "killpg", side_effect=eperm), \
+                        mock.patch.object(child, "wait", side_effect=release_and_wait) as wait:
+                    process._stop(child)
+                wait.assert_called_once()
+                self.assertEqual(signals, [signal.SIGTERM, 0, signal.SIGKILL])
+            finally:
+                child.stdin.close()
+            self.assertEqual(child.returncode, 0)
+
+    def test_stop_reraises_killpg_eperm_while_child_is_still_running(self):
+        real_killpg = os.killpg
+        with subprocess.Popen(
+            [sys.executable, "-I", "-c", "import time; time.sleep(60)"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        ) as child:
+            try:
+                with mock.patch.object(
+                    process.os,
+                    "killpg",
+                    side_effect=PermissionError(errno.EPERM, "Operation not permitted"),
+                ):
+                    with self.assertRaises(PermissionError):
+                        process._stop(child)
+                self.assertIsNone(child.poll())
+            finally:
+                try:
+                    real_killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait(timeout=5)
+
+    def test_a_large_stdin_and_large_stdout_do_not_deadlock(self):
+        payload = "z" * (1024 * 1024)
+        _, out, _ = self.child("import sys; sys.stdout.write(sys.stdin.read())",
+                               stdin=payload, output_cap=2 * 1024 * 1024, timeout=30)
+        self.assertEqual(len(out), len(payload))
+
+    def test_a_grandchild_holding_stdin_does_not_hold_the_call(self):
+        source = ("import subprocess, sys\n"
+                  "grandchild = subprocess.Popen(['sleep', '30'], stdout=subprocess.DEVNULL,"
+                  " stderr=subprocess.DEVNULL)\n"
+                  "with open(sys.argv[1], 'w') as handle: handle.write(str(grandchild.pid))\n")
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = os.path.join(directory, "grandchild.pid")
+            started = time.monotonic()
+            try:
+                code, _, _ = process.run([sys.executable, "-I", "-c", source, pid_file],
+                                         stdin="x" * (1024 * 1024), timeout=30)
+                elapsed = time.monotonic() - started
+            finally:
+                if os.path.exists(pid_file):
+                    with open(pid_file) as handle:
+                        grandchild = int(handle.read())
+                    try:
+                        os.kill(grandchild, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+        self.assertEqual(code, 0)
+        self.assertLess(elapsed, 20)
+
+    def test_a_stalled_child_is_a_retryable_timeout(self):
+        with self.assertRaises(ToolError) as caught:
+            self.child("import time; time.sleep(60)", timeout=1)
+        self.assertEqual(caught.exception.code, "program_timeout")
+        self.assertTrue(caught.exception.retryable)
+
+    def test_a_missing_program_is_unavailable(self):
+        with self.assertRaises(ToolError) as caught:
+            process.run(["/nonexistent/canon-orbit-test"])
+        self.assertEqual(caught.exception.code, "program_unavailable")
+
+
+class ProcessTable(unittest.TestCase):
+    """The `ps` probe fails closed: a stalled probe is killed and reaped, never waited on."""
+
+    def test_a_stalled_ps_probe_is_killed_and_reaped_promptly(self):
+        real_popen = subprocess.Popen
+        spawned = []
+
+        def stall(*args, **kwargs):
+            proc = real_popen([sys.executable, "-I", "-c", "import time; time.sleep(10)"],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            spawned.append(proc)
+            return proc
+
+        with mock.patch("subprocess.Popen", stall):
+            with mock.patch.object(support, "CHILD_TIMEOUT", 0.2):
+                started = time.monotonic()
+                with self.assertRaisesRegex(OSError, "ps did not answer"):
+                    support._process_table()
+                elapsed = time.monotonic() - started
+        # The 10s sleeper would hold a naive `Popen.__exit__` wait for the full 10s.
+        self.assertLess(elapsed, 5)
+        (probe,) = spawned
+        # Terminated by SIGKILL and reaped: no zombie is left behind.
+        self.assertEqual(probe.returncode, -signal.SIGKILL)
+        self.assertIsNotNone(probe.poll())
+
+
+class NativeChild(unittest.TestCase):
+    """The runner of a native canon call: a timeout or an exit ends it and the backend it started,
+    and nothing is signalled once the child is reaped."""
+
+    # A stand-in for canon: it starts a backend in a process group of its own, as the kit's runner
+    # does, and writes its pid to a file. Then, by mode: `sweep` waits and, on SIGTERM, sweeps the
+    # backend and exits (a supervisor); `ignore` waits and ignores SIGTERM (a stalled one, which
+    # only SIGKILL ends); `leave` exits 0 once the `go` file exists and leaves the backend, and a
+    # member of its own group that ignores SIGTERM, running.
+    STAND_IN = (
+        "import os, signal, subprocess, sys, time\n"
+        "pid_file, mode = sys.argv[1], sys.argv[2]\n"
+        "idle = [sys.executable, '-I', '-c', 'import time; time.sleep(600)']\n"
+        "backend = subprocess.Popen(idle, preexec_fn=os.setpgrp)\n"
+        "def stop(*_):\n"
+        "    os.killpg(backend.pid, signal.SIGKILL)\n"
+        "    backend.wait()\n"
+        "    os._exit(143)\n"
+        "signal.signal(signal.SIGTERM, stop if mode == 'sweep' else signal.SIG_IGN)\n"
+        "member = None\n"
+        "if mode == 'leave':\n"
+        "    member = subprocess.Popen([sys.executable, '-I', '-c',\n"
+        "        'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(600)'])\n"
+        "with open(pid_file + '.tmp', 'w') as handle:\n"
+        "    handle.write('%d %d' % (backend.pid, member.pid if member else 0))\n"
+        "os.rename(pid_file + '.tmp', pid_file)\n"
+        "while mode != 'leave' or not os.path.exists(pid_file + '.go'): time.sleep(0.02)\n")
+
+    def setUp(self):
+        self.directory = tempfile.mkdtemp(prefix="canon-native-")
+        self.addCleanup(shutil.rmtree, self.directory, True)
+        self.pid_file = os.path.join(self.directory, "backend.pid")
+        self.started = []
+        self.addCleanup(self.kill_started)
+        self.events = []
+
+    def kill_started(self):
+        for pid in self.started:
+            if support.alive(pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def _track_reap(self, child):
+        """Log the first reap of `child.process` via wait or poll in `self.events`."""
+        real_wait, real_poll = child.process.wait, child.process.poll
+
+        def reaped_wait(*args, **kwargs):
+            already = child.process.returncode is not None
+            result = real_wait(*args, **kwargs)
+            if not already and child.process.returncode is not None:
+                self.events.append(("reap", child.pid, None))
+            return result
+
+        def reaped_poll(*args, **kwargs):
+            already = child.process.returncode is not None
+            result = real_poll(*args, **kwargs)
+            if not already and result is not None:
+                self.events.append(("reap", child.pid, None))
+            return result
+
+        child.process.wait = reaped_wait
+        child.process.poll = reaped_poll
+
+    def stand_in(self, mode, grace=2):
+        """The stand-in as a Child, with every signal and the reap logged in order."""
+        child = support.Child([sys.executable, "-I", "-c", self.STAND_IN, self.pid_file, mode],
+                              grace=grace)
+        self._track_reap(child)
+        self.addCleanup(child._finish)
+        return child
+
+    def logging_signals(self):
+        real_kill, real_killpg = os.kill, os.killpg
+
+        def kill(pid, number):
+            self.events.append(("kill", pid, number))
+            return real_kill(pid, number)
+
+        def killpg(pid, number):
+            self.events.append(("killpg", pid, number))
+            return real_killpg(pid, number)
+
+        for name, wrapper in (("kill", kill), ("killpg", killpg)):
+            patcher = mock.patch.object(os, name, wrapper)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def await_backend(self, child):
+        """Wait until the stand-in's backend is up; its pids, noted for cleanup."""
+        deadline = time.monotonic() + 30
+        while not os.path.exists(self.pid_file):
+            table = child.observe()
+            if child.process.returncode is not None or (
+                table is not None
+                and (child.pid not in table or not support._live(table[child.pid]))
+            ):
+                self.fail("the stand-in exited before its backend started")
+            self.assertLess(time.monotonic(), deadline, "the backend never started")
+            time.sleep(0.02)
+        with open(self.pid_file, encoding="utf-8") as handle:
+            backend, member = [int(field) for field in handle.read().split()]
+        self.started += [pid for pid in (backend, member) if pid]
+        self.assertNotEqual(os.getpgid(backend), child.pid)
+        self.assertTrue(support.alive(backend))
+        child.observe()
+        return backend, member
+
+    def test_a_stand_in_that_exits_before_starting_its_backend_fails_promptly(self):
+        self.logging_signals()
+        child = support.Child([sys.executable, "-I", "-c", "import sys; sys.exit(7)"])
+        self._track_reap(child)
+        started = time.monotonic()
+        with child:
+            with self.assertRaisesRegex(AssertionError, "exited before its backend started"):
+                self.await_backend(child)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(child.returncode, 7)
+        self.assertSignalsBeforeReap()
+        self.assertEqual(self.events, [("reap", child.pid, None)])
+
+    def test_finish_and_signal_do_not_signal_when_process_returncode_is_already_set(self):
+        self.logging_signals()
+        child = support.Child([sys.executable, "-I", "-c", "import sys; sys.exit(7)"])
+        with mock.patch.object(support, "_process_table", side_effect=OSError("no ps")):
+            with child:
+                self.assertEqual(child.process.wait(timeout=5), 7)
+                self.assertFalse(child._reaped)
+                child._signal(child.pid, signal.SIGTERM, group=True)
+                child._signal(child.pid, signal.SIGKILL)
+        self.assertEqual(self.events, [])
+        self.assertTrue(child._reaped)
+        self.assertEqual(child.returncode, 7)
+
+    def test_reaped_leader_reports_known_survivor_without_signalling(self):
+        child = support.Child.__new__(support.Child)
+        child.pid, child.grace = 100, 0
+        child.process = mock.Mock(returncode=7)
+        child.returncode, child._reaped = None, False
+        child._known = {101: "start"}
+        reader = mock.Mock()
+        reader.is_alive.return_value = True
+        child._readers = [reader]
+        table = {101: (1, 100, "S", "start")}
+        with mock.patch.object(support, "_process_table", return_value=table), \
+                mock.patch.object(os, "kill") as kill, mock.patch.object(os, "killpg") as killpg:
+            with self.assertRaisesRegex(support.SweepError, r"left: \[101\]"):
+                child._finish()
+            child._finish()
+        kill.assert_not_called()
+        killpg.assert_not_called()
+        self.assertEqual(child.returncode, 7)
+        self.assertTrue(child._reaped)
+        child.process.stdout.close.assert_not_called()
+
+    def test_reaped_leader_reports_unverified_members_and_blocked_readers(self):
+        for known, table, reader_alive in (({101: "start"}, None, False), ({}, {}, True)):
+            with self.subTest(known=known):
+                child = support.Child.__new__(support.Child)
+                child.pid, child.grace = 100, 0
+                child.process = mock.Mock(returncode=7)
+                child.returncode, child._reaped, child._known = None, False, known
+                reader = mock.Mock()
+                reader.is_alive.return_value = reader_alive
+                child._readers = [reader]
+                probe = mock.Mock(side_effect=OSError("no ps")) if table is None else mock.Mock(return_value=table)
+                with mock.patch.object(support, "_process_table", probe), \
+                        mock.patch.object(os, "kill") as kill, mock.patch.object(os, "killpg") as killpg:
+                    with self.assertRaises(support.SweepError):
+                        child._finish()
+                kill.assert_not_called()
+                killpg.assert_not_called()
+
+    def assertSignalsBeforeReap(self):
+        """The child was reaped once, and nothing at all was signalled after that (STD-03 R14)."""
+        reaps = [index for index, event in enumerate(self.events) if event[0] == "reap"]
+        self.assertEqual(len(reaps), 1, self.events)
+        self.assertEqual([event for event in self.events[reaps[0]:] if event[0] != "reap"], [])
+
+    def signals(self, number):
+        return [event for event in self.events if event[0] != "reap" and event[2] == number]
+
+    def test_a_timeout_stops_a_supervisor_that_sweeps_its_backend(self):
+        self.logging_signals()
+        child = self.stand_in("sweep")
+        with child:
+            backend, _ = self.await_backend(child)
+            started = time.monotonic()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                child.collect(timeout=0.5)
+            elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 5)
+        self.assertEqual(child.returncode, 143)
+        self.assertFalse(support.alive(backend))
+        # The supervisor ended on SIGTERM: the leader's group was never SIGKILLed.
+        self.assertEqual(self.events[0], ("killpg", child.pid, signal.SIGTERM))
+        self.assertEqual(self.signals(signal.SIGKILL), [])
+        self.assertSignalsBeforeReap()
+
+    def test_a_timeout_kills_a_stalled_supervisor_and_the_backend_it_left(self):
+        self.logging_signals()
+        child = self.stand_in("ignore")
+        with child:
+            backend, _ = self.await_backend(child)
+            started = time.monotonic()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                child.collect(timeout=0.5)
+            elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 10)
+        self.assertGreaterEqual(elapsed, 0.5 + 2)
+        self.assertEqual(child.returncode, -signal.SIGKILL)
+        self.assertFalse(support.alive(backend))
+        self.assertEqual(support.descendants(os.getpid()), [])
+        # SIGTERM to the group first; SIGKILL to the group and to the backend only after the grace.
+        self.assertEqual(self.events[0], ("killpg", child.pid, signal.SIGTERM))
+        self.assertIn(("killpg", child.pid, signal.SIGKILL), self.events)
+        self.assertIn(("kill", backend, signal.SIGKILL), self.events)
+        self.assertSignalsBeforeReap()
+
+    def test_a_clean_exit_with_nothing_left_sends_no_signal(self):
+        self.logging_signals()
+        with support.Child([sys.executable, "-I", "-c", "print('ok')"]) as child:
+            self._track_reap(child)
+            self.assertEqual(child.collect(timeout=30), ("ok\n", ""))
+        self.assertEqual(child.returncode, 0)
+        self.assertEqual(self.events, [("reap", child.pid, None)])
+
+    def test_a_clean_exit_that_left_members_sweeps_them_before_the_reap(self):
+        self.logging_signals()
+        child = self.stand_in("leave")
+        with child:
+            backend, member = self.await_backend(child)
+            open(self.pid_file + ".go", "w", encoding="utf-8").close()
+            out, err = child.collect(timeout=30)
+        self.assertEqual((child.returncode, out, err), (0, "", ""))
+        # The leader had exited and was still unreaped when its group was probed and signalled.
+        self.assertEqual(self.events[0], ("killpg", child.pid, signal.SIGTERM))
+        self.assertIn(("killpg", child.pid, signal.SIGKILL), self.events)
+        self.assertIn(("kill", backend, signal.SIGKILL), self.events)
+        self.assertFalse(support.alive(backend))
+        self.assertFalse(support.alive(member))
+        self.assertSignalsBeforeReap()
+
+    def test_the_whole_of_a_large_output_is_captured_on_both_streams(self):
+        script = ("import sys\n"
+                  "for _ in range(200):\n"
+                  "    sys.stdout.write('o' * 9999 + '\\n')\n"
+                  "    sys.stderr.write('e' * 9999 + '\\n')\n")
+        done = support.run_native([sys.executable, "-I", "-c", script], timeout=60)
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.stdout, ("o" * 9999 + "\n") * 200)
+        self.assertEqual(done.stderr, ("e" * 9999 + "\n") * 200)
+
+    def test_output_past_the_capture_limit_stops_the_child(self):
+        started = time.monotonic()
+        child = support.Child([sys.executable, "-I", "-c",
+                               "import sys;\nwhile True: sys.stdout.write('x' * 65536); sys.stdout.flush()"],
+                              grace=1, output_limit=1024)
+        with child:
+            with self.assertRaises(support.OutputLimitExceeded):
+                child.collect(timeout=10)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertFalse(support.alive(child.pid))
+        self.assertEqual(support.descendants(os.getpid()), [])
+
+    def test_run_native_reports_the_exit_code_and_raises_and_leaves_nothing_on_a_timeout(self):
+        failed = support.run_native([sys.executable, "-I", "-c", "import sys; sys.exit(3)"])
+        self.assertEqual(failed.returncode, 3)
+        started = time.monotonic()
+        try:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                support.run_native([sys.executable, "-I", "-c", self.STAND_IN,
+                                    self.pid_file, "ignore"], timeout=0.5, grace=2)
+        finally:
+            if os.path.exists(self.pid_file):
+                with open(self.pid_file, encoding="utf-8") as handle:
+                    self.started += [int(field) for field in handle.read().split() if int(field)]
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertTrue(self.started)
+        self.assertTrue(all(not support.alive(pid) for pid in self.started))
+        self.assertEqual(support.descendants(os.getpid()), [])
+
+    def test_a_probe_that_cannot_answer_counts_as_survival_and_is_never_a_clean_exit(self):
+        with mock.patch.object(support, "_process_table", side_effect=OSError("no ps")):
+            self.assertTrue(support.alive(os.getpid()))
+            self.logging_signals()
+            child = self.stand_in("ignore", grace=0.3)
+            with child:
+                # The leader has not exited as far as anyone can tell, so the wait times out,
+                # and the group cannot be proven gone: the runner says so.
+                with self.assertRaises(support.SweepError):
+                    child.collect(timeout=0.2)
+        self.assertEqual(self.events[0], ("killpg", child.pid, signal.SIGTERM))
+        self.assertIn(("killpg", child.pid, signal.SIGKILL), self.events)
+        self.assertSignalsBeforeReap()
+        self.kill_started_group(child)
+
+    def kill_started_group(self, child):
+        # The backend was never seen, so the runner could not sweep it; this test does.
+        try:
+            with open(self.pid_file, encoding="utf-8") as handle:
+                self.started += [int(field) for field in handle.read().split() if int(field)]
+        except FileNotFoundError:
+            pass
+
+
+class Envelope(support.Sandbox):
+
+    def run_backend(self, stdin, *args):
+        return subprocess.run([support.BACKEND, *args], input=stdin, capture_output=True,
+                              text=True, env=self.env(), timeout=60, check=False)
+
+    def test_a_bad_envelope_unknown_tool_and_arguments(self):
+        done = self.run_backend("not json")
+        self.assertEqual(json.loads(done.stdout)["error"]["code"], "invalid_envelope")
+        response = self.call(self.tmp, "nope")
+        self.assertEqual(response["error"]["code"], "unknown_tool")
+        self.assertEqual(self.run_backend("", "extra").returncode, 2)
+
+    def test_without_canon_on_path_a_canon_call_is_refused(self):
+        self.assertEqual(self.refused(self.tmp, "misses")["code"],
+                         "canon_unavailable")
+
+    def test_without_plugin_state_the_call_is_refused(self):
+        env = self.env()
+        del env["ORBIT_PLUGIN_STATE"]
+        envelope = {"tool": "canon.misses", "input": {}, "context": {"workspace_root": self.tmp}}
+        done = subprocess.run([support.BACKEND], input=json.dumps(envelope), capture_output=True,
+                              text=True, env=env, timeout=60, check=False)
+        self.assertEqual(json.loads(done.stdout)["error"]["code"], "state_unavailable")
+
+
+if __name__ == "__main__":
+    unittest.main()

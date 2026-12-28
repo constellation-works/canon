@@ -1,8 +1,7 @@
-//! `canon amend` through the built binary, on a frozen legacy-layout copy of
-//! ten standards (`tests/fixture/amend/standards/`, never this repository's
-//! `docs/standards`, which a sync re-vendors in a newer layout) migrated to
-//! format 1 and committed: STD-01 (a
-//! newest-first changelog, a three-column `checks.md`), STD-03 (paragraph
+//! `canon amend` through the built binary, on a frozen format 1 copy of
+//! ten standards (`tests/fixture/amend/`, never this repository's
+//! `docs/standards`, which a sync re-vendors in a newer layout), committed:
+//! STD-01 (a newest-first changelog, a three-column `checks.md`), STD-03 (paragraph
 //! reasons in `why.md`) and STD-11 (an oldest-first changelog, `##` cluster
 //! sections in `why.md`), plus the format's `_template/`. Each test builds
 //! its own copy. Versions are read from the copy, never hard-coded.
@@ -32,13 +31,19 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Output;
+
 use support::{Fixture, copy_dir, text};
 
-/// The frozen legacy-layout standards the canon is built from. They do not
-/// follow `docs/standards`: a sync of the canon re-vendors that in the newest
-/// layout, which `canon migrate` is not given.
-const LEGACY_STANDARDS: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture/amend/standards");
+/// The frozen standards, each with its `rules.toml`, the canon is built from.
+/// They do not follow `docs/standards`: a sync of the canon re-vendors that
+/// in the newest layout.
+const STANDARDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture/amend/standards");
+
+/// The declaration that names them.
+const DECLARATION: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixture/amend/canon.toml"
+);
 
 /// The format's template, as `canon init` writes it.
 const TEMPLATE: &str = concat!(
@@ -59,22 +64,16 @@ struct Canon {
 }
 
 impl Canon {
-    /// The frozen legacy standards and the template under `docs/standards/`,
-    /// migrated and committed.
+    /// The frozen standards and the template under `docs/standards/`, with
+    /// the declaration, committed.
     fn new() -> Self {
         let fx = Fixture::new();
         let dir = fx.elsewhere("umbrella");
         let standards = dir.join("docs/standards");
         std::fs::create_dir_all(&standards).unwrap();
-        copy_dir(Path::new(LEGACY_STANDARDS), &standards);
+        copy_dir(Path::new(STANDARDS), &standards);
+        std::fs::copy(DECLARATION, dir.join("canon.toml")).unwrap();
         let canon = Self { fx, dir };
-        let migrated = canon.run(&["migrate", "constellation"]);
-        assert_eq!(
-            migrated.status.code(),
-            Some(0),
-            "{}",
-            text(&migrated.stderr)
-        );
         copy_dir(Path::new(TEMPLATE), &standards.join("_template"));
         canon.fx.git(&canon.dir, &["init", "-q"]);
         canon.fx.serve("https://example.invalid/canon", &canon.dir);
@@ -562,6 +561,77 @@ fn a_working_tree_two_versions_ahead_is_refused() {
         json!({"op": "change", "standard": "STD-08",
         "rule": "R1", "text": "X.", "changelog": "x."}),
     );
+
+    // A stale expectation is refused before checking the working tree's
+    // version, and an invalid/missing version reports "none".
+    canon.refused(
+        "version_conflict",
+        json!({"op": "change", "standard": "STD-08", "expect_version": head - 1,
+        "rule": "R1", "text": "X.", "changelog": "x."}),
+    );
+
+    let missing_version = main.replacen(&format!("version: {head}"), "version: 0", 1);
+    canon.write("STD-08", "STD-08.md", &missing_version);
+    let none_err = canon.refused(
+        "pending_version_invalid",
+        json!({"op": "change", "standard": "STD-08",
+        "rule": "R1", "text": "X.", "changelog": "x."}),
+    );
+    assert!(
+        none_err["error"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("at version none over {head} at HEAD")),
+        "{none_err}"
+    );
+}
+
+#[test]
+fn exhausted_head_rejects_mismatched_working_version() {
+    let canon = Canon::new();
+    let head = canon.head_version("STD-11").unwrap();
+    let main = canon.read("STD-11", "main");
+    let max = main.replacen(
+        &format!("version: {head}"),
+        &format!("version: {}", u32::MAX),
+        1,
+    );
+    canon.write("STD-11", "main", &max);
+    canon.commit("exhausted version");
+    canon.write("STD-11", "main", &main);
+    canon.refused(
+        "pending_version_invalid",
+        json!({"op": "change", "standard": "STD-11",
+        "rule": "R1", "text": "Updated.", "changelog": "changed."}),
+    );
+}
+
+#[test]
+fn version_limit_refuses_bumps_but_allows_editorial() {
+    let canon = Canon::new();
+    let head = canon.head_version("STD-11").unwrap();
+    let main = canon.read("STD-11", "main").replacen(
+        &format!("version: {head}"),
+        &format!("version: {}", u32::MAX - 1),
+        1,
+    );
+    canon.write("STD-11", "main", &main);
+    canon.commit("near version limit");
+    let change = json!({"op": "change", "standard": "STD-11", "rule": "R1",
+        "text": "Updated.", "changelog": "changed."});
+    let out = canon.amend(change.clone());
+    assert_eq!(out["to_version"], u32::MAX);
+    let joined = canon.amend(json!({"op": "change", "standard": "STD-11", "rule": "R3",
+        "text": "Another update.", "changelog": "changed another rule."}));
+    assert_eq!(joined["to_version"], u32::MAX);
+    assert_eq!(joined["pending"], true);
+    canon.commit("last version");
+    canon.refused("version_exhausted", change);
+    let out = canon.amend(
+        json!({"op": "editorial", "standard": "STD-11", "rule": "R2",
+        "text": "Reworded, same meaning.", "why": "Plainer words.", "changelog": "reworded."}),
+    );
+    assert_eq!(out["to_version"], u32::MAX);
 }
 
 #[test]
@@ -1724,189 +1794,6 @@ fn an_invalid_merge_is_refused_and_writes_nothing() {
         json!({"op": "change", "standard": id, "rule": "R1", "absorbs": ["R2"], "text": "X.",
             "changelog": "x."}),
     );
-}
-
-#[test]
-fn amendment_ignores_a_foresight_directory() {
-    let canon = Canon::new();
-    std::fs::create_dir(canon.dir.join("docs/standards/foresight.toml")).unwrap();
-    canon.amend(json!({
-        "op": "change", "standard": "STD-11", "rule": "R1",
-        "text": "A context file MUST state its purpose.", "why": "Clarifies purpose.",
-        "changelog": "clarifies R1."
-    }));
-}
-
-/// Write `answers` as the canon's `foresight.toml` and commit it.
-fn answer(canon: &Canon, answers: &str) {
-    std::fs::write(canon.dir.join("docs/standards/foresight.toml"), answers).unwrap();
-    canon.commit("answers");
-    let lint = canon.run(&["lint"]);
-    assert_eq!(lint.status.code(), Some(0), "{}", text(&lint.stderr));
-}
-
-#[test]
-fn a_merge_or_retirement_that_would_orphan_a_foresight_answer_is_refused() {
-    let canon = Canon::new();
-    let id = "STD-11";
-    let (keep, fold) = two_new_rules(&canon, id);
-    answer(
-        &canon,
-        &format!("[Q-secrets-1]\nrule = [\"{id} §R{fold}\"]\n"),
-    );
-    let merge = json!({
-        "op": "merge", "standard": id, "rule": format!("R{keep}"), "absorbs": [format!("R{fold}")],
-        "text": "Merged MUST hold.", "why": "One rule reads better than two.",
-        "changelog": "merges two rules.",
-    });
-    let retire = json!({
-        "op": "retire", "standard": id, "rule": format!("R{fold}"), "text": "Gone.",
-        "changelog": "retires it.",
-    });
-    for change in [merge, retire] {
-        let error = canon.refused("canon_invalid", change);
-        let message = error["error"].as_str().unwrap();
-        assert!(message.contains("would fail the canon lint"), "{message}");
-        assert!(
-            message.contains(&format!("[Q-secrets-1] {id} §R{fold} is retired")),
-            "{message}"
-        );
-    }
-    // A change that leaves the cited rule live is written, and the canon
-    // still lints clean.
-    canon.amend(json!({
-        "op": "change", "standard": id, "rule": format!("R{fold}"),
-        "text": "Folds in MUST still hold.", "why": "Reworded.", "changelog": "rewords it.",
-    }));
-    let lint = canon.run(&["lint"]);
-    assert_eq!(lint.status.code(), Some(0), "{}", text(&lint.stderr));
-}
-
-#[test]
-fn a_malformed_unrelated_answer_does_not_hide_a_broken_citation_or_block_an_amend() {
-    let canon = Canon::new();
-    let id = "STD-11";
-    let (keep, fold) = two_new_rules(&canon, id);
-    // One valid citation beside an unrelated table with no usable answer.
-    std::fs::write(
-        canon.dir.join("docs/standards/foresight.toml"),
-        format!("[Q-secrets-1]\nrule = \"{id} §R{fold}\"\n[Q-unshipped]\naccepted = false\n"),
-    )
-    .unwrap();
-    canon.commit("answers");
-    // The full lint reports only the malformed table.
-    let lint = canon.run(&["lint", "--json"]);
-    assert_eq!(lint.status.code(), Some(1));
-    let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
-    let problems = report["problems"].as_array().unwrap();
-    assert_eq!(problems.len(), 1);
-    assert_eq!(problems[0]["code"], "foresight_invalid");
-    let merge = json!({
-        "op": "merge", "standard": id, "rule": format!("R{keep}"), "absorbs": [format!("R{fold}")],
-        "text": "Merged MUST hold.", "why": "One rule reads better than two.",
-        "changelog": "merges two rules.",
-    });
-    let retire = json!({
-        "op": "retire", "standard": id, "rule": format!("R{fold}"), "text": "Gone.",
-        "changelog": "retires it.",
-    });
-    for change in [merge, retire] {
-        let error = canon.refused("canon_invalid", change);
-        let message = error["error"].as_str().unwrap();
-        assert!(
-            message.contains(&format!("[Q-secrets-1] {id} §R{fold} is retired")),
-            "{message}"
-        );
-    }
-    // An amend that leaves the valid citation intact is written.
-    canon.amend(json!({
-        "op": "change", "standard": id, "rule": format!("R{keep}"),
-        "text": "Keeps one MUST still hold.", "why": "Reworded.", "changelog": "rewords it.",
-    }));
-    assert_eq!(canon.run(&["lint"]).status.code(), Some(1));
-
-    // Syntactically invalid TOML has no usable citations, so it does not
-    // block an amend even though the full lint still rejects the file.
-    std::fs::write(
-        canon.dir.join("docs/standards/foresight.toml"),
-        "not toml [",
-    )
-    .unwrap();
-    canon.commit("invalid answers");
-    let lint = canon.run(&["lint"]);
-    assert_eq!(lint.status.code(), Some(1));
-    assert!(text(&lint.stdout).contains("foresight.toml: is not TOML"));
-    canon.amend(json!({
-        "op": "retire", "standard": id, "rule": format!("R{fold}"), "text": "Gone.",
-        "changelog": "retires it.",
-    }));
-}
-
-#[test]
-fn an_answer_already_broken_does_not_block_an_unrelated_amend() {
-    let canon = Canon::new();
-    let id = "STD-11";
-    let (keep, fold) = two_new_rules(&canon, id);
-    canon.amend(json!({
-        "op": "retire", "standard": id, "rule": format!("R{fold}"), "text": "Gone.",
-        "changelog": "retires it.",
-    }));
-    canon.commit("retire");
-    // The citation went stale before this change; the lint says so, and an
-    // amend that does not touch it is not held for it.
-    std::fs::write(
-        canon.dir.join("docs/standards/foresight.toml"),
-        format!("[Q-secrets-1]\nrule = \"{id} §R{fold}\"\n"),
-    )
-    .unwrap();
-    canon.commit("stale answer");
-    assert_eq!(canon.run(&["lint"]).status.code(), Some(1));
-    canon.amend(json!({
-        "op": "change", "standard": id, "rule": format!("R{keep}"),
-        "text": "Keeps one MUST still hold.", "why": "Reworded.", "changelog": "rewords it.",
-    }));
-}
-
-#[test]
-fn a_stale_answer_does_not_block_a_later_merge_in_its_chain() {
-    let canon = Canon::new();
-    let id = "STD-11";
-    let (middle, first) = two_new_rules(&canon, id);
-    let cluster = canon.cluster_of(id, middle);
-    canon.amend(add(id, cluster.as_deref(), "Final rule MUST hold."));
-    canon.commit("third rule");
-    let last = first + 1;
-    let merge = |keep, fold| {
-        json!({
-            "op": "merge", "standard": id, "rule": format!("R{keep}"),
-            "absorbs": [format!("R{fold}")], "text": "Combined rule MUST hold.",
-            "why": "One rule reads better than two.", "changelog": "merges rules.",
-        })
-    };
-    canon.amend(merge(middle, first));
-    canon.commit("first merge");
-    std::fs::write(
-        canon.dir.join("docs/standards/foresight.toml"),
-        format!("[Q-secrets-1]\nrule = \"{id} §R{first}\"\n"),
-    )
-    .unwrap();
-    canon.commit("stale answer");
-    assert_eq!(canon.run(&["lint"]).status.code(), Some(1));
-    std::fs::write(
-        canon.dir.join("docs/standards/foresight.toml"),
-        format!("[Q-secrets-1]\nrule = [\"{id} §R{first}\", \"{id} §R{middle}\"]\n"),
-    )
-    .unwrap();
-    canon.refused("canon_invalid", merge(last, middle));
-    std::fs::write(
-        canon.dir.join("docs/standards/foresight.toml"),
-        format!("[Q-secrets-1]\nrule = \"{id} §R{first}\"\n"),
-    )
-    .unwrap();
-    canon.amend(merge(last, middle));
-    let lint = canon.run(&["lint"]);
-    assert_eq!(lint.status.code(), Some(1));
-    assert!(text(&lint.stdout).contains(&format!("merged into {id} §R{last}")));
 }
 
 /// The example canon, committed, outside the canon being amended: the

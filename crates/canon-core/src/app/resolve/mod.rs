@@ -8,12 +8,16 @@
 mod read;
 mod rule;
 
-use crate::app::fetch::Refusal as Declaration;
-use crate::composition::{Ctx, Runtime, State};
-use crate::format::index::Check;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
+
+use crate::app::fetch::Refusal as Declaration;
+use crate::composition::{Ctx, Runtime, State};
+use crate::format::index::Check;
+use crate::format::principle::Principle;
+use crate::format::vendor::lock::Forward;
+use crate::format::vendor::lock::Unreadable;
 
 /// What the `resolve` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,7 +71,7 @@ pub struct Resolved {
     /// Retired citations and their destinations at this pin.
     pub forwarded: Vec<Forwarded>,
     /// Cited live canon principles in the vendored copy.
-    pub principles: Vec<crate::format::principle::Principle>,
+    pub principles: Vec<Principle>,
     /// What could not be resolved; the rest is still answered.
     pub problems: Vec<Problem>,
     /// The rules the indexes list, against the limit.
@@ -83,7 +87,7 @@ pub struct Forwarded {
     pub version: Option<String>,
     /// What replaced the id.
     #[serde(flatten)]
-    pub destination: crate::format::vendor::lock::Forward,
+    pub destination: Forward,
 }
 
 /// One standard that binds the change.
@@ -252,28 +256,8 @@ pub struct Size {
     pub reduced: bool,
 }
 
-/// The rules a reader checks in one file for one standard
-/// (docs/design/certification-ledger/2_design.md §1).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RuleSet {
-    /// The standard's vendored version.
-    pub(crate) version: u32,
-    /// The live rules with `check = "review"` or `partial = true`, by
-    /// number, in file order.
-    pub(crate) rules: Vec<u32>,
-    /// Each rule of `rules` as the index lists it, with the adopter's
-    /// deviation on it, in the same order.
-    pub(crate) lines: Vec<Line>,
-    /// For each rule of `rules`, the last version that added or changed it,
-    /// as its `rules.toml` entry records: an `added` of `"unknown"` reads as
-    /// 0, so it never counts as newer than a row
-    /// (docs/design/certification-ledger/2_design.md §11).
-    pub(crate) touched: std::collections::BTreeMap<u32, u32>,
-}
-
-/// One read of an adopter's declaration and vendored copy, from which each
-/// file's [`RuleSet`] is resolved as `resolve --paths <file>` resolves it,
-/// so a change and a sweep are pointed at the same rules.
+/// One read of an adopter's declaration and vendored copy: the standards it
+/// adopts and the rules a script enforces for each.
 pub(crate) struct RuleSets {
     loaded: read::Loaded,
 }
@@ -297,41 +281,11 @@ impl RuleSets {
         self.loaded.ids()
     }
 
-    /// The declared vendored directory, relative to the root.
-    pub(crate) fn vendored_path(&self) -> &str {
-        self.loaded.path()
-    }
-
-    /// Whether `path` is the declared vendored directory or beneath it,
-    /// which holds the canon's bytes and is never certified.
-    pub(crate) fn is_vendored(&self, path: &str) -> bool {
-        rule::inside(path, self.loaded.path())
-    }
-
-    /// The vendored version of the standard `id`, when the copy holds it
-    /// and the profile applies it.
-    pub(crate) fn version(&self, id: &str) -> Option<u32> {
-        self.loaded.version(id)
-    }
-
-    /// Why the standard `id`'s vendored copy cannot be read whole, when it
-    /// cannot: not vendored, ambiguous, invalid, or its `binds` or
-    /// `rules.toml` unreadable.
-    pub(crate) fn problem(&self, id: &str) -> Option<Problem> {
-        self.loaded.problem(id)
-    }
-
     /// The live rules of the standard `id` a portable script enforces in
     /// this repository, by number; none when the copy does not hold the
     /// standard or the profile does not apply it.
     pub(crate) fn scripted(&self, id: &str) -> Vec<u32> {
         self.loaded.scripted(id)
-    }
-
-    /// The rule set of the file `path` for the standard `id`, or `None` when
-    /// the standard does not bind the path.
-    pub(crate) fn of(&self, path: &str, id: &str) -> Option<RuleSet> {
-        self.loaded.rule_set(path, id)
     }
 }
 
@@ -368,9 +322,7 @@ impl Refusal {
     pub fn message(&self) -> String {
         match self {
             Self::Declaration(refusal) => refusal.message(),
-            Self::LockFormat(found) => {
-                crate::format::vendor::lock::Unreadable::FormatUnsupported(*found).message()
-            }
+            Self::LockFormat(found) => Unreadable::FormatUnsupported(*found).message(),
             Self::AsOf(given) => {
                 format!("--as-of {given:?} is not a date such as 2027-01-14 (YYYY-MM-DD)")
             }

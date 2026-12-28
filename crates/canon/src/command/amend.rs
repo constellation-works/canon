@@ -3,9 +3,6 @@
 //! `Command`, calls `app::amend::exec`, and turns the `Outcome` into a
 //! payload (STD-02 R2).
 
-use super::change::{input, written};
-use crate::error::usage_error;
-use crate::output::Output;
 use canon_core::app::amend::{self, Outcome};
 use canon_core::app::inbox;
 use canon_core::contract::ItemId;
@@ -15,6 +12,10 @@ use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::PathBuf;
+
+use super::change::{input, written};
+use crate::error::usage_error;
+use crate::output::Output;
 
 pub(super) const AMEND_EXAMPLES: &str = "\
 Examples:
@@ -37,8 +38,7 @@ stays drafted until canon inbox resolve --applied records it.";
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct AmendArgs {
-    /// The change, as a JSON file, or - for standard input [default: none;
-    /// required unless --item]
+    /// JSON change file, or - for stdin [default: none; required unless --item]
     #[arg(
         long,
         value_name = "FILE",
@@ -47,8 +47,7 @@ pub(crate) struct AmendArgs {
     )]
     #[serde(skip)]
     pub(crate) input: Option<PathBuf>,
-    /// Write the change drafted on this inbox item instead of an input
-    /// [default: none]
+    /// Write this inbox item's drafted change, not an input [default: none]
     #[arg(long, value_name = "ID")]
     #[serde(default)]
     pub(crate) item: Option<String>,
@@ -58,13 +57,8 @@ pub(crate) struct AmendArgs {
     pub(crate) change: Option<Value>,
     /// The canon's root, which holds canon.toml and is a git checkout
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-}
-
-/// The default root: the directory the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `amend` through the `amend` app against `runtime` for `origin`, pass

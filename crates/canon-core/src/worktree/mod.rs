@@ -24,18 +24,12 @@ mod read;
 mod stamp;
 mod write;
 
+use std::path::{Component, Path, PathBuf};
+
+use crate::format::is_plain_segment;
+use error::classify;
+
 pub use error::Error;
-#[expect(
-    unused_imports,
-    reason = "kept at its path as before the split; no unit in the crate names it yet"
-)]
-pub(crate) use lock::RootLock;
-#[cfg(test)]
-#[expect(
-    unused_imports,
-    reason = "kept at its path as before the split; no unit in the crate names it yet"
-)]
-pub(crate) use probe::UndoCleanupProbe;
 #[cfg(test)]
 pub(crate) use probe::{
     clear_after_stamp, fail_dir_removal_when, fail_next_create_after_link, fail_sync_at,
@@ -43,10 +37,6 @@ pub(crate) use probe::{
     install_after_stamp, install_before_compare,
 };
 pub(crate) use stamp::Stamp;
-
-use crate::format::is_plain_segment;
-use error::classify;
-use std::path::{Component, Path, PathBuf};
 
 /// The most bytes one file may hold when read.
 pub const FILE_CAP: u64 = 4 << 20;
@@ -65,42 +55,6 @@ impl Worktree {
     #[must_use]
     pub fn new(root: PathBuf) -> Self {
         Self { root }
-    }
-
-    /// Resolve a destination, including missing components, against the current directory.
-    /// Existing links are followed before processing later parent components.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Io`] when an existing component cannot be resolved.
-    pub fn resolve_destination(path: &Path) -> Result<PathBuf, Error> {
-        let mut resolved = std::fs::canonicalize(".").map_err(|source| Error::Io {
-            path: ".".to_owned(),
-            source,
-        })?;
-        for component in path.components() {
-            match component {
-                Component::Prefix(_) | Component::RootDir => resolved.push(component.as_os_str()),
-                Component::CurDir => {}
-                Component::ParentDir => {
-                    resolved.pop();
-                }
-                Component::Normal(name) => {
-                    resolved.push(name);
-                    match std::fs::canonicalize(&resolved) {
-                        Ok(found) => resolved = found,
-                        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(source) => {
-                            return Err(Error::Io {
-                                path: resolved.display().to_string(),
-                                source,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        Ok(resolved)
     }
 
     /// The root.
@@ -179,6 +133,16 @@ impl Worktree {
         let mut trail = Vec::new();
         let followed = self.follow_noting(path, Some(&mut trail));
         (followed, trail)
+    }
+
+    /// Validate that `path` holds only plain components beneath the root and
+    /// return the joined path without checking the filesystem for links.
+    pub(super) fn plain_path(&self, path: &str) -> Result<PathBuf, Error> {
+        let mut full = self.root.clone();
+        for part in plain_parts(path)? {
+            full.push(part);
+        }
+        Ok(full)
     }
 
     fn follow_noting(
@@ -266,27 +230,9 @@ impl Worktree {
     /// The absolute path of `path`, once it is checked to be plain
     /// components beneath the root with no link among them.
     fn contained(&self, path: &str) -> Result<PathBuf, Error> {
-        let outside = || Error::OutsideRoot {
-            path: path.to_owned(),
-        };
-        if path.is_empty() || path.contains('\\') || path.chars().any(char::is_control) {
-            return Err(outside());
-        }
-        let mut parts = Vec::new();
-        for part in path.split('/') {
-            if !is_plain_segment(part) {
-                return Err(outside());
-            }
-            let mut components = Path::new(part).components();
-            let (Some(Component::Normal(normal)), None) = (components.next(), components.next())
-            else {
-                return Err(outside());
-            };
-            parts.push(normal);
-        }
         let mut full = self.root.clone();
         let mut exists = true;
-        for part in parts {
+        for part in plain_parts(path)? {
             full.push(part);
             if !exists {
                 continue;
@@ -318,6 +264,33 @@ pub enum Mode {
     Executable,
 }
 
+/// Metadata at `full` without following a link at its last component;
+/// `None` when nothing is there or a component above it is a file
+/// (`NotFound` and `NotADirectory` both mean absent).
+pub(super) fn metadata_if_present(
+    path: &str,
+    full: &Path,
+) -> Result<Option<std::fs::Metadata>, Error> {
+    match std::fs::symlink_metadata(full) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(source)
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(source) => Err(classify(path, source)),
+    }
+}
+
+/// Whether a walk or a stamp skips the entry named `name`: `.git` in any
+/// case and `.DS_Store`, so a stamp covers what a walk reads.
+pub(super) fn is_skipped(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".git") || name == ".DS_Store"
+}
+
 /// `base/name`, or `name` when `base` is empty.
 fn join(base: &str, name: &str) -> String {
     match (base.is_empty(), name.is_empty()) {
@@ -325,6 +298,28 @@ fn join(base: &str, name: &str) -> String {
         (false, true) => base.to_owned(),
         (false, false) => format!("{base}/{name}"),
     }
+}
+
+/// Split `path` into plain single-segment components beneath a root.
+fn plain_parts(path: &str) -> Result<Vec<&std::ffi::OsStr>, Error> {
+    let outside = || Error::OutsideRoot {
+        path: path.to_owned(),
+    };
+    if path.is_empty() || path.contains('\\') || path.chars().any(char::is_control) {
+        return Err(outside());
+    }
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        if !is_plain_segment(part) {
+            return Err(outside());
+        }
+        let mut components = Path::new(part).components();
+        let (Some(Component::Normal(normal)), None) = (components.next(), components.next()) else {
+            return Err(outside());
+        };
+        parts.push(normal);
+    }
+    Ok(parts)
 }
 
 #[cfg(test)]

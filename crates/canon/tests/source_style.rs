@@ -15,9 +15,9 @@
 
 mod support;
 
-use support::CommandDeadline;
-
 use std::fs;
+
+use support::CommandDeadline;
 use support::script::{copy_script, git};
 
 /// Source that breaches STD-12 R21, R22 and R26, one breach per marked line.
@@ -233,6 +233,67 @@ fn check_source_style_accepts_mod_blocks_and_the_trailing_test_module() {
         let (code, stderr) = source_style(source);
         assert_eq!(code, Some(0), "{stderr}\n{source}");
     }
+}
+
+/// Run the source-style gate over a scratch repository holding `source` as
+/// `scripts/cleanup-branches.sh`, one of the shell sources in `SHELL_SOURCES`.
+fn shell_style(source: &str) -> (Option<i32>, String) {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let root = temp.path();
+    let script = copy_script("check-source-style.sh", root);
+    copy_script("check-source-style.py", root);
+    git(&temp, root, &["init", "-q"]);
+    fs::write(root.join("scripts/cleanup-branches.sh"), source).unwrap();
+    let out = temp.command(&script).output_with_deadline().unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn check_source_style_shell_rejects_a_long_line() {
+    let source = format!(
+        "#!/usr/bin/env bash\n\nmain() {{\n  echo '{}'\n}}\n\nmain\n",
+        "a".repeat(110)
+    );
+    let (code, stderr) = shell_style(&source);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("scripts/cleanup-branches.sh:4: R5:"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_source_style_shell_rejects_a_one_letter_variable() {
+    let source = "#!/usr/bin/env bash\n\nmain() {\n  local x=1\n  echo \"$x\"\n}\n\nmain\n";
+    let (code, stderr) = shell_style(source);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("scripts/cleanup-branches.sh:4: R2: variable `x`"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_source_style_shell_rejects_a_missing_blank_line_before_a_function() {
+    let source =
+        "#!/usr/bin/env bash\n\nfirst() {\n  echo first\n}\nsecond() {\n  echo second\n}\n";
+    let (code, stderr) = shell_style(source);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr
+            .contains("scripts/cleanup-branches.sh:6: R4: missing blank line before this function"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_source_style_shell_accepts_a_clean_script() {
+    let source = "#!/usr/bin/env bash\n\nmain() {\n  local value=1\n  echo \"$value\"\n}\n\nmain\n";
+    let (code, stderr) = shell_style(source);
+    assert_eq!(code, Some(0), "{stderr}");
 }
 
 #[test]

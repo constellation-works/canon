@@ -1,13 +1,16 @@
 //! The declaration appearing at sync startup cannot bypass its lock.
+//!
+//! STD-04 R23: a declaration appearing at sync startup needs an in-process race hook.
 #![expect(
     clippy::disallowed_methods,
     reason = "the test creates an isolated repository"
 )]
 
-use crate::app::{adopt, sync};
-use crate::{Origin, Runtime, State, Surface};
 use canon_store::Store;
 use cw_testkit::TempRoot;
+
+use crate::app::{adopt, sync};
+use crate::{Origin, Runtime, State, Surface};
 
 #[test]
 fn declaration_created_after_absent_observation_is_not_vendored_unlocked() {
@@ -24,7 +27,8 @@ fn declaration_created_after_absent_observation_is_not_vendored_unlocked() {
                 root: peer_root,
                 change: adopt::Change::Add,
                 ids: vec!["STD-01".to_owned()],
-                canon: Some("https://example.invalid/canon".to_owned()),
+                // A local path, which adopt declares without reading it.
+                canon: Some("../canon".to_owned()),
             };
             adopt::exec(&runtime, &origin, command)
                 .into_parts()
@@ -41,6 +45,8 @@ fn declaration_created_after_absent_observation_is_not_vendored_unlocked() {
         root: root.clone(),
         to: None,
         canon: None,
+        mirrors: None,
+        effect: sync::Effect::Write,
     };
     let error = sync::exec(&runtime, &origin, command)
         .into_parts()

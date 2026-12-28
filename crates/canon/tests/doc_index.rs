@@ -15,10 +15,10 @@
 
 mod support;
 
-use support::CommandDeadline;
-
 use std::fs;
 use std::path::Path;
+
+use support::CommandDeadline;
 use support::script::copy_script;
 
 /// A document carrying the frontmatter the index reads (STD-09 R15, R29).

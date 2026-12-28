@@ -1,26 +1,45 @@
-Add standards to, or remove them from, this repository's declared set
+Add or remove declared standards, or list the canon's
 
-Usage: canon adopt [OPTIONS] <STD-nn>...
+Usage: canon adopt [OPTIONS] [STD-nn]...
 
 Arguments:
-  <STD-nn>...  The standard ids to add, or with --remove to drop, as STD-nn
+  [STD-nn]...  The standard ids to add, or with --remove to drop, as STD-nn; required without --list
 
 Options:
+      --list             List the standards the canon offers instead [default: false]
       --remove           Drop the ids from the declared set instead of adding them [default: add]
-      --canon-url <URL>  The canon's repository URL, to start [adopt] when canon.toml has none [default: none; required to start it]
+      --canon-url <URL>  Canon repository URL, needed without an [adopt] table [default: none]
       --dir <DIR>        The repository's root, where canon.toml is [default: .]
   -h, --help             Print help
   -V, --version          Print version
 
 Global options:
       --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
-      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
-      --json             Shorthand for --format json [default: false]
+      --format <FORMAT>  auto, table or json [default: $CANON_FORMAT, else auto]
+      --json             Same as --format json [default: false]
 
 Examples:
+  canon fetch --canon-url https://example.invalid/canon
+  canon adopt --list --canon-url https://example.invalid/canon
   canon adopt STD-01 --canon-url https://example.invalid/canon
   canon adopt STD-05
   canon adopt --remove STD-05 --json
 
 It edits [adopt] standards in canon.toml and nothing else: comments and
-order are kept, and nothing is vendored. Run 'canon lint' next.
+order are kept, and nothing is vendored. Run 'canon sync' next.
+
+Adding ids and --list read the canon's mirror in the data directory. With no
+mirror yet, adding ids fetches the canon there, with your git credentials,
+and says so; --list only reads, so run 'canon fetch' first, with --canon-url
+when there is no [adopt] table. 'canon fetch' also brings a mirror up to
+date. An id the canon lacks or retired is refused. A canon at a local path
+or a file:// URL has no mirror: ids are added unchecked, with a warning, and
+--list is refused. --remove reads no canon.
+
+Format 1 and 2 [adopt] tables are edited alike. A change that would give the
+table a 'canon lint' error, such as adding a declined standard, is refused
+and writes nothing; a new lint warning is printed. A new table takes the
+canon's format, or format 1 when the canon has no mirror. A new format 2
+table has no profile, so every part applies; a notice names the profile keys
+whose detect globs match the repository, or why they could not be
+determined.

@@ -13,16 +13,15 @@
 //! environment and discovers no root (STD-02 R3).
 
 mod history;
-pub mod mirror;
+pub(crate) mod mirror;
 
-pub use history::{Cited, Message};
-
-use crate::format::{File, FileKind, Tree, is_plain_segment};
-use crate::worktree::{FILE_CAP, TREE_CAP, Worktree};
 use cw_base::Kind;
 use cw_git::{Call, Entry, EntryKind, Git, ObjectId, Rev};
 use std::ffi::OsString;
 use std::path::PathBuf;
+
+use crate::format::{File, FileKind, Tree, is_plain_segment};
+use crate::worktree::{FILE_CAP, TREE_CAP, Worktree};
 
 /// The most bytes of `git ls-tree` output one listing may hold: the tree
 /// cap, with room for each record's mode, id and size.
@@ -48,7 +47,7 @@ impl Repository {
     /// # Errors
     ///
     /// [`Error`] when `git` fails.
-    pub fn origin(&self) -> Result<Option<String>, Error> {
+    pub(crate) fn origin(&self) -> Result<Option<String>, Error> {
         origin(&self.git("config")?)
     }
 
@@ -58,7 +57,7 @@ impl Repository {
     /// redirects the working tree elsewhere, a missing `git` and any other
     /// failure are `false`.
     #[must_use]
-    pub fn is_checkout(&self) -> bool {
+    pub(crate) fn is_checkout(&self) -> bool {
         const CALL: &str = "rev-parse";
         let Ok(git) = self.git(CALL) else {
             return false;
@@ -97,7 +96,7 @@ impl Repository {
     ///
     /// [`Error`] when `path` is not plain segments, the commit is unknown,
     /// `git` fails, or its listing cannot be read.
-    pub fn paths(&self, commit: &str, path: &str) -> Result<Vec<String>, Error> {
+    pub(crate) fn paths(&self, commit: &str, path: &str) -> Result<Vec<String>, Error> {
         const CALL: &str = "ls-tree";
         let git = self.git(CALL)?;
         let commit = object(&git, commit)?;
@@ -212,20 +211,6 @@ impl Repository {
         Ok(tree)
     }
 
-    /// [`Repository::tree`], or an empty [`Tree`] when `path` is absent at
-    /// `commit`: [`Error::NotFound`] and [`Error::NotDirectory`] both mean
-    /// the commit holds no directory there.
-    ///
-    /// # Errors
-    ///
-    /// [`Error`] as [`Repository::tree`], except that absence is not one.
-    pub fn tree_or_empty(&self, commit: &str, path: &str) -> Result<Tree, Error> {
-        match self.tree(commit, path) {
-            Err(Error::NotFound { .. } | Error::NotDirectory { .. }) => Ok(Tree::default()),
-            other => other,
-        }
-    }
-
     /// The bytes of the file `path` at `commit`.
     ///
     /// # Errors
@@ -233,7 +218,7 @@ impl Repository {
     /// [`Error`] when `path` is not plain segments, names nothing or no
     /// regular file at the commit, passes [`FILE_CAP`], the commit is
     /// unknown, or `git` fails.
-    pub fn read(&self, commit: &str, path: &str) -> Result<Vec<u8>, Error> {
+    pub(crate) fn read(&self, commit: &str, path: &str) -> Result<Vec<u8>, Error> {
         let git = self.git("rev-parse")?;
         let commit = object(&git, commit)?;
         let path = plain(path)?;
@@ -266,7 +251,7 @@ impl Repository {
     ///
     /// As [`Repository::read`]; a link that leaves the repository, or a chain
     /// of more than eight, is [`Error::NotFound`].
-    pub fn read_followed(&self, commit: &str, path: &str) -> Result<Vec<u8>, Error> {
+    pub(crate) fn read_followed(&self, commit: &str, path: &str) -> Result<Vec<u8>, Error> {
         let git = self.git("rev-parse")?;
         let object_id = object(&git, commit)?;
         let mut path = plain(path)?;
@@ -291,46 +276,6 @@ impl Repository {
             path = beside(base, &target).ok_or(Error::NotFound { path: path.clone() })?;
         }
         Err(Error::NotFound { path })
-    }
-
-    /// The last commit at or before `commit` that changed `path`, `None`
-    /// when none did.
-    ///
-    /// # Errors
-    ///
-    /// [`Error`] when `path` is not plain segments, the commit is unknown,
-    /// or `git` fails.
-    pub fn last_change(&self, commit: &str, path: &str) -> Result<Option<String>, Error> {
-        const CALL: &str = "log";
-        let git = self.git(CALL)?;
-        let commit = object(&git, commit)?;
-        let path = plain(path)?;
-        let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, &path))?;
-        let reply = git
-            .run(
-                &Call::new(CALL)
-                    .flag("-1")
-                    .flag("--format=%H")
-                    .rev(&rev)
-                    .path(path.as_str()),
-            )
-            .map_err(|err| translate(err, &path))?;
-        if reply.stdout.iter().all(u8::is_ascii_whitespace) {
-            return Ok(None);
-        }
-        hex_id(&reply.stdout)
-            .map(Some)
-            .ok_or(Error::Unreadable { call: CALL })
-    }
-
-    /// Whether the repository is a shallow clone, whose history stops at
-    /// a graft, so a walk back may miss older commits.
-    ///
-    /// # Errors
-    ///
-    /// [`Error`] when `git` fails or prints neither `true` nor `false`.
-    pub fn is_shallow(&self) -> Result<bool, Error> {
-        shallow(&self.git("rev-parse")?)
     }
 
     /// A standard's git tree id, omitting the generated INDEX.md in format 2.
@@ -383,173 +328,6 @@ impl Repository {
         })
     }
 
-    /// Every path the index tracks, relative to the root, with its kind
-    /// from the index's mode: a link or a submodule is
-    /// [`FileKind::Other`]. A path in conflict is listed once.
-    ///
-    /// # Errors
-    ///
-    /// [`Error`] when `git` fails or prints a listing that cannot be read.
-    pub(crate) fn tracked(&self) -> Result<std::collections::BTreeMap<String, FileKind>, Error> {
-        const CALL: &str = "ls-files";
-        let git = self.git(CALL)?;
-        let reply = git
-            .run(
-                &Call::new(CALL)
-                    .flag("--stage")
-                    .flag("-z")
-                    .stdout_cap(usize::try_from(LISTING_CAP).unwrap_or(usize::MAX)),
-            )
-            .map_err(|err| listing(err, ""))?;
-        let mut tracked = std::collections::BTreeMap::new();
-        for record in reply
-            .stdout
-            .split(|byte| *byte == 0)
-            .filter(|part| !part.is_empty())
-        {
-            let unreadable = || Error::Unreadable { call: CALL };
-            let tab = record
-                .iter()
-                .position(|byte| *byte == b'\t')
-                .ok_or_else(unreadable)?;
-            let (meta, rest) = record.split_at(tab);
-            let Ok(name) = std::str::from_utf8(&rest[1..]) else {
-                continue;
-            };
-            let kind = match meta.split(|byte| *byte == b' ').next() {
-                Some(b"100644") => FileKind::Regular,
-                Some(b"100755") => FileKind::Executable,
-                Some(_) => FileKind::Other,
-                None => return Err(unreadable()),
-            };
-            tracked.entry(name.to_owned()).or_insert(kind);
-        }
-        Ok(tracked)
-    }
-
-    /// The git blob id of `bytes`, in the repository's object format,
-    /// hashed as they are: no filter or line-ending conversion applies, and
-    /// nothing is written to the object store.
-    ///
-    /// # Errors
-    ///
-    /// [`Error`] when `git` fails or prints no object id.
-    pub(crate) fn blob_id(&self, bytes: Vec<u8>) -> Result<String, Error> {
-        const CALL: &str = "hash-object";
-        let git = self.git(CALL)?;
-        let reply = git
-            .run(&Call::new(CALL).flag("--stdin").stdin(bytes))
-            .map_err(|err| translate(err, ""))?;
-        hex_id(&reply.stdout).ok_or(Error::Unreadable { call: CALL })
-    }
-
-    /// The git blob id of each file of `paths` in the working tree, hashed
-    /// as [`Repository::blob_id`] hashes bytes, in one `git` run. Each path
-    /// must name a regular file beneath the root and hold no line feed.
-    ///
-    /// # Errors
-    ///
-    /// [`Error`] when a path holds a line feed, `git` fails (a file is
-    /// missing or unreadable), or prints other than one id per path.
-    pub(crate) fn blob_ids(&self, paths: &[String]) -> Result<Vec<String>, Error> {
-        const CALL: &str = "hash-object";
-        if paths.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut stdin = Vec::new();
-        for path in paths {
-            let path = plain(path)?;
-            stdin.extend_from_slice(path.as_bytes());
-            stdin.push(b'\n');
-        }
-        let git = self.git(CALL)?;
-        let reply = git
-            .run(
-                &Call::new(CALL)
-                    .flag("--no-filters")
-                    .flag("--stdin-paths")
-                    .stdin(stdin)
-                    .stdout_cap(paths.len().saturating_mul(65).saturating_add(1)),
-            )
-            .map_err(|err| translate(err, ""))?;
-        let ids = reply
-            .stdout
-            .split_inclusive(|byte| *byte == b'\n')
-            .map(hex_id)
-            .collect::<Option<Vec<String>>>()
-            .ok_or(Error::Unreadable { call: CALL })?;
-        if ids.len() == paths.len() {
-            Ok(ids)
-        } else {
-            Err(Error::Unreadable { call: CALL })
-        }
-    }
-
-    /// For each path changed by a commit reachable from `HEAD`, the
-    /// committer time of the newest such commit, in seconds since the Unix
-    /// epoch, in one walk of the history: renames are not followed and a
-    /// merge is compared with its first parent. Empty when `HEAD` names no
-    /// commit.
-    ///
-    /// # Errors
-    ///
-    /// [`Error`] when `git` fails, prints past [`LISTING_CAP`], or prints a
-    /// listing that cannot be read.
-    pub(crate) fn last_changed(&self) -> Result<std::collections::BTreeMap<String, i64>, Error> {
-        const CALL: &str = "log";
-        let git = self.git(CALL)?;
-        let head = match object(&git, "HEAD") {
-            Ok(head) => head,
-            Err(Error::RevUnknown { .. }) => return Ok(std::collections::BTreeMap::new()),
-            Err(err) => return Err(err),
-        };
-        let rev = Rev::new(head.as_str()).map_err(|err| translate(err, ""))?;
-        let reply = git
-            .run(
-                &Call::new(CALL)
-                    .flag("--no-renames")
-                    .flag("--diff-merges=first-parent")
-                    .flag("--format=%x01%ct")
-                    .flag("-z")
-                    .flag("--name-only")
-                    .rev(&rev)
-                    .deadline(std::time::Duration::from_secs(300))
-                    .stdout_cap(usize::try_from(LISTING_CAP).unwrap_or(usize::MAX)),
-            )
-            .map_err(|err| {
-                if matches!(err, cw_git::Error::TooLarge { .. }) {
-                    Error::Failed {
-                        call: CALL,
-                        status: None,
-                        detail: "printed past its output cap".to_owned(),
-                    }
-                } else {
-                    translate(err, "")
-                }
-            })?;
-        let mut changed = std::collections::BTreeMap::new();
-        let mut time: Option<i64> = None;
-        for record in reply.stdout.split(|byte| *byte == 0) {
-            let record = record.strip_prefix(b"\n").unwrap_or(record);
-            if let Some(stamp) = record.strip_prefix(b"\x01") {
-                let parsed = std::str::from_utf8(stamp)
-                    .ok()
-                    .and_then(|text| text.trim().parse::<i64>().ok())
-                    .ok_or(Error::Unreadable { call: CALL })?;
-                time = Some(parsed);
-                continue;
-            }
-            if record.is_empty() {
-                continue;
-            }
-            let (Some(time), Ok(name)) = (time, std::str::from_utf8(record)) else {
-                continue;
-            };
-            changed.entry(name.to_owned()).or_insert(time);
-        }
-        Ok(changed)
-    }
-
     /// File names at a commit for profile detection, without reading blobs.
     pub(crate) fn file_names(&self, commit: &str) -> Result<Vec<String>, Error> {
         let git = self.git("ls-tree")?;
@@ -575,7 +353,7 @@ impl Repository {
     ///
     /// [`Error`] when `path` is not plain segments, names no directory at
     /// the commit, the commit is unknown, or `git` fails.
-    pub fn tree_id(&self, commit: &str, path: &str) -> Result<String, Error> {
+    pub(crate) fn tree_id(&self, commit: &str, path: &str) -> Result<String, Error> {
         const CALL: &str = "ls-tree";
         let git = self.git(CALL)?;
         let commit = object(&git, commit)?;
@@ -622,30 +400,27 @@ impl Repository {
     /// # Errors
     ///
     /// [`Error`] when `commit` is not an object id or `git` fails.
-    pub fn on_origin(&self, commit: &str) -> Result<Option<bool>, Error> {
-        const CALL: &str = "for-each-ref";
-        let git = self.git(CALL)?;
-        let reply = git
-            .run(
-                &Call::new(CALL)
-                    .flag("--format=%(objectname)")
-                    .flag("refs/remotes/origin/")
-                    .stdout_cap(LISTING_CAP.try_into().unwrap_or(usize::MAX)),
-            )
-            .map_err(|err| translate(err, ""))?;
-        let tips: Vec<String> = String::from_utf8(reply.stdout)
-            .map_err(|_| Error::Unreadable { call: CALL })?
-            .lines()
-            .map(ToOwned::to_owned)
-            .collect();
+    pub(crate) fn on_origin(&self, commit: &str) -> Result<Option<bool>, Error> {
+        let git = self.git("for-each-ref")?;
+        let tips = tips(&git, &["refs/remotes/origin/"])?;
         if tips.is_empty() {
             return Ok(None);
         }
-        let types = object_types(&git, std::iter::once(commit.to_owned()))?;
-        if types.get(commit).map(String::as_str) != Some("commit") {
-            return Ok(if shallow(&git)? { None } else { Some(false) });
-        }
-        settles(&git, commit, &tips)
+        held(&git, commit, &tips)
+    }
+
+    /// Whether `commit` is reachable from one of `origin`'s branches or from a
+    /// tag, as of the repository's last fetch; `None` when it is a shallow
+    /// clone and none reaches the commit, as in [`Self::on_origin`]. With no
+    /// branch and no tag, no commit is. Reads nothing over the network.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `commit` is not an object id or `git` fails.
+    pub(crate) fn on_branch_or_tag(&self, commit: &str) -> Result<Option<bool>, Error> {
+        let git = self.git("for-each-ref")?;
+        let tips = tips(&git, &["refs/remotes/origin/", "refs/tags/"])?;
+        held(&git, commit, &tips)
     }
 
     /// When the remote-tracking ref `reference` (`origin/main`, or
@@ -663,7 +438,7 @@ impl Repository {
     /// # Errors
     ///
     /// [`Error`] when `reference` names no ref or `git` fails.
-    pub fn fetched(&self, reference: &str, commit: &str) -> Result<Option<i64>, Error> {
+    pub(crate) fn fetched(&self, reference: &str, commit: &str) -> Result<Option<i64>, Error> {
         const CALL: &str = "reflog";
         let git = self.git(CALL)?;
         let mut full = format!("refs/remotes/{reference}");
@@ -689,8 +464,7 @@ impl Repository {
         let rev = Rev::new(&full).map_err(|err| translate(err, ""))?;
         let reply = git
             .run(
-                &Call::new(CALL)
-                    .flag("show")
+                &log_options(Call::new(CALL).flag("show"))
                     .flag("--format=%H %gd")
                     .flag("--date=unix")
                     .flag("-1")
@@ -840,26 +614,26 @@ pub enum Error {
         detail: String,
     },
     /// A canon URL a mirror cannot be made from.
-    #[error("{url:?} is not a canon URL")]
+    #[error("invalid canon URL. Use a repository address without embedded credentials")]
     UrlInvalid {
-        /// The URL as given.
+        /// Redacted because the rejected address may contain credentials.
         url: String,
     },
     /// A canon URL in a transport a fetch does not use: only `https://`,
     /// `ssh://`, `git://` and the ssh form `host:path`.
-    #[error("{url:?}: a canon is fetched only over https, ssh or git")]
+    #[error("a canon is fetched only over https, ssh or git")]
     UrlUnsupported {
-        /// The URL as given.
+        /// Redacted because the rejected address may contain credentials.
         url: String,
     },
     /// The mirror at the URL's directory was cloned from another URL.
-    #[error("the mirror {mirror} for {url} was cloned from {origin}")]
+    #[error("the origin of mirror {mirror} does not match the declared canon URL")]
     MirrorMismatch {
         /// The mirror's directory.
         mirror: String,
-        /// The declared URL.
+        /// Redacted declaration.
         url: String,
-        /// The mirror's `remote.origin.url`, or `none`.
+        /// Redacted origin, or `none` when absent.
         origin: String,
     },
     /// `git` printed something this module cannot read.
@@ -987,6 +761,39 @@ pub(super) fn reaches(git: &Git, commit: &str, tips: &[String]) -> Result<bool, 
     Ok(reply.stdout.iter().all(u8::is_ascii_whitespace))
 }
 
+/// The commits the refs under `prefixes` name in the repository `git` runs
+/// in, annotated tags peeled once. A tag of anything else names none.
+fn tips(git: &Git, prefixes: &[&'static str]) -> Result<Vec<String>, Error> {
+    const CALL: &str = "for-each-ref";
+    let mut call = Call::new(CALL)
+        .flag("--format=%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)")
+        .stdout_cap(LISTING_CAP.try_into().unwrap_or(usize::MAX));
+    for prefix in prefixes {
+        call = call.flag(prefix);
+    }
+    let reply = git.run(&call).map_err(|err| translate(err, ""))?;
+    let named: Vec<String> = String::from_utf8(reply.stdout)
+        .map_err(|_| Error::Unreadable { call: CALL })?
+        .lines()
+        .map(ToOwned::to_owned)
+        .collect();
+    let types = object_types(git, named.iter().cloned())?;
+    Ok(named
+        .into_iter()
+        .filter(|id| types.get(id).is_some_and(|kind| kind == "commit"))
+        .collect())
+}
+
+/// [`settles`] for a `commit` the repository `git` runs in may not hold: in a
+/// full history, one it lacks is reached by no tip.
+fn held(git: &Git, commit: &str, tips: &[String]) -> Result<Option<bool>, Error> {
+    let types = object_types(git, std::iter::once(commit.to_owned()))?;
+    if types.get(commit).map(String::as_str) != Some("commit") {
+        return Ok(if shallow(git)? { None } else { Some(false) });
+    }
+    settles(git, commit, tips)
+}
+
 /// Whether `commit`, which the repository `git` runs in holds, is one of
 /// `tips` or an ancestor of one, where that can be proven: `Some(true)` when
 /// a tip reaches it, `Some(false)` when none does in a full history, and
@@ -1016,6 +823,14 @@ fn shallow(git: &Git) -> Result<bool, Error> {
     }
 }
 
+/// `call`, a `log` or `reflog show`, with the output options every history
+/// read states: no signatures, and no external diff or text conversion.
+fn log_options(call: Call) -> Call {
+    call.flag("--no-show-signature")
+        .flag("--no-ext-diff")
+        .flag("--no-textconv")
+}
+
 /// The path `git rev-parse --show-toplevel` printed: its bytes less the one
 /// newline that ends the line, and nothing else. A path's own trailing
 /// carriage return or newline is part of its name, and on Unix a path need
@@ -1042,7 +857,10 @@ fn origin(git: &Git) -> Result<Option<String>, Error> {
     let reply = git
         .run(
             &Call::new("config")
-                .flag("--get")
+                // Git fetch uses the first URL, whereas --get returns the last.
+                // Keep embedded separators so multiple origins never match.
+                .flag("--null")
+                .flag("--get-all")
                 .flag("remote.origin.url")
                 .exits(&[0, 1]),
         )
@@ -1051,7 +869,7 @@ fn origin(git: &Git) -> Result<Option<String>, Error> {
         return Ok(None);
     }
     String::from_utf8(reply.stdout)
-        .map(|text| Some(text.trim_end_matches('\n').to_owned()))
+        .map(|text| Some(text.strip_suffix('\0').unwrap_or(&text).to_owned()))
         .map_err(|_| Error::Unreadable { call: "config" })
 }
 

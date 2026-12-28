@@ -3,10 +3,11 @@
 //! with the budget lines it renames. Pure: each takes the text of
 //! `canon.toml` and gives the text to write, or the reason it cannot.
 
-use super::config::{self, Canon, Renumbering, Retired};
-use super::{rule, toml_string as quoted};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+
+use super::config::{self, Canon, Renumbering, Retired};
+use super::{rule, toml_error, toml_string as quoted};
 
 /// The spans the edit of `retired` needs; every other key is ignored.
 #[derive(Deserialize)]
@@ -32,7 +33,7 @@ struct SpannedCanon {
 /// read back as `entries`.
 pub fn set_retired(text: &str, entries: &[Retired]) -> Result<String, String> {
     let before = declared(text)?;
-    let spanned: Spanned = toml::from_str(text).map_err(|err| one_line(&err.to_string()))?;
+    let spanned: Spanned = toml::from_str(text).map_err(|err| toml_error(text, err))?;
     let list = list(entries);
     let edited = match spanned.canon.retired {
         Some(retired) => {
@@ -214,9 +215,4 @@ fn numbered<'keys>(keys: impl Iterator<Item = &'keys String>) -> Vec<&'keys Stri
         rule_number.or(principle).unwrap_or((2, 0))
     });
     sorted
-}
-
-/// A multi-line parser message as one line.
-fn one_line(message: &str) -> String {
-    message.split_whitespace().collect::<Vec<_>>().join(" ")
 }

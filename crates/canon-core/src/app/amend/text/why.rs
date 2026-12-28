@@ -1,11 +1,12 @@
 //! `why.md`: one reason entry per rule, as bullets (`- **Rn.** …`) or as
 //! paragraphs (`**Rn.** …`), maybe grouped under `##` cluster sections, and
-//! maybe followed by unindented `Changed in vN:` addenda.
+//! maybe followed by unindented addenda (such as `Changed in vN:`).
+
+use std::collections::BTreeSet;
 
 use super::{
     Clusters, block_end, cite, continued, insertion_point, numbers, section, splice, trim_back,
 };
-use std::collections::BTreeSet;
 
 /// What the reason is written for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,10 +50,21 @@ pub(in crate::app::amend) fn write(
             if let Some(head) = new.first_mut() {
                 *head = format!("{lead} {head}");
             }
-            splice(lines, own.start..own.end, new);
+            // A paragraph entry spans its reason and its blank-separated
+            // addenda; a rewording replaces only the first block so a
+            // change-recorded addendum (such as `#123 …`) stays with the rule.
+            // A bullet entry already ends at its first block.
+            let mut end = own.end;
+            if !own.bullet {
+                end = own.start + 1;
+                while end < own.end && lines.get(end).is_some_and(|line| !line.trim().is_empty()) {
+                    end += 1;
+                }
+            }
+            splice(lines, own.start..end, new);
             return;
         }
-        let end = own.end;
+        let end = addenda_end(lines, own);
         if end > 0
             && lines
                 .get(end - 1)
@@ -61,7 +73,7 @@ pub(in crate::app::amend) fn write(
             new.insert(0, String::new());
         }
         if lines.get(end).is_some_and(|line| {
-            !line.trim().is_empty() && !line.starts_with('#') && !line.starts_with("- ")
+            !line.trim().is_empty() && !is_heading(line) && !line.starts_with("- ")
         }) {
             new.push(String::new());
         }
@@ -236,7 +248,7 @@ fn entries(lines: &[String]) -> Vec<Entry> {
     let mut found = Vec::new();
     let mut at = 0;
     while let Some(line) = lines.get(at) {
-        if let Some((_, span)) = why_lead(line).filter(|(_, span)| starts_with_rule(span)) {
+        if let Some((_, span)) = rule_lead(line) {
             let bullet = line.starts_with("- ");
             let end = if bullet {
                 block_end(lines, at)
@@ -255,6 +267,12 @@ fn entries(lines: &[String]) -> Vec<Entry> {
         at += 1;
     }
     found
+}
+
+/// The lead `(prefix, bold)` of a line opening a rule entry (`- **Rn…**`
+/// or `**Rn…**`).
+fn rule_lead(line: &str) -> Option<(&str, &str)> {
+    why_lead(line).filter(|(_, span)| starts_with_rule(span))
 }
 
 /// The lead of an entry line, `**…**` after an optional `- `, and the text
@@ -279,15 +297,26 @@ fn starts_with_rule(span: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(|character: char| character.is_ascii_digit()))
 }
 
+/// Whether `line` opens a Markdown ATX heading: one to six `#` followed by
+/// a space, a tab or the end of the line. A hash immediately followed by
+/// digits (such as `#123`) is an issue reference, not a heading.
+fn is_heading(line: &str) -> bool {
+    let hashes = line.bytes().take_while(|byte| *byte == b'#').count();
+    if hashes == 0 || hashes > 6 {
+        return false;
+    }
+    match line.as_bytes().get(hashes) {
+        None | Some(b' ' | b'\t' | b'\r') => true,
+        Some(_) => false,
+    }
+}
+
 /// The end of a paragraph entry: the next entry lead or heading, less the
 /// blank lines before it. It may hold several paragraphs and lists.
 fn paragraph_end(lines: &[String], start: usize) -> usize {
     let mut at = start + 1;
     while let Some(line) = lines.get(at) {
-        let next_lead = line
-            .strip_prefix("**R")
-            .is_some_and(|rest| rest.starts_with(|character: char| character.is_ascii_digit()));
-        if line.starts_with('#') || next_lead {
+        if is_heading(line) || rule_lead(line).is_some() {
             break;
         }
         at += 1;
@@ -295,33 +324,26 @@ fn paragraph_end(lines: &[String], start: usize) -> usize {
     trim_back(lines, at)
 }
 
-/// Where another entry goes after `entry`: past its unindented
-/// `Changed in vN:` addenda, which belong to it.
+/// Where another entry goes after `entry`: past any unindented addenda
+/// (such as `Changed in vN:` or paragraphs appended by `amend change`)
+/// before the next rule entry or heading.
 fn addenda_end(lines: &[String], entry: &Entry) -> usize {
-    let mut end = entry.end;
     if !entry.bullet {
-        return end;
+        return entry.end;
     }
+    let mut end = entry.end;
     while end < lines.len() {
         let mut marker = end;
         while lines.get(marker).is_some_and(|line| line.trim().is_empty()) {
             marker += 1;
         }
-        if !lines.get(marker).is_some_and(|line| addendum(line)) {
+        let Some(line) = lines.get(marker) else {
+            break;
+        };
+        if is_heading(line) || rule_lead(line).is_some() {
             break;
         }
         end = block_end(lines, marker);
     }
     end
-}
-
-/// Whether a line opens a `Changed in vN:` addendum.
-fn addendum(line: &str) -> bool {
-    line.strip_prefix("Changed in v").is_some_and(|rest| {
-        let digits = rest.len()
-            - rest
-                .trim_start_matches(|character: char| character.is_ascii_digit())
-                .len();
-        digits > 0 && rest.get(digits..).is_some_and(|tail| tail.starts_with(':'))
-    })
 }

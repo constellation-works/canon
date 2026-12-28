@@ -7,7 +7,8 @@
 //! as its `check.sh` does, and [`distance`] measures a pin against the
 //! canon. [`report`] says what a sync
 //! changed for its reader: the changelog entries between the pins, the
-//! check scripts added or changed, the deviations whose rule changed.
+//! check scripts added or changed, the deviations whose rule changed; and
+//! [`incoming`] which rules it brings and which of them need a decision.
 //! Nothing here reads a file or runs anything; the same inputs give the
 //! same bytes.
 
@@ -15,14 +16,18 @@ pub mod block;
 pub mod check;
 mod checksum;
 pub mod distance;
+pub mod incoming;
 pub mod integrity;
 pub mod lock;
 pub mod readme;
 pub mod report;
 
+use std::collections::BTreeMap;
+
 use super::config::Adopt;
 use super::{File, FileKind, Tree, frontmatter, standard_id};
-use std::collections::BTreeMap;
+
+pub(crate) use checksum::digest;
 
 /// The file `canon.lock` is written to, under `path`.
 pub const LOCK: &str = "canon.lock";
@@ -163,14 +168,9 @@ impl Refusal {
     }
 }
 
-/// The directory of each id in `ids` among the canon's standards, in id
-/// order.
-///
-/// # Errors
-///
-/// [`Refusal::Unknown`] or [`Refusal::Ambiguous`] for the first id that
-/// names no directory, or more than one.
-pub fn select(tree: &Tree, ids: &[String]) -> Result<Vec<Selected>, Refusal> {
+/// Every standard directory of the canon, keyed by its id's number and id,
+/// so in id order; more than one under an id the canon gave out twice.
+pub(crate) fn directories(tree: &Tree) -> BTreeMap<(u32, String), Vec<String>> {
     let mut by_id: BTreeMap<(u32, String), Vec<String>> = BTreeMap::new();
     for path in tree.files.keys() {
         let Some((directory, _)) = path.split_once('/') else {
@@ -183,6 +183,18 @@ pub fn select(tree: &Tree, ids: &[String]) -> Result<Vec<Selected>, Refusal> {
             }
         }
     }
+    by_id
+}
+
+/// The directory of each id in `ids` among the canon's standards, in id
+/// order.
+///
+/// # Errors
+///
+/// [`Refusal::Unknown`] or [`Refusal::Ambiguous`] for the first id that
+/// names no directory, or more than one.
+pub fn select(tree: &Tree, ids: &[String]) -> Result<Vec<Selected>, Refusal> {
+    let by_id = directories(tree);
     let mut wanted: Vec<&String> = ids.iter().collect();
     wanted.sort_by_key(|id| (number(id), (*id).clone()));
     wanted.dedup();
@@ -206,25 +218,6 @@ pub fn select(tree: &Tree, ids: &[String]) -> Result<Vec<Selected>, Refusal> {
         });
     }
     Ok(selected)
-}
-
-/// Everything a sync writes for `selected` from `source`, with `trees`
-/// giving each selected directory's git tree id, for the declaration
-/// `adopt` and the tool `tool` (`canon <version>`).
-///
-/// # Errors
-///
-/// [`Refusal::Invalid`] when a selected standard holds a link or a
-/// submodule, has no rules file, or its version or title is not one the
-/// format reads.
-pub fn vendor(
-    source: &Source<'_>,
-    selected: &[Selected],
-    trees: &BTreeMap<String, String>,
-    adopt: &Adopt,
-    tool: &str,
-) -> Result<Vendored, Refusal> {
-    generate(source, selected, trees, adopt, tool, None)
 }
 
 pub(crate) fn generate(
@@ -426,21 +419,26 @@ fn index_and_checks(
                 && entry.check == index::Check::Portable
                 && let Some(script) = &entry.script
             {
-                let path = format!("{dir}/{script}");
-                if !super::index::is_script_path(script)
-                    || !super::config::beneath(script)
-                    || !files.files.contains_key(&path)
-                {
+                if !holds_script(files, dir, script) {
                     return Err(Refusal::Invalid(format!(
                         "{id} §R{} names an invalid script {script:?}",
                         rule.number
                     )));
                 }
-                scripts.insert(path);
+                scripts.insert(format!("{dir}/{script}"));
             }
         }
     }
     Ok(names)
+}
+
+/// Whether `script`, a portable rule's script in the standard at `dir`, is a
+/// check script that `tree` holds beneath it: `checks/<name>.sh` or
+/// `checks/<name>.py`, and a file of the tree.
+fn holds_script(tree: &Tree, dir: &str, script: &str) -> bool {
+    super::index::is_script_path(script)
+        && super::config::beneath(script)
+        && tree.files.contains_key(&format!("{dir}/{script}"))
 }
 
 /// Copy one standard's directory into `files` and read its version and

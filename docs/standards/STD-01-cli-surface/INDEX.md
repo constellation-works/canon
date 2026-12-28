@@ -1,4 +1,4 @@
-<!-- canon index generator 3: written by canon from STD-01.md, its subgroups and rules.toml; do not edit -->
+<!-- canon index generator 4: written by canon from STD-01.md, its subgroups and rules.toml; do not edit -->
 
 # STD-01 index
 
@@ -34,6 +34,7 @@
 - R12 · local · stdout MUST carry only the payload.
 - R13 · local · A closed stdout (`EPIPE`, as in `tool list | head -1`) MUST end the process silently with exit code `0`: no panic and n…
 - R34 · local · A list that returns fewer records than matched, because of a default or explicit limit, MUST say so explicitly in its m…
+- R39 · review · A read tool MUST return a compact default and offer a projection (fields, ids, a limit) for more.
 
 ### Tables
 
@@ -53,6 +54,7 @@
 - R19 · local · Errors MUST go to stderr in every mode.
 - R20 · local · Exit codes MUST be `0` for success, `1` for a command failure, and `2` for a usage error (bad flag, unknown subcommand,…
 - R21 · review · An error message MUST be actionable.
+- R40 · review · An error or failure shown to a reader MUST say in one plain line what failed, why, and the next step.
 
 ### Help and public-surface stability
 
@@ -62,3 +64,5 @@
 - R25 · local · Each command, flag, help string, environment variable and configuration key MUST be declared in exactly one place.
 - R35 · local · Command names, flag names, accepted values, and config keys are public surface.
 - R36 · local · Help, schemas, tool definitions, and docs MUST advertise only commands, parameters, and values that a runtime path actu…
+- R41 · local · A help page that lists more than seven commands MUST show every one of them under a short group heading, not in one fla…
+- R42 · local · The setup commands that constellation CLIs share MUST look the same on every tool's main help page.

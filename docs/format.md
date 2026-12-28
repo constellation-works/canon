@@ -4,14 +4,17 @@ summary: "The canon format, versions 1 and 2: the files of a canon and of an ado
 reader: "Someone laying out a canon or adopting one, or writing a tool that reads either"
 question: "What does the canon format require of each file, and what does lint report when a file breaks it?"
 created_date: 2026-11-29
-updated_date: 2026-12-10
+updated_date: 2026-12-27
 ---
 
 # The canon format, versions 1 and 2
 
 The format requires each file of a canon, and of the copy an adopter vendors, to have the name,
 place and grammar its section below gives, and `canon lint` reports a file that breaks them with
-a stable code from [section 8](#8-lint-codes) or [section 9.9](#99-lint-codes-added).
+a stable code from [section 8](#8-lint-codes) or [section 9.9](#99-lint-codes-added). For an
+adopter, `canon check` also reports the `[adopt]` declaration and format 2 record-file codes
+without changing its exit status (after refusing `[adopt]` errors — and, with a readable
+format 2 `canon.lock`, `checks_stale` — before `check.sh` runs).
 
 A canon is a git repository that keeps versioned engineering rules, grouped into standards. An
 adopter is a repository that follows some of those standards. It keeps a pinned copy of them,
@@ -82,14 +85,12 @@ silently.
 | `path` | string | no, default `"docs/standards"` | The directory holding the standards: relative, with no empty, `.`, `..` or `.git` segment (`.git` in any case) and no control character |
 | `retired` | array of tables | no | Standard ids that are never reused: `{ id = "STD-10", into = "STD-11" }`; `into` is optional |
 
-Three more tables are optional. A live rule is one that is not retired (section 3.2). An upkeep
-pass is the periodic review of whether each rule still earns its place
-([Upkeep](reference/upkeep.md#upkeep)).
+Three more tables are accepted. A live rule is one that is not retired (section 3.2).
 
 | Table | Holds |
 |---|---|
 | `[canon.budget]` | A map from a standard id to `{ rules = <n> }`: the number of live rules past which `amend` and `lint` warn (`over_budget`). It never refuses |
-| `[canon.upkeep]` | `every = <n>`: the number of normative changes between upkeep passes |
+| `[canon.upkeep]` | Nothing: no longer used. It is accepted and ignored with the warning `key_retired`; the release after 0.2.0 refuses it. The same holds for a `kept` key in `rules.toml` |
 | `[[canon.adopter]]` | The repositories that adopt the canon, each with `name` (required), `url` (required) and `branch` (optional). `status` reads them; nothing else depends on the list |
 
 ### 2.2 `[adopt]`
@@ -111,11 +112,17 @@ deviation is a recorded decision not to follow one rule here.
 | `[adopt.gates]` | A map from a citation `STD-nn §Rn` to the command or CI job that enforces that `local` rule here (section 4) |
 | `[[adopt.deviation]]` | One table per deviation, with `rule` (`STD-nn@<version> §Rn`) and `decision` (a path, optionally with an `#anchor`, to the decision in this repository's design docs) |
 
-`canon adopt` edits `standards` and nothing else.
+`canon adopt` edits `standards` and nothing else; it writes the other keys only in a table it
+starts ([reference/adopt.md](reference/adopt.md#a-new-table)).
 
-#### What lint reports for `[adopt]`
+#### What `lint` and `check` report for `[adopt]`
 
-`canon lint` reports these problems under the standard `adopt`:
+`canon lint` reports these problems under the standard `adopt`, and `canon check` reports them
+too (refusing `[adopt]` errors — and, with a readable format 2 `canon.lock`, `checks_stale` —
+before `check.sh` runs, and reporting warnings such as `not_adopted` — along with the
+format 2 record-file problems found by the post-script declaration check — as
+`warning: <code>: <message>` on stderr and in `--json`'s `declaration` array without changing
+its exit status; [Check](reference/check.md#declaration-checks)):
 
 | Code | Reported when |
 |---|---|
@@ -237,8 +244,8 @@ boundary. Editorial entries are other bullets and are not read.
 
 ## 4. `rules.toml`
 
-`rules.toml` is the facts index: the facts a machine needs about each rule. `amend` and
-`migrate` write it in the same call that writes the prose, and nobody edits it by hand. It has
+`rules.toml` is the facts index: the facts a machine needs about each rule. `amend` writes it
+in the same call that writes the prose, and nobody edits it by hand. It has
 one table per rule, named by its number:
 
 ```toml
@@ -268,13 +275,12 @@ check = "review"
 | `added` | `{ version, date }` or `"unknown"` | yes | When the rule entered |
 | `changed` | `{ version, date }` | no | The last normative change, when after `added` |
 | `retired` | `{ version, date }` | when retired | When it was retired |
-| `merged_into` | string `"Rn"` | no | The rule of the same standard that absorbed it; only on a retired rule. When that rule is itself retired and merged, the chain is followed, and it ends at a live rule |
+| `merged_into` | string `"Rn"` | no | The rule of the same standard that absorbed it; only on a retired rule. When that rule is itself retired and merged, the chain is followed, and it ends at a live rule. It holds no control character |
 | `origin` | see below | yes | Why the rule exists |
-| `refs` | array of strings | no | The records behind the origin; each appears in the rule's `why.md` entry |
+| `refs` | array of strings | no | The records behind the origin; each appears in the rule's `why.md` entry and holds no control character |
 | `check` | `"portable"`, `"local"` or `"review"` | yes | What enforces it (below) |
 | `partial` | boolean | no | Only with `check = "local"`: the gate covers part of the rule |
-| `script` | string | when `portable` | The script under `checks/` that enforces it, as `checks/<name>.sh` or `checks/<name>.py` |
-| `kept` | `{ date, reason }` | no | The last upkeep pass kept it |
+| `script` | string | when `portable` | The script under `checks/` that enforces it, as `checks/<name>.sh` or `checks/<name>.py`, with no control character; in format 1 `<name>` does not start with a dot |
 
 | `check` | What enforces the rule |
 |---|---|
@@ -286,7 +292,7 @@ check = "review"
 |---|---|---|
 | `incident` | Something went wrong, or had to be done twice | The task, friction, PR or commit |
 | `direction` | The owner stated it | Where the owner said it |
-| `foresight` | It answers a foresight question (6.1) | The question id |
+| `foresight` | It guards against a failure that has not happened here yet | The question or record that raised it |
 | `seeded` | Copied from another canon | The source canon and commit |
 | `unrecorded` | It predates this field | Nothing |
 
@@ -337,7 +343,7 @@ refused as `invalid_input`, and `op: change` is the versioned route.
 ## 5. `checks/`
 
 A standard MAY hold `checks/`, holding only scripts in one of two languages: POSIX `sh`, named
-`<name>.sh`, and Python 3, named `<name>.py`. Any other name under `checks/` is `layout_extra`.
+`<name>.sh`, and Python 3, named `<name>.py`. In format 1 `<name>` does not start with a dot, because `check.sh` would not find the script. Any other name under `checks/` is `layout_extra`.
 Each script is named by the `script` of at least one rule. A script:
 
 - is one file and loads only its own language's standard library: `sh` and the utilities POSIX
@@ -366,7 +372,8 @@ deadline. So a script relies on nothing else.
 
 `-I` isolates Python from `PYTHON*` variables, the user's site directory and the script's own
 directory. `-B` keeps it from writing bytecode beside a vendored file. A missing `python3` is a
-check that cannot run, exit 2, never findings.
+check that cannot run: the run exits 2 only when no finding fails the run, and it is never a
+finding.
 
 ### Scripts of a seeded standard
 
@@ -394,55 +401,9 @@ The canon's root is the directory `path` names. Beside the standards it holds:
 | `_template/` | The files a new standard starts from: the five prose files, with `STD-nn.md` as the name of the rules file |
 | `instructions/` | `*.md` files vendored verbatim beside the standards, for a harness that injects files by task |
 | `README.md` | The canon's own front page; free prose |
-| `foresight.toml` | The answers to the foresight questions (6.1) |
-| `UPKEEP.md` | One line per upkeep pass |
 
-Any other file at the root (a program document, notes) is the owner's and is not read. The shape
-of `UPKEEP.md` is given with the command that writes it.
-
-### 6.1 `foresight.toml`
-
-A foresight question asks what the canon's owner has decided about one way a project can fail.
-The tool ships lists of them, one list per topic: `secrets`, `destructive`, `durability`,
-`publishing`, `spending`, `installing`, `concurrency` and `people`. `canon foresight` lists the
-questions asked.
-
-Each question has a stable id `Q-<topic>-<n>`, numbered from 1 within its topic. An id is never
-reused or renumbered. A question merged into another keeps its id and is no longer asked.
-
-A canon MAY answer each question once, in `foresight.toml` at its root, with one table per
-question id:
-
-```toml
-[Q-secrets-1]
-rule = "STD-05 §R13"
-
-[Q-durability-2]
-rule = ["STD-03 §R1", "STD-03 §R4"]
-
-[Q-spending-1]
-not_applicable = "The project spends nothing; no paid API is called."
-
-[Q-publishing-4]
-accepted = "The release check calls home until a mirror exists."
-```
-
-| Key | Type | Meaning |
-|---|---|---|
-| `rule` | string `"STD-nn §Rn"`, or a non-empty list of them | Live rules of this canon cover the question |
-| `not_applicable` | string, one non-empty trimmed line without embedded LF or CR | Why the project cannot fail this way |
-| `accepted` | string, one non-empty trimmed line without embedded LF or CR | The risk the owner knows of and takes, and why |
-
-A table holds exactly one of the three keys and nothing else, and the file holds nothing but
-tables. A rule is cited without a version, and a list names a rule once.
-
-#### Unanswered and unknown questions
-
-A shipped question with no table is unanswered. A canon with no `foresight.toml` answers
-nothing.
-
-A table for an id the tool does not ship (a later release's question, or a typo) or for a merged
-question is reported and otherwise ignored.
+Any other file at the root (a program document, notes) is the owner's and is not read. An
+earlier version read `foresight.toml` and wrote `UPKEEP.md` here; a leftover one may be deleted.
 
 ## 7. An adopter's vendored copy
 
@@ -492,8 +453,8 @@ repository root. Format 2 runs the scripts selected under section 9.10.
 | Exit | Meaning |
 |---|---|
 | `0` | Intact and clean |
-| `1` | A file changed, added or removed, a lock other than the bound one, no managed block or one that differs from the generated one, or a check found something |
-| `2` | No SHA-256 tool, or a check that could not run and none that found something |
+| `1` | A file changed, added or removed, a lock other than the bound one, no managed block or one that differs from the generated one (these stop the run before any script runs), or a check found something that fails the run ([7.1](#71-canonbaseline)) |
+| `2` | No SHA-256 tool, or once the integrity stage passes, a `canon.baseline` that is not a regular file or cannot be read or parsed (even alongside findings), or a check that could not run and no finding that fails the run |
 
 ### Limits of the integrity check
 
@@ -607,7 +568,7 @@ no canon binary.
 | A finding with no entry | Fails (exit 1) and is printed |
 | A path with fewer findings than its entry, or an entry whose path has none | Passes, with a notice that the baseline can be lowered |
 | No `canon.baseline` | Any finding fails |
-| A script that exits 1 and prints no finding line | Fails, whatever the baseline holds |
+| A script that exits 1 and prints no finding line | Exits 2 (cannot run), unless another script's findings fail the run (exit 1); a baseline error keeps exit 2 (see below) |
 
 Counts are per file: a change that fixes one finding and adds another in the same file passes.
 
@@ -622,10 +583,16 @@ Each of these is a check that cannot run (exit 2):
 A `canon.baseline` that is not a regular file, a symbolic link included, exits 2 before any
 script runs.
 
-If one of those three errors occurs together with a script that exits 1 without printing a
-finding line, the script failure takes precedence: `check.sh` exits 1 and still prints the
-baseline diagnostic. Otherwise, that baseline error exits 2, including when a script prints
-structured findings.
+A baseline error outranks the script results of a run. When one of those three errors occurs,
+`check.sh` exits 2 and prints its diagnostic, even if a script exits 1 without printing a
+finding line or prints structured findings: the findings are not compared with the baseline,
+so they cannot fail the run.
+
+Without such an error, a script that exits 1 without a finding line is a check that cannot
+run, and so is any other script that cannot run. Findings that fail the run take precedence
+over that. When another script's findings fail the run, `check.sh` exits 1 and prints both
+the findings and the cannot-run line. Findings that stay within `canon.baseline` do not fail
+the run, so the run exits 2.
 
 #### Writing and ratcheting the baseline
 
@@ -636,89 +603,37 @@ rule `--admit` names, which must have a deviation. `canon check --base <rev>` re
 that is new or higher than at `<rev>` while its standard's pinned tree in `canon.lock` is the
 same as at `<rev>`; a sync that moves the pin admits the counts it brings.
 
-#### What `lint` reports for a baseline
+#### What `lint` and `check` report for a baseline
 
 A format 2 record is an `[adopt]` declaration with `format = 2`. For one, `canon lint` reads the
-file, from the working tree or the commit `--rev` names. It reports under the standard `adopt`:
+file, from the working tree or the commit `--rev` names. `canon check` reads it from the
+working tree after `check.sh` finishes and reports what it finds there as warnings on stderr
+and in `--json`'s `declaration` array without changing its exit status — except for the reads
+it makes before `check.sh` runs ([Check](reference/check.md#declaration-checks)). With
+`--base`, `check` reads `canon.baseline` before `check.sh` runs and refuses the run (exit 1,
+no payload) when it is a symlink (`path_link`), not a regular file (`path_not_regular`), over
+the read cap (`file_too_large`), or unreadable (`io_failed`); a missing file counts as empty.
+Without `--base`, `check.sh` itself reads `canon.baseline`: a symlink or non-regular file
+exits 2 before any script runs, and an unreadable or unparsable file exits 2 as a check that
+cannot run. A post-script `declaration` read that fails with `io_failed` or `file_too_large`
+is reported as that one `error` entry instead of failing the check (symlinks and non-regular
+files are skipped as absent). They report under the standard `adopt`:
 
 | Code | Reported for |
 |---|---|
-| `baseline_malformed` | A line that is not as above |
+| `baseline_malformed` | A line that is not as above, or a file that is not valid UTF-8 |
 | `baseline_duplicate` | A rule and path that appear twice |
 | `baseline_no_deviation` | A rule with entries and no deviation in the record, once per rule, at its first entry |
-
-### 7.2 `canon.certified/`
-
-An adopter may have a reader check the rules no script checks. It records what was read in a
-certification ledger: one text file per standard, `canon.certified/STD-nn.tsv`, in a directory
-beside `canon.toml` at the repository root.
-
-The directory and its files are optional, and the adopter owns them: a sync does not write them
-and `check.sh` does not read them. The design is
-[`docs/design/certification-ledger/2_design.md`](design/certification-ledger/2_design.md)
-section 2. `canon certify` writes the rows ([Certify](reference/ledger.md#certify)),
-`canon due` reads them to say which files are still due ([Due](reference/ledger.md#due)),
-and `canon lint` checks the file as below.
-
-The first line is `# canon certified 1 STD-nn`, with the id of the standard the file is named
-for. Every other line is a row of six fields separated by one tab. Rows are sorted by the bytes
-of the path, with one row per path:
-
-```
-# canon certified 1 STD-12
-crates/app/src/note/list.rs<TAB>3b18e512dba79e4c8300dd08aeb37f8e728b8dad<TAB>9<TAB>clean<TAB>2026-12-09<TAB>claude-fable-5-2
-crates/app/src/note/mod.rs<TAB>9d1dcfdaf1a6857c5f83dc27019c7600e1ffaff8<TAB>7<TAB>open:R24,R25<TAB>2026-12-02<TAB>codex
-```
-
-| Field | Content |
-|---|---|
-| Path | A tracked regular file, relative to the repository root: `/`-separated plain segments, none empty, `.`, `..` or `.git` in any case, and no backslash |
-| Content id | The git blob id of the file as it was read: 40 lowercase hexadecimal digits, or 64 for a repository that uses SHA-256 |
-| Version | The standard's pinned version when it was read: a positive integer with no leading zero |
-| Result | `clean`, or `open:` and the rules found broken and left, as `Rn` (a positive integer with no leading zero after `R`), separated by commas |
-| Date | The day of the read, UTC, as `YYYY-MM-DD`; shown to people, and no rule reads it |
-| Reader | The label the caller gave: a model, a crew or a person; not empty, with no control character |
-
-A row says that this reader read this content against every rule in the file's rule set as of
-this version. It found no breach, or the breaches of the rules named.
-
-The file holds the present state only: a row replaces the earlier row for its path, and git's
-history of the file is the log. A conflict in a ledger file is settled by taking either side,
-since a lost row only makes one file due again.
-
-A line ends at a line feed: a carriage return before it is part of the line, so a CRLF line is
-malformed. A row has exactly six fields, and no blank line is allowed after the first line.
-
-#### What `lint` reports for a ledger
-
-For a format 2 record, `canon lint` reads each file directly in `canon.certified/` named
-`STD-nn.tsv` (two or more digits), from the working tree or the commit `--rev` names. It reports
-under the standard `adopt`, naming the file and the line:
-
-| Code | Reported for |
-|---|---|
-| `ledger_header` | A first line that is not the format line, or that names another standard than the file; an empty file included |
-| `ledger_malformed` | A line that is not six fields as above |
-| `ledger_unordered` | A row whose path sorts before the path of the row above it |
-| `ledger_duplicate` | A path that appears in an earlier row; reported in place of `ledger_unordered` |
-
-A repository with no `canon.certified/` has no problem. Nor has one whose directory is a link,
-or holds only other names, nested files or entries that are not regular files: those are not
-read.
-
-The lint checks the shape of a row and the order of the file. It does not check that:
-
-- the path names a tracked file;
-- the content id is the file's;
-- the version is not above the pinned one;
-- the rules exist;
-- the date is a real day;
-- the standard is adopted.
 
 ## 8. Lint codes
 
 `canon lint` reports each problem as one line with a stable code: an error, a warning or a note.
-A warning or a note does not fail the lint. Section 9.9 lists the codes format 2 adds.
+A warning or a note does not fail the lint. For an adopter, `canon check` also reports the
+`[adopt]` codes below (errors in `[adopt]` itself refuse before `check.sh` runs — and, with a
+readable format 2 `canon.lock`, `checks_stale` does too; warnings and the format 2
+record-file problems found by the post-script declaration check are printed as warnings on
+stderr and returned in `--json`'s `declaration` array without changing its exit status).
+Section 9.9 lists the codes format 2 adds.
 
 | Code | Kind | Reported when |
 |---|---|---|
@@ -743,26 +658,19 @@ A warning or a note does not fail the lint. Section 9.9 lists the codes format 2
 | `line_wrapped` | error | A paragraph, list item or table row spans more than one source line |
 | `index_missing` | error | A rule bullet has no table in `rules.toml` |
 | `index_extra` | error | A table in `rules.toml` names no rule bullet |
-| `index_invalid` | error | `rules.toml` is not TOML, or a table breaks section 4 |
+| `index_invalid` | error | `rules.toml` is not TOML, a table breaks section 4, or a value that section 4 or 9.4 says holds no control character has one |
 | `index_mismatch` | error | `state` or `cluster` disagrees with the bullet |
 | `merge_invalid` | error | `merged_into` names no rule of the same standard, sits on a live rule, or its chain loops or ends at no live rule |
 | `script_missing` | error | A `portable` rule's `script` does not exist under `checks/` |
 | `script_unused` | error | A script under `checks/` is named by no rule |
 | `ref_unstated` | error | A `refs` value does not appear in the rule's `why.md` entry |
+| `key_retired` | warning | `canon.toml` holds `[canon.upkeep]`, or a rule's table in `rules.toml` holds `kept`: Canon no longer uses the key and ignores it (2.1) |
 | `over_budget` | warning | A standard has more live rules than its `[canon.budget]` line |
 | `standard_invalid` | error | An id in `[adopt] standards` or a key of `[adopt.binds]` is not `STD-nn` |
 | `standard_duplicate` | error | `[adopt] standards` lists an id twice |
 | `gate_invalid` | error | An `[adopt.gates]` key is not `STD-nn §Rn`, or its command is empty |
 | `deviation_invalid` | error | An `[[adopt.deviation]]` rule is not `STD-nn@<version> §Rn`, or its decision is not a path beneath the root |
 | `not_adopted` | warning | A bind, gate or deviation names a standard that `[adopt] standards` does not list |
-| `foresight_invalid` | error | `foresight.toml` is not UTF-8, not a regular file or not TOML |
-| `foresight_invalid` | error | `foresight.toml` breaks section 6.1: a value outside a table, a table with no answer or two, or an unknown key |
-| `foresight_invalid` | error | `foresight.toml` breaks section 6.1: a reason that is not one non-empty line, or a `rule` that is not `STD-nn §Rn` or names a rule twice |
-| `foresight_rule_unknown` | error | A `rule` answer for a question the current release asks names a standard the canon lacks, or a rule its standard does not define |
-| `foresight_rule_retired` | error | A `rule` answer for a question the current release asks names a retired rule (its message names the live rule a `merged_into` chain ends at), or a rule of a standard `retired` lists |
-| `foresight_question_unknown` | warning | A table in `foresight.toml` names an id the tool does not ship, or a merged question (its message names the question that asks it now) |
-
-The `foresight_*` codes are reported under the standard `foresight.toml`.
 
 ## 9. Format 2
 
@@ -779,10 +687,12 @@ format 2 with `[canon] format = 2`, and an adopter with `[adopt] format = 2`.
 
 ### 9.1 Who reads format 2
 
-The `lint`, `resolve`, `sync`, `fetch`, `check`, `status` and `certify` commands read formats 1 and 2.
+The `lint`, `resolve`, `sync`, `fetch`, `check`, `status` and `adopt` commands read formats 1 and 2.
 
 `amend` edits a canon of either format, with the operations [reference/amend.md](reference/amend.md#amend) lists
-under *Amend* for each. Its `create`, and `upkeep` and `adopt`, still write format 1 only.
+under *Amend* for each. Its `create` still writes format 1 only.
+`adopt` edits `[adopt] standards` in either format, and starts a new table in the format of the
+canon it names ([reference/adopt.md](reference/adopt.md#a-new-table)).
 
 #### Name lookup in `gap` and `inbox`
 
@@ -895,6 +805,13 @@ A rule's table MAY hold, beside section 4's keys:
 A principle has a table `[Pn]` with `state`, `added`, `changed` and `retired` as a rule has,
 `subgroup`, and `refines`: the live canon principles, as `"CP-n"`, it applies to its concern.
 
+The strings a command prints from `rules.toml` hold no control character: `relocated`, each name
+in `realizes`, `moved_to`, `moved_from` and `split_from`, each `refines` value, and the section 4
+values `merged_into`, `refs` and `script`. A file with one is not read: `lint` reports
+`index_invalid` for it, and `canon sync` refuses it with `canon_invalid` before it writes. `subgroup`
+and `cluster` are not in that list: lint compares each with the directory's part key or the
+Markdown heading, and no command prints either from `rules.toml`.
+
 ### 9.5 `INDEX.md`
 
 `INDEX.md` is generated by the tool from the binding files and `rules.toml`, and never edited.
@@ -902,7 +819,7 @@ The binding files are `STD-nn.md` and each subgroup's `rules.md`. The first line
 generator that wrote it:
 
 ```markdown
-<!-- canon index generator 3: written by canon from STD-02.md, its subgroups and rules.toml; do not edit -->
+<!-- canon index generator 4: written by canon from STD-02.md, its subgroups and rules.toml; do not edit -->
 
 # STD-02 index
 
@@ -935,21 +852,22 @@ lowest-numbered such rule it realizes.
 When any number is retired, the file ends with `## Retired`. It has one line per retired number
 and where it went: `merged into`, `moved to`, `gave way to`, `relocated` or `retired`.
 
-#### A stale index and `canon reindex`
+#### A stale index
 
 `lint` regenerates the file and reports a copy that differs (`index_stale`), naming the first
 line that differs. A difference in the final newline alone is named on the line that newline
 ends, and says which side has the line break.
 
-`canon reindex` rewrites the file with no version bump and no changelog entry.
+An editorial `canon amend` on that standard (restating an existing field such as `binds`)
+rewrites the file with no version bump and appends an editorial changelog entry.
 
 #### Generator numbers
 
 A change to the bytes the generator writes for the same rules takes a new generator number. So a
 copy written by an older binary is never `index_stale` after an upgrade.
 
-A copy written by another generator number is not compared. `canon reindex` rewrites one from an
-older generator and leaves one from a newer generator as it is.
+A copy written by another generator number is not compared. An editorial `canon amend` on that
+standard rewrites one from an older generator.
 
 ### 9.6 `[canon]`
 
@@ -958,7 +876,7 @@ older generator and leaves one from a newer generator as it is.
 | `retired[].rules` | table of `"Rn"` or `"Pn"` to a list of `"STD-mm §Rk"` or `"CP-n"` | Every number the retired standard defined, each with its successors; an empty list when it has none |
 | `retired[].relocated` | table of `"Rn"` to a string | For a number in `rules`, one line naming where its text went outside the canon |
 | `retired[].until` | integer | The last version the retired standard held under its number, when the number was given out again |
-| `[canon.charter]` | `standard_min`, `subgroup_min` | The live-rule counts below which `lint` warns |
+| `[canon.charter]` | `standard_min`, `subgroup_min` | The live-rule counts below which `lint` warns; `subgroup_min` warns for every discovered below-threshold subgroup except draft and retired ones. An active or deprecated status qualifies, as do a missing or unrecognized status in present `rules.md` frontmatter; those frontmatter errors are reported separately |
 | `[canon.renumbering]` | `date`, `map` | The one renumbering of standards: its date and a table of old id to new |
 
 ```toml
@@ -1014,11 +932,36 @@ whose `detect` globs match a file of the repository.
 A third line, `# canon effective profile: [<keys>]`, records the effective profile.
 
 In an adopter, `lint` reads these beside a format 2 record, from the working tree or the commit
-`--rev` names. A vendored file that is missing is not checked.
+`--rev` names. A missing `<path>/check.sh` is always refused before `check.sh` runs
+(`check_cannot_run`, exit 2, no payload). A symlink at `<path>/check.sh`, or on any directory on
+its path, is always refused before `check.sh` runs too (`path_link`, exit 1, no payload), even
+when `canon.lock` is not a readable format 2 lock. With a readable format 2 `canon.lock`,
+`check` reads `<path>/check.sh` and `<path>/vocabulary.toml` before `check.sh` runs
+([Check](reference/check.md#declaration-checks)): a missing `<path>/vocabulary.toml`
+(`file_not_found`), a symlink (`path_link`), non-regular file (`path_not_regular`), over-cap
+(`file_too_large`) or unreadable (`io_failed`) either file, or a stale generation
+(`checks_stale`, including an effective profile mismatch) refuses the run (exit 1, no payload)
+rather than reporting a `declaration` entry. Only when `canon.lock` is not a readable format 2
+lock are `<path>/vocabulary.toml` and `<path>/check.sh` read solely by the post-script
+declaration check, which reads the same files from the working tree after `check.sh` finishes
+and reports every problem found there as a warning on stderr and in `--json`'s `declaration`
+array without changing its exit status; a failed `io_failed` or `file_too_large` read is
+reported there as one `error` entry instead of failing the check. The post-script check treats
+a symlink or non-regular file as absent, so neither becomes a `path_link` or `path_not_regular`
+entry: a missing, symlinked or non-regular vendored file is not checked, except a decision
+file, which reads as missing and is reported as `deviation_decision_missing`
+(`<path> does not exist`). With a declared `profile`, profile detection lists the
+repository's files: with a readable format 2 `canon.lock` the listing runs before `check.sh`
+runs, and a failure refuses the run (exit 1, no payload) with `io_failed`, or
+`path_name_invalid` for a non-UTF-8 name outside `.git`; regardless of `canon.lock` (in
+addition to that pre-script listing when `canon.lock` is a readable format 2 lock), when
+`<path>/vocabulary.toml` is readable the post-script declaration check also runs the listing
+after `check.sh` finishes, and the same failure is reported as the run's one `error`
+declaration entry instead of failing the check.
 
 | File | Read for |
 |---|---|
-| `<path>/vocabulary.toml` | The keys the record names |
+| `<path>/vocabulary.toml` | The keys the record names (and undeclared detected profiles when `profile` is set) |
 | Each decision file | Its path and anchor: a heading's slug, `id="…"` or `{#…}` |
 | `<path>/check.sh` | Its two record lines |
 
@@ -1037,7 +980,10 @@ A retired `CP-n` resolves through each `Replaced by` to the live principles it e
 Format 2 adds these codes to section 8, and reports section 8's codes on subgroup files as on a
 standard's. A note, like a warning, does not fail the lint. The adopter's codes are reported
 under the standard `adopt`; `vocabulary.toml` and `principles/` are reported under their own
-names.
+names. Where `check` also reports an adopter code, it prints the problem as a warning on stderr
+and returns it in `--json`'s `declaration` array without changing its exit status (structural
+`[adopt]` errors refuse before `check.sh` runs, and with a format 2 lock `checks_stale` does
+too).
 
 | Code | Kind | Reported by | Reported when |
 |---|---|---|---|
@@ -1057,26 +1003,26 @@ names.
 | `renumbering_invalid` | error | `lint` | A `retired` entry has `until` for a number the map gives to no standard |
 | `forward_cycle` | error | `lint` | Following `merged_into`, `moved_to`, `retired … rules` and `Replaced by` from an id returns to it |
 | `script_parts` | error | `lint` | A script under `checks/` is named by rules of two parts |
-| `index_stale` | error | `lint` | `INDEX.md` differs from a fresh generation (the first differing line is named), or does not open with the generator line; `canon reindex` rewrites it |
+| `index_stale` | error | `lint` | `INDEX.md` differs from a fresh generation (the first differing line is named), or does not open with the generator line; an editorial `canon amend` rewrites it |
 | `principles_invalid` | error | `lint` | The principles' frontmatter, ids or bullets cannot be read, or an id is defined twice |
 | `refines_invalid` | error | `lint` | `refines` names an id that is not a live canon principle |
 | `vocabulary_invalid` | error | `lint` | `vocabulary.toml` is not UTF-8, not TOML, or breaks section 9.2 |
-| `subgroup_small`, `standard_small` | warning | `lint` | A subgroup or a standard has fewer live rules than `[canon.charter]` asks |
-| `profile_unknown` | error | `lint` | The record names a profile key, in `profile`, a decline or a bind, that is not a key or alias of the vendored vocabulary, or names one twice |
-| `declined_invalid` | error | `lint` | A decline lacks a field, its standard is also adopted, or it is listed twice |
-| `deviation_invalid` | error | `lint` | Section 8's cases, and in format 2 a deviation with no `decision` or a `kind` other than waiver or debt |
-| `deviation_invalid` | error | `lint` | In format 2, a debt with no `until`, an `until` that is neither a task id nor a date, or a `scope` that is not one line |
-| `deviation_decision_missing` | error | `lint` | A deviation's or a decline's `decision` file or anchor does not exist |
-| `baseline_malformed`, `baseline_duplicate`, `baseline_no_deviation` | error | `lint` | A `canon.baseline` line is not `STD-nn §Rn`, a positive count and a path, tab-separated; a rule and path repeat; a rule with entries has no `[[adopt.deviation]]` (section 7.1) |
-| `ledger_header`, `ledger_malformed`, `ledger_unordered`, `ledger_duplicate` | error | `lint` | A `canon.certified/STD-nn.tsv` first line is not `# canon certified 1 STD-nn` for its own standard; a row is not six tab-separated well-formed fields; a row's path sorts before the path above it; a path appears twice (section 7.2) |
-| `checks_stale` | error | `lint` | The vendored `check.sh` was generated for another profile or decline list |
-| `profile_undeclared` | error | `status`, `sync` | The repository matches a profile key's `detect` globs and does not declare it; the key binds all the same |
+| `subgroup_small`, `standard_small` | warning | `lint` | A standard has fewer live rules than `[canon.charter]` asks; every discovered subgroup below `subgroup_min` warns unless its status is draft or retired. A missing or unrecognized status in present `rules.md` frontmatter still qualifies and is diagnosed separately |
+| `profile_unknown` | error | `lint`, `check` | The record names a profile key, in `profile`, a decline or a bind, that is not a key or alias of the vendored vocabulary, or names one twice |
+| `declined_invalid` | error | `lint`, `check` | A decline lacks a field, its standard is also adopted, or it is listed twice |
+| `deviation_invalid` | error | `lint`, `check` | Section 8's cases, and in format 2 a deviation with no `decision` or a `kind` other than waiver or debt |
+| `deviation_invalid` | error | `lint`, `check` | In format 2, a debt with no `until`, an `until` that is neither a task id nor a date, or a `scope` that is not one line |
+| `deviation_decision_missing` | error | `lint`, `check` | A deviation's or a decline's `decision` file or anchor does not exist |
+| `baseline_malformed`, `baseline_duplicate`, `baseline_no_deviation` | error | `lint`, `check` | A `canon.baseline` line is not `STD-nn §Rn`, a positive count and a path, tab-separated, or the file is not valid UTF-8; a rule and path repeat; a rule with entries has no `[[adopt.deviation]]` (section 7.1) |
+| `checks_stale` | error | `lint`, `check` | The vendored `check.sh` was generated for another profile or decline list |
+| `profile_undeclared` | error | `lint`, `check`, `status`, `sync` | The repository matches a profile key's `detect` globs and does not declare it; the key binds all the same |
 | `unreviewed_standard` | warning | `status` | An active standard concerns the repository and is neither adopted nor declined |
 | `decline_due`, `debt_due` | warning | `status` | A decline's standard changed in a part that would bind the repository since the decline's version; a debt's date passed or its task closed |
 | `deviation_forwarded` | note | `status` | A deviation names a retired rule with one rule as successor; the message names it |
 | `deviation_lapsed` | warning | `status` | A deviation names a retired rule with no single rule as successor |
 | `standard_retired` | error | `status`, `sync` | The record adopts a retired standard; the message names where each of its rules went |
 | `citation_forwarded` | note | `status` | A citation in the repository names a retired id; the message gives the live rule or principle |
+| `citation_scan_incomplete` | warning | `status` | A tracked blob needed for citation scanning is unavailable locally, so citation coverage may be incomplete; status does not fetch it |
 
 ### 9.10 Vendoring and distance
 

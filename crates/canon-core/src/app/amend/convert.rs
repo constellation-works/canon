@@ -4,6 +4,9 @@
 //! written, into that profile's subgroup. It takes one version, keeps every
 //! rule's number and marks no rule `changed`: no rule's words change.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
 use super::change::{Change, Op};
 use super::draft::{Book, Draft};
 use super::edit::{invalid, refused};
@@ -15,8 +18,6 @@ use super::{Amended, Error};
 use crate::composition::Ctx;
 use crate::format::vocabulary::Vocabulary;
 use crate::format::{frontmatter, listing};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 /// What *Applies to* says of the standard's rules.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

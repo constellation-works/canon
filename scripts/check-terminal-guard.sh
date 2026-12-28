@@ -147,7 +147,10 @@ for dirpath, dirnames, filenames in os.walk("crates"):
 if hits:
     for hit in hits:
         print(hit, file=sys.stderr)
-    print(f"terminal-guard: terminal state and std streams belong to {output_dir} only", file=sys.stderr)
+    print(
+        f"terminal-guard: terminal state and std streams belong to {output_dir} only",
+        file=sys.stderr,
+    )
     sys.exit(1)
 print("terminal-guard: ok")
 ' "$OUTPUT_DIR"

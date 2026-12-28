@@ -1,7 +1,8 @@
 //! Serves commands as MCP tools; imports cli, command, error and output.
 //!
-//! The MCP surface: every command is also a tool, served by the kit's
-//! `cw-mcp` on standard input and output from `canon mcp`.
+//! The MCP surface: most commands as tools, all but `setup`, `completions`
+//! and `mcp` itself, served by the kit's `cw-mcp` on standard input and
+//! output from `canon mcp`.
 //!
 //! A tool is a second mapping onto the same command, not a second command:
 //! its input is the command's own clap `Args` struct (which also derives
@@ -11,7 +12,7 @@
 //! [`Command`] and calls the same handler, [`command::run`], which runs the
 //! app through `app::<app>::exec` and the kit's `cw_app::exec`. So the tool
 //! holds no rule, store call or file access, and its result is the value
-//! `--json` prints ([`Payload::json`]). A failure is the command's own
+//! `--json` prints ([`Payload`]). A failure is the command's own
 //! error, with the template's code, which the kit answers as a tool error.
 //!
 //! The server runs against the runtime `run` started from the environment
@@ -23,22 +24,21 @@
 //! To add a tool for a new command: give its `Args` the same derives as
 //! `LintArgs`, and add one line to [`tools`].
 
-use crate::cli::Cli;
-use crate::command::{
-    self, AdoptArgs, AmendArgs, AuditArgs, BaselineArgs, CertifyArgs, CheckArgs, CloseArgs,
-    Command, DueArgs, FetchArgs, ForesightArgs, GapArgs, HealthArgs, InboxArgs, InboxCommand,
-    InboxDraftArgs, InboxImportArgs, InboxListArgs, InboxResolveArgs, InboxShowArgs, InitArgs,
-    KeepArgs, LintArgs, MigrateArgs, PassArgs, ReindexArgs, ResolveArgs, StatusArgs, SyncArgs,
-    UpkeepAction, UpkeepArgs,
-};
-use crate::error::{self, TOOL_PANICKED};
-use crate::output::Payload;
 use canon_core::{APP, Error, Origin, Runtime, State};
 use clap::CommandFactory;
 use cw_mcp::schemars::JsonSchema;
 use cw_mcp::{Access, Server, ServerInfo, Tool};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+
+use crate::cli::Cli;
+use crate::command::{
+    self, AdoptArgs, AmendArgs, BaselineArgs, CheckArgs, Command, FetchArgs, GapArgs, InboxArgs,
+    InboxCommand, InboxDraftArgs, InboxImportArgs, InboxListArgs, InboxResolveArgs, InboxShowArgs,
+    InitArgs, LintArgs, ResolveArgs, StatusArgs, SyncArgs,
+};
+use crate::error::{self, TOOL_PANICKED};
+use crate::output::Payload;
 
 /// Serve every tool on standard input and output until the input closes.
 pub(crate) fn serve(runtime: Runtime) -> Result<(), Error> {
@@ -56,35 +56,20 @@ pub fn server(runtime: Runtime) -> Result<Server<State>, Error> {
     Server::new(info, runtime, tools()).map_err(error::mcp_error)
 }
 
-/// Every tool, one per command, in the order `tools/list` gives them.
+/// Every tool, one per registered command that runs, in the order `tools/list`
+/// gives them.
 fn tools() -> Vec<Tool<State>> {
     vec![
         tool::<InitArgs>(&["init"], Access::Mutating, Command::Init),
         tool::<LintArgs>(&["lint"], Access::ReadOnly, Command::Lint),
-        tool::<MigrateArgs>(&["migrate"], Access::Mutating, Command::Migrate),
-        tool::<StatusArgs>(&["status"], Access::Mutating, Command::Status),
-        tool::<PassArgs>(&["upkeep"], Access::ReadOnly, |pass| {
-            Command::Upkeep(UpkeepArgs { action: None, pass })
-        }),
-        tool::<KeepArgs>(&["upkeep", "keep"], Access::Mutating, |keep| {
-            Command::Upkeep(UpkeepArgs::of(UpkeepAction::Keep(keep)))
-        }),
-        tool::<CloseArgs>(&["upkeep", "close"], Access::Mutating, |close| {
-            Command::Upkeep(UpkeepArgs::of(UpkeepAction::Close(close)))
-        }),
-        tool::<HealthArgs>(&["health"], Access::ReadOnly, Command::Health),
+        tool::<StatusArgs>(&["status"], Access::ReadOnly, Command::Status),
         tool::<AdoptArgs>(&["adopt"], Access::Mutating, Command::Adopt),
         tool::<AmendArgs>(&["amend"], Access::Mutating, Command::Amend),
-        tool::<ReindexArgs>(&["reindex"], Access::Mutating, Command::Reindex),
         tool::<FetchArgs>(&["fetch"], Access::Mutating, Command::Fetch),
         tool::<SyncArgs>(&["sync"], Access::Mutating, Command::Sync),
-        tool::<ForesightArgs>(&["foresight"], Access::ReadOnly, Command::Foresight),
         tool::<CheckArgs>(&["check"], Access::Mutating, Command::Check),
         tool::<ResolveArgs>(&["resolve"], Access::ReadOnly, Command::Resolve),
-        tool::<CertifyArgs>(&["certify"], Access::Mutating, Command::Certify),
-        tool::<AuditArgs>(&["audit"], Access::Mutating, Command::Audit),
         tool::<BaselineArgs>(&["baseline"], Access::Mutating, Command::Baseline),
-        tool::<DueArgs>(&["due"], Access::ReadOnly, Command::Due),
         tool::<GapArgs>(&["gap"], Access::Mutating, Command::Gap),
         tool::<InboxListArgs>(&["inbox", "list"], Access::ReadOnly, |args| {
             inbox(InboxCommand::List(args))
@@ -183,5 +168,5 @@ fn attach_warnings(value: &mut Value, extra: Vec<Value>) {
 
 /// The payload as the tool's JSON: the same value `--json` prints.
 fn json(payload: &Payload) -> Result<Value, Error> {
-    serde_json::to_value(payload.json()).map_err(error::encode_error)
+    serde_json::to_value(payload).map_err(error::encode_error)
 }

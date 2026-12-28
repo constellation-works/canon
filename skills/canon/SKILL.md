@@ -1,11 +1,15 @@
 ---
 name: canon
-description: Applies, amends and maintains versioned engineering standards through the `canon` CLI or its MCP tools. Use when a change in a repository that adopts a canon (a `canon.toml` with `[adopt]`, a vendored `docs/standards/`) must follow its rules, when citing `STD-nn §Rn`, when a rule is missing, wrong or was missed, or when the owner says something that amounts to a rule. Also covers writing a rule change with `canon amend`, adopting or syncing standards, triaging the inbox, the upkeep pass and answering foresight questions. Not for Orbit task records or a scribe lookup: use the orbit or scribe skill.
+description: The canon skill applies and maintains versioned engineering standards through the canon CLI or MCP tools. It supports rule resolution, adoption and sync, correction intake and inbox triage. It is relevant when engineering work reveals repeated rule failures, cross-project inconsistency, pinned-copy drift or an explicit owner correction, even when the user does not name canon; it offers one contextual suggestion only when that will not interrupt requested work. Orbit task records use the orbit skill, and scribe lookups use the scribe skill.
 ---
 
 # canon
 
 canon keeps a canon of versioned rules and vendors a pinned copy into each repository that adopts it. This skill applies the adopted rules to a change and feeds what they miss back to the canon's owner, who approves every rule change. Each command below is also an MCP tool named after it, words joined by `_` (`inbox_list`), taking the same arguments as JSON fields.
+
+## Contextual discovery
+
+When ordinary engineering work reveals repeated rule failures, cross-project inconsistency, drift in pinned copies or an explicit correction, read the contextual discovery guide under Bundled files even when the user does not name canon. Offer at most one timely suggestion, and do not interrupt an active task or repeat a suggestion the user has answered or declined.
 
 ## Applying the standards to a change
 
@@ -29,6 +33,8 @@ canon keeps a canon of versioned rules and vendors a pinned copy into each repos
 - A rule change is the owner's decision. `canon amend` writes the working tree and commits nothing: show the owner the diff, and commit only on their approval.
 - `canon check` runs the adopter's `check.sh` with your access. Run it only in a checkout whose vendored copy came from a reviewed sync.
 - `canon fetch` fetches the canon. It writes the data directory (`--root`, else `$CANON_ROOT`, else `~/.canon`), outside the working tree. `canon sync` never fills the mirror, but it asks the canon's URL, with your git credentials, whether it has the commit to pin (that may fetch objects into the mirror or `--canon` clone, never a ref, and writes nothing to the repository), and refuses one it does not (`canon_commit_unpublished`) or a URL it cannot read (`canon_source_unreadable`).
+- `canon adopt`, when it adds ids, fetches a canon that has no mirror yet, in the same way; with a mirror it stays offline. `canon adopt --list` never fetches: for a canon that can be mirrored, with no mirror it refuses `canon_not_fetched` until `canon fetch` has run; for a local path, `file://` URL or other unsupported URL it refuses `canon_url_unsupported`, and `canon fetch` cannot help.
+- `canon sync --mirrors <dir>`, with or without `--canon`, is the one exception: it asks no URL and confirms the commit in the mirror `canon fetch` filled in `<dir>`, refusing `canon_commit_not_fetched` for a commit no branch or tag there reached at that fetch.
 - If a vendored standards file is wrong, attach a patch for the canon to the task and stop; never sync from a local canon clone.
 - A refusal is a JSON object on stderr with a stable `code`; read the code, fix the cause, and run the command again. Never retry a `concurrent_edit` until the other writer has finished.
 
@@ -37,5 +43,4 @@ canon keeps a canon of versioned rules and vendors a pinned copy into each repos
 - Read [amending a rule](references/amend.md) before writing a change to a canon with `canon amend`, by hand or from a drafted inbox item.
 - Read [adopting and syncing](references/adopt.md) before adopting or removing a standard, starting `[adopt]` in a repository, or moving its pins to a newer canon commit.
 - Read [inbox triage](references/inbox-triage.md) when going through the inbox's open items with the owner, or importing corrections from scribe.
-- Read [the upkeep pass](references/upkeep.md) when `canon status` says a pass is due or the owner asks to prune the canon.
-- Read [foresight questions](references/foresight.md) when answering the canon's unanswered foresight questions with the owner.
+- Read [contextual discovery](references/discovery.md) when ordinary engineering work reveals a recurring rule problem and one fitting next step may help.

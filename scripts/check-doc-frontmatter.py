@@ -17,19 +17,102 @@ templates included) carries `title`, `owner`, `created_date`,
 `updated_date`, `status`, `feature`, `doc_role` and `summary` (the dates as
 R29 above), and `status` is `Draft`, `Accepted` or `Deprecated`.
 
-Prints one line per breach and exits 1 when there is one.
+STD-09 R29 also requires `updated_date` to change with every content edit.
+For each covered document whose body (everything after the closing `---` of
+the frontmatter) differs from the base, `updated_date` must differ from the
+base value and not precede it, with one exception: a base value within a day
+of today (UTC, or `CHECK_DOC_FRONTMATTER_TODAY`) may stay unchanged, since a
+second edit on the day of the last one already carries its date. That
+exception is a recorded deviation from STD-09@8 §R29 and STD-06@8 §R4
+(`docs/design/kit/4_decisions.md`, declared in `canon.toml`). No
+`created_date` or `updated_date` may be later than tomorrow, so no edit passes
+on an invented date; a frontmatter-only change, unchecked here, can correct
+one. The base is the merge base of `HEAD` with
+`origin/agent-main`, else with local `agent-main`; the working tree is
+compared, so committed, staged, unstaged and untracked edits all count. When
+neither ref resolves, or the script's root is not a git work tree root, one
+`skip` line is printed and this check passes. Any other Git failure (a missing
+executable, a command past `CHECK_DOC_FRONTMATTER_GIT_TIMEOUT` seconds, default
+60, a command whose stdout passes `CHECK_DOC_FRONTMATTER_GIT_OUTPUT_LIMIT`
+bytes, default 16 MiB, one whose stderr passes 8 KiB, or a nonzero exit) is a
+breach, so an unreadable base never passes as a new document and a partial
+base blob is never compared. Git runs through `scripts/bounded_run/`, which
+owns its process group. Output past a limit stops that group with SIGKILL
+directly, unlike a timeout (SIGTERM, a GIT_GRACE wait, then SIGKILL in the
+final sweep) (STD-03 R15); an oversized stderr diagnostic carries the first
+stderr bytes and says it is truncated, while oversized stdout fails closed
+with a byte-limit message. SIGTERM, SIGHUP or SIGINT while Git runs stops the
+group (SIGTERM, a short grace, then SIGKILL, then reap) and exits 128 plus the
+signal number without a verdict. A frontmatter-only change, a
+document new against the base and a body equal to the base's are not checked.
+Limit: the check requires a changed or current date, not the correct one: a
+date in the past that differs from the base passes, and the one-day slack lets
+an edit keep yesterday's date.
+
+Prints one line per breach and exits 1 when there is one. Embedded carriage
+returns and newlines in breach paths or diagnostics are shown as `\\r` and
+`\\n`, keeping each breach on one physical line.
 """
 
 from pathlib import Path
+import datetime
 import re
+import os
+import shutil
 import sys
+import tempfile
 
 try:
     import yaml  # type: ignore[import-not-found]
 except ImportError:
     yaml = None
 
+# `python3 -I` leaves the script's directory off sys.path, so add it for the package,
+# and write no bytecode cache into the repository.
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import bounded_run  # noqa: E402
+from bounded_run import Cancelled, GitError  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _positive_int_env(name, default, unit, *, deadline=False):
+    """Validate the positive integer environment variable `name` at load (STD-02 R28).
+
+    A `deadline` value is added to a float clock, so it must also convert to a
+    float here; a larger one fails at load rather than after Git has started.
+    """
+    raw = os.environ.get(name, str(default))
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        value = 0
+    if value <= 0:
+        print(
+            f"doc-frontmatter: {name} must be a positive integer number of {unit}, got {raw!r}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    if deadline:
+        try:
+            float(value)
+        except OverflowError:
+            print(
+                f"doc-frontmatter: {name} is too large to count {unit} in a deadline, got {raw!r}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+    return value
+
+
+GIT_TIMEOUT = _positive_int_env("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", 60, "seconds", deadline=True)
+# Captured Git output is bounded (STD-03 R15): a stdout past the limit fails
+# closed rather than yielding a partial blob; stderr, which only feeds
+# diagnostics, has a small fixed limit.
+GIT_STDOUT_LIMIT = _positive_int_env("CHECK_DOC_FRONTMATTER_GIT_OUTPUT_LIMIT", 16 * 1024 * 1024, "bytes")
+GIT_STDERR_LIMIT = 8 * 1024
 EXEMPT_ROOT = {"README.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
 EXEMPT_DOCS = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
 NUMBERED_FIELDS = (
@@ -44,6 +127,27 @@ NUMBERED_FIELDS = (
 )
 STATUSES = {"Draft", "Accepted", "Deprecated"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _today_env():
+    """Today's UTC date, or `CHECK_DOC_FRONTMATTER_TODAY` (YYYY-MM-DD) for a test (STD-02 R28)."""
+    raw = os.environ.get("CHECK_DOC_FRONTMATTER_TODAY")
+    if raw is None:
+        return datetime.datetime.now(datetime.timezone.utc).date()
+    try:
+        if not DATE.fullmatch(raw):
+            raise ValueError
+        return datetime.date.fromisoformat(raw)
+    except ValueError:
+        print(f"doc-frontmatter: CHECK_DOC_FRONTMATTER_TODAY must be YYYY-MM-DD, got {raw!r}", file=sys.stderr)
+        sys.exit(1)
+
+
+# A date is checked against UTC today with one day of slack either way, so a
+# writer ahead of or behind UTC is neither refused nor forced to invent a date.
+TODAY = _today_env()
+LATEST = (TODAY + datetime.timedelta(days=1)).isoformat()
+EARLIEST_TODAY = (TODAY - datetime.timedelta(days=1)).isoformat()
 # A sentence end followed by more text: a second sentence.
 SECOND_SENTENCE = re.compile(r"[.!?][\"')\]]*\s+\S")
 KEY_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(?:[ \t]+(.*)|[ \t]*)$")
@@ -302,19 +406,260 @@ def documents():
     return out
 
 
-def frontmatter(path):
-    """The parsed YAML frontmatter mapping, or None without frontmatter.
+def frontmatter_of(text):
+    """The parsed YAML frontmatter mapping of `text`, or None without frontmatter.
 
     Raises FrontmatterError when the frontmatter block is not valid YAML or
     does not parse to a mapping.
     """
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = text.splitlines()
     if not lines or lines[0] != "---" or "---" not in lines[1:]:
         return None
     block = "\n".join(lines[1 : lines.index("---", 1)])
     if yaml is not None:
         return _parse_with_pyyaml(block)
     return _parse_yaml_stdlib(block)
+
+
+def frontmatter(path):
+    return frontmatter_of(path.read_text(encoding="utf-8"))
+
+
+def body_of(data):
+    """The bytes after the closing `---` line of the frontmatter, or None without one."""
+    lines = data.splitlines(keepends=True)
+    if not lines or lines[0].rstrip(b"\r\n") != b"---":
+        return None
+    for idx in range(1, len(lines)):
+        if lines[idx].rstrip(b"\r\n") == b"---":
+            return b"".join(lines[idx + 1 :])
+    return None
+
+
+def _git_run(*args, env=None):
+    """Run git in the root under this check's deadline and output limits."""
+    return bounded_run.git_run(
+        *args,
+        root=ROOT,
+        timeout=GIT_TIMEOUT,
+        env=env,
+        stdout_limit=GIT_STDOUT_LIMIT,
+        stderr_limit=GIT_STDERR_LIMIT,
+    )
+
+
+def _git(*args, env=None):
+    """Run git in the root; the stdout bytes. A nonzero exit raises GitError with git's stderr."""
+    return bounded_run.git_output(_git_run, *args, env=env)
+
+
+def _in_work_tree_root():
+    """True when the script's root is the top of a git work tree; False when it is not in one.
+
+    Only git's "not a git repository" answer counts as not being in one; any
+    other failure raises GitError.
+    """
+    done = _git_run("rev-parse", "--show-toplevel", env={**os.environ, "LC_ALL": "C"})
+    stderr = done.stderr.decode("utf-8", "replace").strip()
+    if done.returncode != 0:
+        if "not a git repository" in stderr:
+            return False
+        raise GitError(f"`git rev-parse --show-toplevel` exited {done.returncode}: {stderr or 'no error output'}")
+    return Path(os.fsdecode(done.stdout).removesuffix("\n")).resolve() == ROOT
+
+
+def _base_commit():
+    """The merge base of HEAD with origin/agent-main, else agent-main.
+
+    None when the root is not a work tree root or neither ref resolves (the
+    documented no-base case). Any other Git failure raises GitError.
+    """
+    if not _in_work_tree_root():
+        return None
+    return bounded_run.base_commit(_git_run)
+
+
+def base_blob(base, rel):
+    """The bytes of `rel` in `base`, or None when `base` has no such file.
+
+    The tree lookup separates an absent path (empty listing) from a Git
+    failure, which raises GitError.
+    """
+    listing = _git("ls-tree", "-z", base, "--", rel)
+    if not listing:
+        return None
+    mode_type = listing.split(b"\t", 1)[0].split()
+    if len(mode_type) < 2 or mode_type[1] != b"blob":
+        return None
+    return _git("show", f"{base}:{rel}")
+
+
+def _quote_alt_dir(path):
+    """Quote an object directory for `GIT_ALTERNATE_OBJECT_DIRECTORIES` when needed."""
+    if os.pathsep in path or path.startswith('"') or '"' in path:
+        escaped = path.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return path
+
+
+def renamed_from(base, rels):
+    """Map each of `rels` that git detects as renamed since `base` to its path in `base`.
+
+    Compares the working tree with `base`, so staged, unstaged and committed
+    renames all count. A scratch `GIT_DIR` (with `HEAD`, `commondir`, index and
+    any `sharedindex.*` copies) and a scratch object directory pre-populated
+    with the empty blob isolate `add --intent-to-add` and `diff` from the real
+    index, split-index state and object store, while
+    `GIT_ALTERNATE_OBJECT_DIRECTORIES` preserves reads from the effective
+    repository and its existing alternates. Ignored documents are recorded as
+    well. Raises GitError when git fails.
+    """
+    if not rels:
+        return {}
+    git_dir = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-dir")).removesuffix("\n")
+    common_dir = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-common-dir")).removesuffix("\n")
+    index = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-path", "index")).removesuffix("\n")
+    objects = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-path", "objects")).removesuffix("\n")
+    if not git_dir:
+        raise GitError("git did not report a git directory")
+    if not common_dir:
+        raise GitError("git did not report a common directory")
+    if not objects:
+        raise GitError("git did not report an objects directory")
+    scratch = os.path.abspath(tempfile.mkdtemp(prefix="doc-frontmatter-"))
+    try:
+        scratch_git = os.path.join(scratch, "git")
+        os.makedirs(scratch_git)
+        try:
+            shutil.copyfile(os.path.join(git_dir, "HEAD"), os.path.join(scratch_git, "HEAD"))
+        except OSError as err:
+            raise GitError(f"could not copy git HEAD `{git_dir}`: {err}") from err
+        try:
+            # Git strips one trailing CR/LF from the commondir record, which
+            # would eat a significant trailing CR or LF in the common-dir path
+            # itself. A trailing slash keeps the record's final byte a
+            # separator so the significant byte survives; it names the same
+            # directory.
+            commondir = os.fsencode(common_dir)
+            if not commondir.endswith(b"/"):
+                commondir += b"/"
+            with open(os.path.join(scratch_git, "commondir"), "wb") as handle:
+                handle.write(commondir + b"\n")
+            try:
+                shutil.copyfile(
+                    os.path.join(git_dir, "config.worktree"),
+                    os.path.join(scratch_git, "config.worktree"),
+                )
+            except FileNotFoundError:
+                pass
+        except OSError as err:
+            raise GitError(f"could not stage scratch git metadata: {err}") from err
+        copy = os.path.join(scratch_git, "index")
+        try:
+            shutil.copyfile(index, copy)
+        except FileNotFoundError:
+            pass  # an empty index still lets git compare the tracked files
+        except OSError as err:
+            raise GitError(f"could not copy git index `{index}`: {err}") from err
+        try:
+            for entry in os.scandir(git_dir):
+                if entry.name.startswith("sharedindex.") and entry.is_file():
+                    shutil.copyfile(entry.path, os.path.join(scratch_git, entry.name))
+        except OSError as err:
+            raise GitError(f"could not copy git shared index from `{git_dir}`: {err}") from err
+        scratch_objects = os.path.join(scratch, "objects")
+        os.makedirs(scratch_objects)
+        base_env = {
+            **os.environ,
+            "GIT_DIR": scratch_git,
+            "GIT_WORK_TREE": os.fspath(ROOT),
+            "GIT_INDEX_FILE": copy,
+            "GIT_OBJECT_DIRECTORY": scratch_objects,
+        }
+        base_env.pop("GIT_COMMON_DIR", None)
+        # Pre-write the empty blob into scratch_objects without alternates so
+        # `add --intent-to-add` finds it locally instead of freshening an
+        # existing loose or packed empty blob in the real object store.
+        prep_env = dict(base_env)
+        prep_env.pop("GIT_ALTERNATE_OBJECT_DIRECTORIES", None)
+        _git("hash-object", "-w", "--stdin", env=prep_env)
+        existing_alts = os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        alternates = os.pathsep.join(
+            part for part in (_quote_alt_dir(objects), existing_alts) if part
+        )
+        env = {
+            **base_env,
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": alternates,
+        }
+        # -f: git refuses the whole `add` when one path is ignored, which would
+        # fail the check for every tracked edit. -c core.splitIndex=false keeps
+        # `add` from splitting the scratch index, and scratch GIT_DIR keeps Git
+        # from reading or freshening any real `sharedindex.*` file. `add` runs
+        # without the alternates: it writes only the empty blob, and some Git
+        # versions freshen a real pack holding it even when the scratch store
+        # has it loose. Only the read-only `diff` reads the real objects.
+        _git("-c", "core.splitIndex=false", "add", "--intent-to-add", "-f", "--", *rels, env=prep_env)
+        out = _git("diff", "-M", "--name-status", "-z", base, "--", env=env)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    fields = os.fsdecode(out).split("\0")
+    moved = {}
+    idx = 0
+    while idx < len(fields) and fields[idx]:
+        status = fields[idx]
+        if status[0] in "RC" and idx + 2 < len(fields):
+            if status[0] == "R":
+                moved[fields[idx + 2]] = fields[idx + 1]
+            idx += 3
+        else:
+            idx += 2
+    return moved
+
+
+def check_content_edits(paths, fail):
+    """STD-09 R29: a body edit against the base needs a changed, not earlier, `updated_date`.
+
+    A Git failure fails the check, never passes it: an unreadable base is not a new document.
+    """
+    try:
+        base = _base_commit()
+        if base is None:
+            print("doc-frontmatter: skip content-edit check: no base ref (origin/agent-main or agent-main)")
+            return
+        rels = [path.relative_to(ROOT).as_posix() for path in paths]
+        moved = renamed_from(base, rels)
+    except GitError as err:
+        fail("content-edit check", f"git failed, so the base cannot be compared: {err} (STD-09 R29)")
+        return
+    for path, rel in zip(paths, rels):
+        try:
+            old = base_blob(base, rel)
+            if old is None and rel in moved:
+                old = base_blob(base, moved[rel])  # renamed: compare with the pre-rename document
+        except GitError as err:
+            fail(rel, f"git cannot read the base version: {err} (STD-09 R29)")
+            continue
+        if old is None:
+            continue  # a new document
+        new = path.read_bytes()
+        old_body, new_body = body_of(old), body_of(new)
+        if old_body is None or new_body is None or old_body == new_body:
+            continue
+        try:
+            old_date = (frontmatter_of(old.decode("utf-8")) or {}).get("updated_date")
+            new_date = (frontmatter_of(new.decode("utf-8")) or {}).get("updated_date")
+        except (FrontmatterError, UnicodeDecodeError):
+            continue  # the other checks report an unreadable frontmatter
+        if not (isinstance(old_date, str) and isinstance(new_date, str)):
+            continue
+        if not (DATE.fullmatch(old_date) and DATE.fullmatch(new_date)):
+            continue
+        if new_date == old_date:
+            # A second edit on the day of the last one already carries its date.
+            if not EARLIEST_TODAY <= old_date <= LATEST:
+                fail(rel, "content edited, updated_date unchanged (STD-09 R29)")
+        elif new_date < old_date:
+            fail(rel, f"content edited, updated_date {new_date} precedes the base value {old_date} (STD-09 R29)")
 
 
 def check_dates(rel, fields, template, fail):
@@ -336,6 +681,9 @@ def check_dates(rel, fields, template, fail):
             dates[key] = value
     if len(dates) == 2 and dates["updated_date"] < dates["created_date"]:
         fail(rel, "`updated_date` is before `created_date` (STD-09 R29)")
+    for key, value in dates.items():
+        if value > LATEST:
+            fail(rel, f"`{key}` {value} is after today, {TODAY.isoformat()} UTC (STD-09 R29)")
 
 
 def check_document(rel, fields, fail):
@@ -367,9 +715,12 @@ def main():
     breaches = []
 
     def fail(rel, message):
-        breaches.append(f"{rel}: {message}")
+        # Keep multiline Git diagnostics inside their one logical breach.
+        line = f"{rel}: {message}"
+        breaches.append(line.replace("\r", "\\r").replace("\n", "\\n"))
 
-    for path in documents():
+    covered = documents()
+    for path in covered:
         rel = path.relative_to(ROOT).as_posix()
         try:
             fields = frontmatter(path)
@@ -389,14 +740,20 @@ def main():
         if numbered and fields is not None:
             check_numbered(rel, fields, fail)
 
+    check_content_edits(covered, fail)
+
     for line in breaches:
         print(f"doc-frontmatter: {line}", file=sys.stderr)
     if breaches:
         print(f"doc-frontmatter: {len(breaches)} breach(es)", file=sys.stderr)
         return 1
-    print(f"doc-frontmatter: ok ({len(documents())} document(s))")
+    print(f"doc-frontmatter: ok ({len(covered)} document(s))")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Cancelled as cancelled:
+        print(f"doc-frontmatter: cancelled by signal {cancelled.signum}; no comparison was made", file=sys.stderr)
+        sys.exit(128 + cancelled.signum)

@@ -4,7 +4,6 @@
 //! `app::baseline::exec`, and turns the `Outcome` into a payload (STD-02
 //! R2).
 
-use crate::output::{BaselineEntry, BaselinePayload, BaselineRemoved, Output, Payload};
 use canon_core::app::baseline::{self, Outcome};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
@@ -12,12 +11,14 @@ use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
 
+use crate::output::{BaselineEntry, BaselinePayload, BaselineRemoved, Output, Payload};
+
 pub(super) const BASELINE_EXAMPLES: &str = "\
 Examples:
   canon baseline
   canon baseline --json
 
-It runs the repository's generated check.sh as 'canon audit' does, counts
+It runs the repository's generated check.sh as 'canon check --by-rule' does, counts
 the findings the scripts print by rule and path, and rewrites
 canon.baseline beside canon.toml: each entry becomes the lower of its count
 and the current one, and an entry at zero is removed, so it never adds or
@@ -34,8 +35,7 @@ nothing.";
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct BaselineArgs {
-    /// Record the current counts of this rule, as 'STD-nn §Rn'; it needs an
-    /// [[adopt.deviation]] in canon.toml [default: none; only lower]
+    /// Record a deviated rule's counts, 'STD-nn §Rn' [default: none; only lower]
     #[arg(long, value_name = "RULE")]
     #[serde(default)]
     pub(crate) admit: Option<String>,
@@ -46,13 +46,8 @@ pub(crate) struct BaselineArgs {
         default_value = ".",
         hide_default_value = true
     )]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-}
-
-/// The default root: the directory the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `baseline` through the `baseline` app against `runtime` for

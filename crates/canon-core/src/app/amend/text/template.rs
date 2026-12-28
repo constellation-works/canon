@@ -2,9 +2,10 @@
 //! files at version 1, with the template's comments and placeholders
 //! replaced.
 
+use std::collections::BTreeMap;
+
 use super::standard::{bullet, quoted, set_binds};
 use super::{join, lines, section};
-use std::collections::BTreeMap;
 
 /// The template's files, each also a file of every standard.
 pub(in crate::app::amend) const FILES: [&str; 5] = [

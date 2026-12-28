@@ -13,52 +13,38 @@
 
 mod adopt;
 mod amend;
-mod audit;
 mod baseline;
-mod certify;
 mod check;
 mod common;
-mod due;
+mod completion;
 mod fetch;
-mod foresight;
-mod health;
 mod inbox;
 mod init;
 mod lint;
-mod migrate;
-mod reindex;
 mod resolve;
 mod setup;
 mod status;
 mod sync;
-mod upkeep;
 
-pub(crate) use adopt::AdoptPayload;
+pub(crate) use adopt::{AdoptListPayload, AdoptPayload, OfferedPayload};
 pub(crate) use amend::AmendPayload;
-pub(crate) use audit::{AuditFinding, AuditPayload, AuditRule};
 pub(crate) use baseline::{BaselineEntry, BaselinePayload, BaselineRemoved};
-pub(crate) use certify::{CertifyPayload, CertifyRow};
-pub(crate) use check::{CheckBase, CheckCanon, CheckPayload, CheckRaised, CheckStandard};
+pub(crate) use check::{
+    CheckBase, CheckByRulePayload, CheckCanon, CheckDeclaration, CheckFinding, CheckPayload,
+    CheckRaised, CheckRule, CheckStandard,
+};
 pub(crate) use common::error::{fail, finish_parse_error};
 pub(crate) use common::payload::{Failure, Output, Payload};
 pub(crate) use common::render::{audit_warning, finish};
 pub(crate) use common::terminal::{decide, sink};
-pub(crate) use due::{DueFile, DueOwed, DuePayload, DueRule, DueStandard};
+pub(crate) use completion::completions;
 pub(crate) use fetch::FetchPayload;
-pub(crate) use foresight::ForesightPayload;
-pub(crate) use health::{
-    HealthAdopter, HealthAdopters, HealthAnswered, HealthChecks, HealthCount, HealthFiled,
-    HealthMonth, HealthOrigin, HealthPart, HealthPass, HealthPayload, HealthReading, HealthRepo,
-    HealthValue,
-};
 pub(crate) use inbox::{
-    InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxItem, InboxLinked,
-    InboxListPayload, InboxSkipped, InboxUnnoted,
+    InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxLinked, InboxListPayload,
+    InboxSkipped, InboxUnnoted,
 };
 pub(crate) use init::InitPayload;
 pub(crate) use lint::LintPayload;
-pub(crate) use migrate::MigratePayload;
-pub(crate) use reindex::ReindexPayload;
 pub(crate) use resolve::{
     ResolveBound, ResolveCitation, ResolveCluster, ResolveError, ResolveHeading, ResolveIndex,
     ResolvePayload, ResolveReason, ResolveRule, ResolveStandard,
@@ -66,10 +52,8 @@ pub(crate) use resolve::{
 pub(crate) use setup::{SetupFile, SetupPayload, SetupProvider};
 pub(crate) use status::{
     PATHS_SHOWN, StatusAdopter, StatusBaseline, StatusInbox, StatusIntegrity, StatusLint,
-    StatusOldest, StatusPayload, StatusPin, StatusScript, StatusStandard, StatusUpkeep,
+    StatusOldest, StatusPayload, StatusPin, StatusScript, StatusStandard,
 };
-pub(crate) use sync::{SyncChangelog, SyncDeviation, SyncPayload, SyncScript, SyncStandard};
-pub(crate) use upkeep::{
-    UpkeepCandidate, UpkeepClosedPayload, UpkeepKeptPayload, UpkeepKind, UpkeepPayload, UpkeepRule,
-    UpkeepUnread,
+pub(crate) use sync::{
+    SyncChangelog, SyncDeviation, SyncPayload, SyncRetired, SyncRule, SyncScript, SyncStandard,
 };

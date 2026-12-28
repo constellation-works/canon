@@ -1,7 +1,7 @@
 //! The parts of a standard's prose files the tool reads (docs/format.md
 //! §3.2 to §3.4): the rule bullets and their clusters, the rule numbers
 //! `why.md` and `checks.md` name, and the versions `CHANGELOG.md` has, with
-//! each version entry's text for the one-time migration.
+//! each version entry's text.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -24,7 +24,8 @@ pub struct Bullet {
     pub cluster: Option<String>,
     /// Whether the bullet reads `*Retired in vN.*`.
     pub retired: bool,
-    /// The bullet's text after its `**Rn.**` marker.
+    /// The bullet's text after its `**Rn.**` marker: its first line plus its
+    /// indented continuation lines (its nested list items).
     pub text: String,
 }
 
@@ -37,6 +38,29 @@ pub struct Release {
     pub date: Option<String>,
     /// Its text: the bullet line and the indented lines under it.
     pub text: String,
+}
+
+/// The normative keyword of a rule, the strongest its text uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    /// MAY.
+    May,
+    /// SHOULD or SHOULD NOT.
+    Should,
+    /// MUST or MUST NOT.
+    Must,
+}
+
+impl Level {
+    /// The keyword.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::May => "MAY",
+            Self::Should => "SHOULD",
+            Self::Must => "MUST",
+        }
+    }
 }
 
 /// The rule bullets of `text`'s `## Rules` section, in order.
@@ -52,13 +76,16 @@ pub fn principle_bullets(text: &str) -> Vec<Bullet> {
     section_bullets(text, "Principles", 'P')
 }
 
-/// A bullet's one-line summary from its text after the `**Rn.**` marker:
-/// its first sentence, after the italic name it may open with (`*Declared
-/// layer order.* Code ...` gives `Declared layer order. Code ...`),
-/// emphasis marks dropped and code kept whole, cut to 120 characters.
+/// A bullet's one-line summary from its first line after the `**Rn.**`
+/// marker: its first sentence, after the italic name it may open with
+/// (`*Declared layer order.* Code ...` gives `Declared layer order. Code
+/// ...`), emphasis marks dropped and code kept whole, cut to 120
+/// characters. Later lines of a rule (its nested list items) never change
+/// the summary, so an index written before they were read stays current.
 #[must_use]
 pub fn summary(text: &str) -> String {
-    let (name, body) = label(text.trim_start());
+    let first = text.lines().next().unwrap_or_default();
+    let (name, body) = label(first.trim_start());
     let body = strip_emphasis(body);
     let sentence = first_sentence(body.trim());
     let name = name.map(|name| name.trim().trim_end_matches('.'));
@@ -73,6 +100,28 @@ pub fn summary(text: &str) -> String {
     }
     let cut: String = whole.chars().take(SUMMARY_LIMIT - 1).collect();
     format!("{}{ELLIPSIS}", cut.trim_end())
+}
+
+/// The strongest normative keyword (docs/format.md §1) in a bullet's text,
+/// outside code spans; `None` when it uses none.
+#[must_use]
+pub fn level(text: &str) -> Option<Level> {
+    let mut at = 0;
+    let mut strongest = None;
+    let spans = code_spans(text);
+    let ends = spans.iter().map(|span| (span.start, span.end));
+    for (start, next) in ends.chain([(text.len(), text.len())]) {
+        for word in text[at..start].split(|ch: char| !ch.is_alphanumeric() && ch != '_') {
+            strongest = strongest.max(match word {
+                "MUST" => Some(Level::Must),
+                "SHOULD" => Some(Level::Should),
+                "MAY" => Some(Level::May),
+                _ => None,
+            });
+        }
+        at = next;
+    }
+    strongest
 }
 
 /// The body with Markdown emphasis marks (`*`) dropped outside code spans.
@@ -166,8 +215,24 @@ fn first_sentence(text: &str) -> &str {
         let ends = chars.peek().is_none_or(|(_, next)| next.is_whitespace());
         let in_code = spans.iter().any(|span| span.contains(&index));
         if matches!(ch, '.' | '!' | '?') && !in_code && ends {
-            let before = text[..index].to_lowercase();
-            if ch == '.' && ABBREVIATIONS.iter().any(|word| before.ends_with(word)) {
+            let before = &text[..index];
+            let abbreviation = ABBREVIATIONS.iter().any(|word| {
+                let Some(start) = before.len().checked_sub(word.len()) else {
+                    return false;
+                };
+                let Some(prefix) = before.get(..start) else {
+                    return false;
+                };
+                let Some(suffix) = before.get(start..) else {
+                    return false;
+                };
+                suffix.eq_ignore_ascii_case(word)
+                    && prefix
+                        .chars()
+                        .next_back()
+                        .is_none_or(|character| !character.is_alphanumeric())
+            });
+            if ch == '.' && abbreviation {
                 continue;
             }
             return &text[..index + ch.len_utf8()];
@@ -177,26 +242,64 @@ fn first_sentence(text: &str) -> &str {
 }
 
 /// The bullets marked `letter` (`R` or `P`) in `text`'s `## <heading>`
-/// section, in order, each with the `###` cluster above it.
+/// section, in order, each with the `###` cluster above it. A bullet's
+/// text is its first line after the marker plus its indented continuation
+/// lines (the nested list items and their paragraphs), each without the
+/// block's two-space indent; a blank line belongs to the bullet when an
+/// indented line follows it.
 fn section_bullets(text: &str, heading: &str, letter: char) -> Vec<Bullet> {
+    let lines: Vec<&str> = text.lines().collect();
     let mut found = Vec::new();
     let mut inside = false;
     let mut cluster: Option<String> = None;
-    for line in text.lines() {
+    let mut at = 0;
+    while at < lines.len() {
+        let line = lines[at];
         if let Some(title) = line.strip_prefix("## ") {
             inside = title.trim() == heading;
             cluster = None;
+            at += 1;
         } else if !inside {
+            at += 1;
         } else if let Some(title) = line.strip_prefix("### ") {
             cluster = Some(title.trim().to_owned());
+            at += 1;
         } else if let Some((number, rest)) = marker(line, letter) {
-            let text = rest.trim().to_owned();
+            let mut parts = vec![rest.trim().to_owned()];
+            let mut next = at + 1;
+            while next < lines.len() {
+                let following = lines[next];
+                if following.trim().is_empty() {
+                    let mut after = next + 1;
+                    while after < lines.len() && lines[after].trim().is_empty() {
+                        after += 1;
+                    }
+                    let continues = after < lines.len() && lines[after].starts_with([' ', '\t']);
+                    if !continues {
+                        break;
+                    }
+                    while next < after {
+                        parts.push(String::new());
+                        next += 1;
+                    }
+                    continue;
+                }
+                if !following.starts_with([' ', '\t']) {
+                    break;
+                }
+                parts.push(following.strip_prefix("  ").unwrap_or(following).to_owned());
+                next += 1;
+            }
+            let joined = parts.join("\n");
             found.push(Bullet {
                 number,
                 cluster: cluster.clone(),
-                retired: text.starts_with("*Retired in v"),
-                text,
+                retired: joined.starts_with("*Retired in v"),
+                text: joined,
             });
+            at = next;
+        } else {
+            at += 1;
         }
     }
     found

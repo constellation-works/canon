@@ -22,11 +22,13 @@
 mod support;
 
 use cw_testkit::Goldens;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, Instant};
-use support::pause::{Release, WAIT, pausing_shim, within_wait};
-use support::{ChildGuard, Fixture, spawn_when_not_busy, tree};
+
+use support::pause::{Release, WAIT, pausing_shim, pausing_shim_when, within_wait};
+use support::{ChildGuard, Fixture, tree, write_executable, write_executable_with};
 
 /// A `true` at a path both Linux and macOS ship; macOS has no `/bin/true`.
 const TRUE: &str = "/usr/bin/true";
@@ -61,6 +63,22 @@ const CHECK_TOOLS: &[&str] = &[
     "sh", "dirname", "env", "find", "sed", "awk", "sort", "grep", "sleep",
 ];
 
+/// How long a `which` probe for a checksum tool may take before it counts as
+/// missing (STD-03 §R17, §R22): `which` answers at once, so a stall is a
+/// broken lookup, not a slow host. The bound holds under plain
+/// `cargo test`, where no outer runner timeout watches the fixture.
+const WHICH_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The most bytes a `which` probe's stdout or stderr keeps; a path is short
+/// and the rest is read and dropped.
+const WHICH_CAPTURE_LIMIT: usize = 64 * 1024;
+
+/// A format 2 record of STD-02 with the rust profile and one deviation, whose
+/// decision file the test makes unreadable.
+const DECISION_RECORD: &str = "[adopt]\nformat = 2\ncanon = \"https://example.invalid/canon\"\n\
+    standards = [\"STD-02\"]\nprofile = [\"rust\"]\n\n[[adopt.deviation]]\n\
+    rule = \"STD-02@1 §R1\"\ndecision = \"docs/decisions/unreadable.md\"\nkind = \"waiver\"\n";
+
 /// The checksum utilities the vendored check accepts: it prefers
 /// `sha256sum` and falls back to `shasum -a 256`.
 #[derive(Clone, Copy)]
@@ -77,16 +95,25 @@ impl Checksum {
         }
     }
 
+    /// The arguments that make this utility checksum its operand with SHA-256.
+    fn sha256_args(self) -> &'static [&'static str] {
+        match self {
+            Self::Sha256sum => &[],
+            Self::Shasum => &["-a", "256"],
+        }
+    }
+
     /// The program the pausing shim runs once released: the host's own tool
     /// when it has one, else the other utility behind the same arguments, so
     /// either variant runs on a host that carries only one of the two.
     fn backing(self, fx: &Fixture) -> String {
-        let find = |tool: &str| {
-            let real = fx.command("which").arg(tool).output().unwrap();
-            real.status
-                .success()
-                .then(|| text(&real.stdout).trim().to_owned())
-        };
+        self.backing_in(fx, None)
+    }
+
+    /// [`backing`](Self::backing) with the `which` probe's `PATH` overridden,
+    /// so a test pins which checksum tools the lookup sees.
+    fn backing_in(self, fx: &Fixture, path: Option<&OsStr>) -> String {
+        let find = |tool: &str| which_lookup_in(fx, tool, path);
         if let Some(real) = find(self.name()) {
             return real;
         }
@@ -102,13 +129,287 @@ impl Checksum {
         };
         let script = format!("#!/bin/sh\n{drop_algorithm}exec {real:?} {args}\n");
         let path = fx.elsewhere(&format!("backing/{}", self.name()));
-        std::fs::write(&path, script).unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        }
+        write_executable(&path, script);
         path.display().to_string()
     }
+}
+
+/// A `which` probe for `tool` with the fixture's guarded bound (STD-03 §R17,
+/// §R22): the child is owned by a [`ChildGuard`], polled with a liveness
+/// check, and a stall counts as missing instead of blocking the fixture.
+fn which_lookup(fx: &Fixture, tool: &str) -> Option<String> {
+    which_lookup_in(fx, tool, None)
+}
+
+/// [`which_lookup`] with the probe's `PATH` overridden, so a test pins what
+/// the lookup sees: a directory holding only one checksum tool, or a `which`
+/// shim that never answers.
+fn which_lookup_in(fx: &Fixture, tool: &str, path: Option<&OsStr>) -> Option<String> {
+    use std::process::Stdio;
+
+    let mut cmd = fx.command("which");
+    if let Some(path) = path {
+        cmd.env("PATH", path);
+    }
+    cmd.arg(tool);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let guard = match cmd.spawn() {
+        Ok(child) => ChildGuard::new(child),
+        Err(_) => return None,
+    };
+    // Exit and both pipes share one deadline from the spawn, and the pipes
+    // drain while the child runs, so a probe that writes past a pipe buffer
+    // finishes and a stalled one counts as missing.
+    let output = guard.finish_bounded(WHICH_TIMEOUT, WHICH_CAPTURE_LIMIT)?;
+    if !output.status.success() {
+        return None;
+    }
+    let found = text(&output.stdout).trim().to_owned();
+    (!found.is_empty()).then_some(found)
+}
+
+/// A folder holding the host's `which` and only `tool`, linked to the host's
+/// `real` copy, so a lookup under it sees that one checksum utility.
+fn only_checksum_path(
+    fx: &Fixture,
+    real_which: &str,
+    tool: Checksum,
+    real: &str,
+) -> std::ffi::OsString {
+    use std::os::unix::fs::symlink;
+
+    let dir = fx.elsewhere(&format!("only-{}", tool.name()));
+    std::fs::create_dir_all(&dir).unwrap();
+    symlink(real_which, dir.join("which")).unwrap();
+    symlink(real, dir.join(tool.name())).unwrap();
+    dir.into_os_string()
+}
+
+/// The arguments `tool` takes to checksum `input` with SHA-256.
+fn sha256_request(tool: Checksum, input: &str) -> Vec<&str> {
+    let mut args = tool.sha256_args().to_vec();
+    args.push(input);
+    args
+}
+
+/// The digest `tool` prints for `args` when run in the fixture's environment,
+/// which must succeed.
+fn checksum_digest(fx: &Fixture, tool: impl AsRef<OsStr>, args: &[&str]) -> String {
+    use support::CommandDeadline;
+
+    let mut cmd = fx.command(tool);
+    cmd.args(args);
+    let out = cmd.output_with_deadline().expect("run checksum tool");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    text(&out.stdout)
+        .split_whitespace()
+        .next()
+        .expect("a checksum digest")
+        .to_owned()
+}
+
+/// One fallback direction: the lookup sees only `present` (the host's `real`
+/// copy), so it uses that copy directly and builds a shim for `missing`. The
+/// shim must run with the arguments `missing` takes and print the digest that
+/// `present` prints for the same request.
+fn fallback_direction(
+    fx: &Fixture,
+    real_which: &str,
+    input: &str,
+    present: Checksum,
+    real: &str,
+    missing: Checksum,
+) {
+    let only = only_checksum_path(fx, real_which, present, real);
+    assert!(
+        which_lookup_in(fx, missing.name(), Some(&only)).is_none(),
+        "the fixture PATH hides {}",
+        missing.name()
+    );
+    let found = which_lookup_in(fx, present.name(), Some(&only))
+        .unwrap_or_else(|| panic!("{} stays visible", present.name()));
+    assert_eq!(
+        present.backing_in(fx, Some(&only)),
+        found,
+        "the present tool is used directly"
+    );
+    let shim = missing.backing_in(fx, Some(&only));
+    let expected_shim = fx
+        .elsewhere(&format!("backing/{}", missing.name()))
+        .display()
+        .to_string();
+    assert_eq!(
+        shim,
+        expected_shim,
+        "{} falls back to the fixture shim when it is hidden from PATH",
+        missing.name()
+    );
+    assert_eq!(
+        checksum_digest(fx, &shim, &sha256_request(missing, input)),
+        checksum_digest(fx, real, &sha256_request(present, input)),
+        "the {} shim checksums like {}",
+        missing.name(),
+        present.name()
+    );
+}
+
+/// The checksum lookup still prefers the host tool and shims the missing one,
+/// so a host with only one of the two still runs either check variant. Each
+/// direction is set up from its own host tool alone, so a host without the
+/// other tool still runs it. A direction whose present tool the host lacks is
+/// skipped, and the lookup panics on a host with neither tool, so at least one
+/// direction always runs.
+#[test]
+fn checksum_lookup_keeps_the_missing_tool_fallback() {
+    let fx = Fixture::new();
+    let real_which = which_lookup(&fx, "which").expect("the fixture finds which");
+    let input = fx.elsewhere("fallback-input");
+    std::fs::write(&input, "hello fixture\n").unwrap();
+    let input = input.to_str().unwrap();
+
+    let mut ran = 0;
+    for (present, missing) in [
+        (Checksum::Shasum, Checksum::Sha256sum),
+        (Checksum::Sha256sum, Checksum::Shasum),
+    ] {
+        let Some(real) = which_lookup(&fx, present.name()) else {
+            continue;
+        };
+        ran += 1;
+        fallback_direction(&fx, &real_which, input, present, &real, missing);
+    }
+    assert!(ran > 0, "the host has neither checksum tool");
+}
+
+/// A `which` that never answers counts as missing within the fixture's bound,
+/// so a stalled lookup cannot hang the test before it exercises check.
+#[test]
+fn a_stalled_checksum_lookup_does_not_hang_the_fixture() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("stall-which");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_executable(&dir.join("which"), "#!/bin/sh\nexec sleep 600\n");
+    let inherited = fx
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .expect("the fixture sets PATH");
+    let mut path = dir.as_os_str().to_os_string();
+    path.push(":");
+    path.push(inherited);
+
+    let started = Instant::now();
+    let found = which_lookup_in(&fx, "sha256sum", Some(&path));
+    let elapsed = started.elapsed();
+
+    assert!(found.is_none(), "a stalled which counts as missing");
+    assert!(
+        elapsed < WHICH_TIMEOUT + Duration::from_secs(30),
+        "a stalled lookup stayed bounded: {elapsed:?}"
+    );
+}
+
+/// `PATH` for a lookup that finds the shim in `dir` first and keeps the
+/// fixture's own `PATH` behind it for the shim's utilities.
+fn shim_path(fx: &Fixture, dir: &Path) -> std::ffi::OsString {
+    let inherited = fx
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .expect("the fixture sets PATH");
+    let mut path = dir.as_os_str().to_os_string();
+    path.push(":");
+    path.push(inherited);
+    path
+}
+
+/// A `which` that writes past a pipe buffer on stderr before it prints a path
+/// is accepted: the pipes drain while the child runs, within the deadline.
+#[test]
+fn a_chatty_checksum_lookup_is_accepted_within_the_deadline() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("chatty-which");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_executable(
+        &dir.join("which"),
+        "#!/bin/sh\nhead -c 2097152 /dev/zero >&2\necho /opt/chatty/sha256sum\n",
+    );
+
+    let started = Instant::now();
+    let found = which_lookup_in(&fx, "sha256sum", Some(&shim_path(&fx, &dir)));
+    let elapsed = started.elapsed();
+
+    assert_eq!(found.as_deref(), Some("/opt/chatty/sha256sum"));
+    assert!(
+        elapsed < WHICH_TIMEOUT,
+        "the lookup beat its deadline: {elapsed:?}"
+    );
+}
+
+/// A `which` that exits but leaves a background child holding its stderr open
+/// counts as missing at the one deadline, instead of panicking from the pipe
+/// drain, and the checksum fallback stays available.
+#[test]
+fn a_lookup_that_retains_its_pipe_counts_as_missing() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("retained-which");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_executable(
+        &dir.join("which"),
+        "#!/bin/sh\nsleep 20 &\necho /opt/retained/sha256sum\n",
+    );
+
+    let started = Instant::now();
+    let found = which_lookup_in(&fx, "sha256sum", Some(&shim_path(&fx, &dir)));
+    let elapsed = started.elapsed();
+
+    assert!(found.is_none(), "a retained pipe counts as missing");
+    assert!(
+        elapsed < WHICH_TIMEOUT + Duration::from_secs(5),
+        "the retained pipe stayed within the one deadline: {elapsed:?}"
+    );
+}
+
+/// The checksum backing built on a stalled `which` fails fast with the
+/// missing-tool panic instead of blocking the fixture before the check runs.
+#[test]
+fn a_stalled_checksum_backing_fails_fast_instead_of_hanging() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("stall-which-backing");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_executable(&dir.join("which"), "#!/bin/sh\nexec sleep 600\n");
+    let inherited = fx
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .expect("the fixture sets PATH");
+    let mut path = dir.as_os_str().to_os_string();
+    path.push(":");
+    path.push(inherited);
+
+    let started = Instant::now();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Checksum::Sha256sum.backing_in(&fx, Some(&path))
+    }));
+    let elapsed = started.elapsed();
+
+    let panic = outcome.expect_err("a stalled backing panics missing-tool");
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert!(
+        message.contains("host has neither checksum tool"),
+        "the stall fails as missing tools, not as a hang: {message}"
+    );
+    assert!(
+        elapsed < 2 * WHICH_TIMEOUT + Duration::from_secs(30),
+        "a stalled backing stayed bounded: {elapsed:?}"
+    );
 }
 
 #[test]
@@ -151,12 +452,11 @@ fn a_shim_that_waits_after_the_release_was_dropped_still_runs() {
     assert!(!ready.exists(), "the shim has not started yet");
 
     let mut child = ChildGuard::new(
-        spawn_when_not_busy(
-            std::process::Command::new(&shim)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
-        )
-        .unwrap(),
+        fx.command(&shim)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
     );
     let deadline = Instant::now() + WAIT;
     let status = loop {
@@ -183,12 +483,11 @@ fn a_shim_still_waiting_when_its_fixture_is_removed_stops() {
     let shim = fx.elsewhere("bin/shim");
     pausing_shim(&shim, TRUE, &ready, &release, &marker);
     let mut child = ChildGuard::new(
-        spawn_when_not_busy(
-            std::process::Command::new(&shim)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
-        )
-        .unwrap(),
+        fx.command(&shim)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
     );
     within_wait(&mut child, &ready).unwrap();
     drop(Release::new(&release));
@@ -203,35 +502,124 @@ fn a_shim_still_waiting_when_its_fixture_is_removed_stops() {
     }
 }
 
-/// On Linux, `execve` refuses a script that is open for writing, as it is while
-/// another test thread's forked child holds the descriptor between `fork` and
-/// `exec`. This test closes its own writer after spawn starts, so the spawn
-/// retries and the script runs.
+/// Keep a writer to the previous inode in a child while publishing and
+/// executing its replacement. The pipes order the overlap without timing.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_script_still_open_for_writing_runs_once_the_writer_closes() {
-    use std::io::ErrorKind;
-    use std::os::unix::fs::PermissionsExt;
+fn published_executable_runs_with_an_inherited_writer() {
+    use std::io::{ErrorKind, Write};
+    use std::process::Stdio;
     use support::CommandDeadline as _;
 
     let fx = Fixture::new();
     let script = fx.elsewhere("bin/just-written.sh");
-    std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let writer = std::fs::OpenOptions::new()
-        .write(true)
-        .open(&script)
-        .unwrap();
-    let busy = fx.command(&script).spawn().unwrap_err();
-    assert_eq!(busy.kind(), ErrorKind::ExecutableFileBusy, "{busy}");
-    let closer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(100));
-        drop(writer);
-    });
-
+    write_executable(&script, "#!/bin/sh\nexit 1\n");
+    let mut holder = ChildGuard::new(
+        fx.command("sh")
+            .args(["-c", "exec 3>\"$1\"; echo ready; read release", "holder"])
+            .arg(&script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    assert_eq!(holder.read_line().trim(), "ready");
+    assert_eq!(
+        fx.command(&script).spawn().unwrap_err().kind(),
+        ErrorKind::ExecutableFileBusy
+    );
+    write_executable(&script, "#!/bin/sh\nexit 0\n");
     let out = fx.command(&script).output_with_deadline().unwrap();
-    closer.join().unwrap();
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(out.status.success());
+    holder
+        .child()
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"release\n")
+        .unwrap();
+    assert!(holder.finish().status.success());
+    let missing = fx
+        .command(fx.elsewhere("missing"))
+        .output_with_deadline()
+        .unwrap_err();
+    assert_eq!(missing.kind(), ErrorKind::NotFound);
+}
+
+/// A command that reads stdin ends at once under `output_with_deadline` even
+/// when the test process itself holds an open stdin pipe (as under `cargo test`
+/// in a terminal).
+#[test]
+fn output_with_deadline_gives_the_child_an_empty_input() {
+    use support::CommandDeadline as _;
+
+    const CHILD_ENV: &str = "CANON_TEST_OUTPUT_DEADLINE_CHILD";
+    let fx = Fixture::new();
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let out = fx.command("cat").output_with_deadline().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        return;
+    }
+    let runner = "\
+import os, signal, subprocess, sys
+read_fd, write_fd = os.pipe()
+env = dict(os.environ, CANON_TEST_OUTPUT_DEADLINE_CHILD='1')
+proc = subprocess.Popen(
+    [sys.argv[1], '--exact', 'output_with_deadline_gives_the_child_an_empty_input', '--nocapture'],
+    stdin=read_fd,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    env=env,
+    start_new_session=True,
+)
+os.close(read_fd)
+try:
+    stdout, stderr = proc.communicate(timeout=5)
+except subprocess.TimeoutExpired:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    stdout, stderr = proc.communicate()
+    sys.stderr.write('child hung reading open stdin\\n')
+    sys.stderr.write(stderr.decode('utf-8', 'replace'))
+    sys.exit(1)
+finally:
+    os.close(write_fd)
+sys.stdout.write(stdout.decode('utf-8', 'replace'))
+sys.stderr.write(stderr.decode('utf-8', 'replace'))
+sys.exit(proc.returncode)
+";
+    let out = fx
+        .command("python3")
+        .args(["-I", "-c", runner])
+        .arg(std::env::current_exe().unwrap())
+        .output_with_deadline()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+}
+
+/// A copier that never finishes fails the fixture at its deadline. The `exec`
+/// makes `sleep` the copier process itself, so killing the guarded child ends
+/// the stall.
+#[test]
+#[should_panic(expected = "executable copy did not finish within")]
+fn a_stalled_executable_copy_fails_the_fixture_at_its_deadline() {
+    let fx = Fixture::new();
+    let stall = fx.elsewhere("bin/stall");
+    write_executable(&stall, "#!/bin/sh\nexec sleep 600\n");
+    write_executable_with(
+        &stall,
+        &fx.elsewhere("bin/never"),
+        "#!/bin/sh\nexit 0\n",
+        Duration::from_millis(200),
+    );
 }
 
 /// The goldens folder.
@@ -840,17 +1228,28 @@ fn pausing_checksum(
 /// `shasum`, whichever tool it was given) reaches the barrier: it has
 /// signaled `ready` and waits for `release`.
 fn paused_check(fx: &Fixture, dir: &Path, path: std::ffi::OsString, ready: &Path) -> ChildGuard {
-    use std::process::Stdio;
+    paused(fx, dir, &["check", "--json"], path, ready)
+}
 
-    let mut child = ChildGuard::new(
-        fx.cmd(&["check", "--json"])
-            .current_dir(dir)
-            .env("PATH", path)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
+/// The binary with `args`, started in `dir` with `path`, once a shim in
+/// `path` has signaled `ready`.
+fn paused(
+    fx: &Fixture,
+    dir: &Path,
+    args: &[&str],
+    path: std::ffi::OsString,
+    ready: &Path,
+) -> ChildGuard {
+    use std::process::Stdio;
+    use support::CommandDeadline as _;
+
+    let mut child = fx
+        .cmd(args)
+        .current_dir(dir)
+        .env("PATH", path)
+        .stderr(Stdio::piped())
+        .spawn_guarded()
+        .unwrap();
     within_wait(&mut child, ready).unwrap();
     child
 }
@@ -1409,7 +1808,7 @@ fn a_crlf_baseline_line_is_a_check_that_cannot_run_with_or_without_findings() {
 }
 
 #[test]
-fn an_unstructured_child_failure_precedes_a_malformed_baseline_and_keeps_its_diagnostic() {
+fn a_malformed_baseline_outranks_an_unstructured_child_failure_and_keeps_its_diagnostic() {
     let fx = Fixture::new();
     let dir = adopter_with_todos(&fx);
     let relative = "STD-01-todo-comments/checks/todo-item.sh";
@@ -1420,12 +1819,73 @@ fn an_unstructured_child_failure_precedes_a_malformed_baseline_and_keeps_its_dia
 
     let (code, stdout, stderr) = run_script(&fx, &dir);
 
-    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert_eq!(code, Some(2), "{stdout}{stderr}");
     assert!(
         stderr.contains("canon check: cannot run: canon.baseline line 1: not"),
         "{stderr}"
     );
     assert!(stdout.is_empty(), "{stdout}");
+}
+
+/// A script that exits 1 and names no finding cannot run: exit 2 with or
+/// without a baseline. A finding keeps exit 1
+/// (`with_no_baseline_any_finding_fails_the_script`).
+#[test]
+fn a_child_exiting_1_without_a_finding_line_cannot_run_with_or_without_a_baseline() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    let relative = "STD-01-todo-comments/checks/todo-item.sh";
+    let child = dir.join("docs/standards").join(relative);
+    std::fs::write(&child, "#!/bin/sh\nexit 1\n").unwrap();
+    refresh_checksum(&fx, &dir.join("docs/standards"), relative);
+    let silent = "canon check: cannot run docs/standards/STD-01-todo-comments/checks/todo-item.sh \
+                  (exit 1 without a finding line)";
+
+    let (without, stdout, stderr) = run_script(&fx, &dir);
+    assert_eq!(without, Some(2), "{stdout}{stderr}");
+    assert!(stderr.contains(silent), "{stderr}");
+
+    std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t2\tsrc/a.rs\n").unwrap();
+    let (with, stdout, stderr) = run_script(&fx, &dir);
+    assert_eq!(with, Some(2), "{stdout}{stderr}");
+    assert!(stderr.contains(silent), "{stderr}");
+}
+
+/// A script that exits 1 without a finding line is a check that cannot run,
+/// unless another script's findings fail the run: then `check.sh` and plain
+/// `canon check` exit 1 and report those findings. Findings that stay within
+/// `canon.baseline` do not fail the run, so the same silent script exits 2.
+#[test]
+fn a_silent_script_yields_to_findings_that_fail_the_run() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, true);
+    let silent = "canon check: cannot run docs/standards/STD-01-todo-comments/checks/silent.sh \
+                  (exit 1 without a finding line)";
+
+    let (failing, stdout, stderr) = run_script(&fx, &dir);
+    let (code, _, error) = check(&fx, &dir, &[]);
+
+    assert_eq!(failing, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("STD-01 §R1 src/a.rs:1: TODO names no tracked item"),
+        "{stdout}"
+    );
+    assert!(stderr.contains(silent), "{stderr}");
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(error["code"], "check_failed", "{error}");
+
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n",
+    )
+    .unwrap();
+    let (within, stdout, stderr) = run_script(&fx, &dir);
+    let (code, _, error) = check(&fx, &dir, &[]);
+
+    assert_eq!(within, Some(2), "{stdout}{stderr}");
+    assert!(stderr.contains(silent), "{stderr}");
+    assert_eq!(code, Some(2), "{error}");
+    assert_eq!(error["code"], "check_cannot_run", "{error}");
 }
 
 #[test]
@@ -1486,15 +1946,13 @@ fn integrity_runs_no_git_and_a_selected_script_keeps_its_own_dependencies() {
     // PATH the check passes it.
     let shim = fx.elsewhere("bin/git");
     let called = fx.elsewhere("git-called");
-    std::fs::write(
+    write_executable(
         &shim,
         format!(
             "#!/bin/sh\necho \"$*\" >> {:?}\nexit 0\n",
             called.display().to_string()
         ),
-    )
-    .unwrap();
-    chmod(&fx, "755", &shim);
+    );
     let inherited = fx
         .command("true")
         .get_envs()
@@ -1544,4 +2002,794 @@ fn integrity_runs_no_git_and_a_selected_script_keeps_its_own_dependencies() {
         "rev-parse --git-dir",
         "only the selected script's own git call is expected"
     );
+}
+
+/// The binary with `args`, run in `dir` with the shared child deadline.
+fn run_in_deadline(fx: &Fixture, dir: &Path, args: &[&str]) -> Output {
+    use support::CommandDeadline as _;
+
+    let mut cmd = fx.cmd(args);
+    cmd.current_dir(dir);
+    cmd.output_with_deadline().unwrap()
+}
+
+/// `canon check --by-rule --json` in `dir`: its exit code, its payload and
+/// the error object on stderr, when there is one.
+fn check_by_rule(fx: &Fixture, dir: &Path) -> (Option<i32>, serde_json::Value, serde_json::Value) {
+    check_by_rule_with(fx, dir, &[])
+}
+
+/// `canon check --by-rule --json` in `dir` with `extra` arguments, as
+/// [`check_by_rule`] reads it.
+fn check_by_rule_with(
+    fx: &Fixture,
+    dir: &Path,
+    extra: &[&str],
+) -> (Option<i32>, serde_json::Value, serde_json::Value) {
+    let mut args = vec!["check", "--by-rule", "--json"];
+    args.extend_from_slice(extra);
+    let out = run_in_deadline(fx, dir, &args);
+    let payload = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let error = text(&out.stderr)
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str(line).ok())
+        .unwrap_or_default();
+    (out.status.code(), payload, error)
+}
+
+/// An adopter of the fixture canon's STD-01, synced, with `src/a.rs`
+/// holding two untracked TODOs and `src/b.rs` one. When `silent_rule` is
+/// true, R2 runs a script that exits 1 without printing a finding.
+fn adopter_for_by_rule(fx: &Fixture, silent_rule: bool) -> PathBuf {
+    let canon = fx.canon("canon");
+    if silent_rule {
+        let rules = canon.join("standards/STD-01-todo-comments/rules.toml");
+        let source = std::fs::read_to_string(&rules).unwrap();
+        let source = source.replace(
+            "check = \"review\"\n",
+            "check = \"portable\"\nscript = \"checks/silent.sh\"\n",
+        );
+        std::fs::write(rules, source).unwrap();
+        let script = canon.join("standards/STD-01-todo-comments/checks/silent.sh");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(script, "#!/bin/sh\nexit 1\n").unwrap();
+    }
+    fx.git(&canon, &["init", "-q", "-b", "main"]);
+    fx.git(&canon, &["add", "-A"]);
+    fx.git(&canon, &["commit", "-q", "-m", "canon v1"]);
+    let url = "https://example.invalid/canon";
+    fx.serve(url, &canon);
+    let dir = fx.elsewhere("adopter");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!("[adopt]\ncanon = \"{url}\"\nstandards = [\"STD-01\"]\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/a.rs"), "// TODO one\n// TODO two\n").unwrap();
+    std::fs::write(dir.join("src/b.rs"), "// TODO three\n").unwrap();
+    let synced = run_in_deadline(fx, &dir, &["sync", "--canon", canon.to_str().unwrap()]);
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    dir
+}
+
+#[test]
+fn check_by_rule_counts_findings_per_rule_exits_0_and_writes_nothing() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t5\tsrc/b.rs\n",
+    )
+    .unwrap();
+    let before = tree(&dir);
+    let log = std::fs::read_to_string(fx.root().join("audit.jsonl")).unwrap();
+
+    let (code, report, _) = check_by_rule(&fx, &dir);
+    let shown = run_in_deadline(&fx, &dir, &["check", "--by-rule"]);
+
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(
+        report["rules"],
+        serde_json::json!([{"rule": "STD-01 §R1", "findings": 3, "files": 2, "baseline": 7}])
+    );
+    assert_eq!(report["total"], 3);
+    assert_eq!(report["cut"], false);
+    assert_eq!(
+        report["findings"][0],
+        serde_json::json!({
+            "rule": "STD-01 §R1", "path": "src/a.rs", "line": 1,
+            "message": "TODO names no tracked item"
+        })
+    );
+    let shown_json = serde_json::to_string_pretty(&report)
+        .unwrap()
+        .replace(&dir.display().to_string(), "<repo>");
+    goldens().assert("output/check-by-rule.json", &format!("{shown_json}\n"));
+    assert_eq!(shown.status.code(), Some(0), "{}", text(&shown.stderr));
+    goldens().assert("output/check-by-rule.txt", &text(&shown.stdout));
+    assert_eq!(
+        tree(&dir),
+        before,
+        "check --by-rule wrote to the working tree"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fx.root().join("audit.jsonl")).unwrap(),
+        log,
+        "check --by-rule left an audit line"
+    );
+}
+
+/// `canon.baseline` replaced, removed or created while `check --by-rule` runs
+/// is refused, so a report never pairs a scan with another baseline's totals
+/// or hides a line the script did not read. A `grep` shim pauses the script:
+/// with a baseline, at the first look at its comparison, after it read the
+/// file; without one, at its count of a script's finding lines.
+#[test]
+fn check_by_rule_refuses_a_baseline_changed_while_the_scripts_ran() {
+    use support::CommandDeadline as _;
+
+    const SEEN: &str = "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n";
+    const OTHER: &str = "STD-01 §R1\t9\tsrc/a.rs\n";
+    let cases = [
+        ("replaced", Some(SEEN), Some(OTHER)),
+        ("malformed", Some(SEEN), Some("not a baseline line\n")),
+        ("removed", Some(SEEN), None),
+        ("created", None, Some(OTHER)),
+    ];
+    for (case, before, after) in cases {
+        let fx = Fixture::new();
+        let dir = adopter_for_by_rule(&fx, false);
+        let baseline = dir.join("canon.baseline");
+        if let Some(text) = before {
+            std::fs::write(&baseline, text).unwrap();
+        }
+        let ready = fx.elsewhere("ready");
+        let release = fx.elsewhere("release");
+        let mut release_guard = Release::new(&release);
+        let shim = fx.elsewhere("tools/grep");
+        let real = fx
+            .command("which")
+            .arg("grep")
+            .output_with_deadline()
+            .unwrap();
+        assert!(real.status.success(), "which grep failed");
+        let when = if before.is_some() {
+            r#"[ "$2" = "^M " ]"#
+        } else {
+            r#"[ "$1" = -c ]"#
+        };
+        pausing_shim_when(
+            &shim,
+            text(&real.stdout).trim(),
+            when,
+            &ready,
+            &release,
+            &fx.elsewhere("paused"),
+        );
+        let path = shim_path(&fx, shim.parent().unwrap());
+        let child = paused(&fx, &dir, &["check", "--by-rule", "--json"], path, &ready);
+        match after {
+            Some(text) => std::fs::write(&baseline, text).unwrap(),
+            None => std::fs::remove_file(&baseline).unwrap(),
+        }
+        release_guard.signal();
+        let out = child.finish();
+
+        assert_eq!(out.status.code(), Some(1), "{case}: {}", text(&out.stdout));
+        assert_withheld(&out, "canon.baseline");
+    }
+}
+
+/// A readable `canon.baseline` made malformed or removed after `check.sh`
+/// tested it at the start of its run but before its comparison reads it is
+/// refused by the checker itself. The scan's refusal comes before the
+/// report's stamp comparison, so the result is `check_cannot_run`, not
+/// `concurrent_edit`, even though the stamp differs. A `grep` shim pauses
+/// the todo script, which runs after the start test and before the
+/// comparison read; the mutation happens only while it is paused.
+#[test]
+fn check_by_rule_refuses_a_baseline_made_unreadable_before_the_checker_reads_it() {
+    use support::CommandDeadline as _;
+
+    const SEEN: &str = "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n";
+    let cases = [
+        (
+            "malformed",
+            Some("not a baseline line\n"),
+            "canon.baseline line 1: not",
+        ),
+        ("removed", None, "canon.baseline could not be read"),
+    ];
+    for (case, after, says) in cases {
+        let fx = Fixture::new();
+        let dir = adopter_for_by_rule(&fx, false);
+        let baseline = dir.join("canon.baseline");
+        std::fs::write(&baseline, SEEN).unwrap();
+        let ready = fx.elsewhere("ready");
+        let release = fx.elsewhere("release");
+        let mut release_guard = Release::new(&release);
+        let shim = fx.elsewhere("tools/grep");
+        let real = fx
+            .command("which")
+            .arg("grep")
+            .output_with_deadline()
+            .unwrap();
+        assert!(real.status.success(), "which grep failed");
+        pausing_shim_when(
+            &shim,
+            text(&real.stdout).trim(),
+            r#"[ "$1" = "-rn" ]"#,
+            &ready,
+            &release,
+            &fx.elsewhere("paused"),
+        );
+        let path = shim_path(&fx, shim.parent().unwrap());
+        let child = paused(&fx, &dir, &["check", "--by-rule", "--json"], path, &ready);
+        match after {
+            Some(text) => std::fs::write(&baseline, text).unwrap(),
+            None => std::fs::remove_file(&baseline).unwrap(),
+        }
+        release_guard.signal();
+        let out = child.finish();
+
+        assert_eq!(out.status.code(), Some(2), "{case}: {}", text(&out.stdout));
+        assert!(out.stdout.is_empty(), "{case}: {}", text(&out.stdout));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "check_cannot_run", "{case}: {error}");
+        assert!(error.to_string().contains(says), "{case}: {error}");
+    }
+}
+
+/// A `canon.baseline` already malformed when `canon check --by-rule` starts
+/// keeps the checker's own refusal, `check_cannot_run`, with no payload.
+#[test]
+fn check_by_rule_refuses_a_baseline_already_malformed_at_start_as_cannot_run() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    std::fs::write(dir.join("canon.baseline"), "not a baseline line\n").unwrap();
+
+    let (code, payload, error) = check_by_rule(&fx, &dir);
+
+    assert_eq!(code, Some(2), "{error}");
+    assert_eq!(payload, serde_json::Value::Null);
+    assert_eq!(error["code"], "check_cannot_run", "{error}");
+    assert!(
+        error.to_string().contains("canon.baseline line 1: not"),
+        "{error}"
+    );
+}
+
+/// A `canon.baseline` that is a directory the process cannot read is refused
+/// by the script as not a regular file, before any scan finds anything: the
+/// report's stamp looks at the baseline entry alone, so the directory's
+/// unreadable contents do not fail it first as an I/O error.
+#[test]
+fn check_by_rule_refuses_an_unreadable_baseline_directory_as_a_check_that_cannot_run() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    let baseline = dir.join("canon.baseline");
+    std::fs::create_dir(&baseline).unwrap();
+    chmod(&fx, "000", &baseline);
+    let (code, payload, error) = check_by_rule(&fx, &dir);
+    chmod(&fx, "755", &baseline);
+
+    assert_eq!(code, Some(2), "{error}");
+    assert_eq!(payload, serde_json::Value::Null);
+    assert_eq!(error["code"], "check_cannot_run", "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("canon.baseline is not a regular file"),
+        "{error}"
+    );
+}
+
+#[test]
+fn check_by_rule_lists_a_rule_with_a_script_and_no_finding_as_zero() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    std::fs::write(dir.join("src/a.rs"), "// TODO(<id>): one\n").unwrap();
+    std::fs::write(dir.join("src/b.rs"), "// done\n").unwrap();
+
+    let (code, report, _) = check_by_rule(&fx, &dir);
+
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(
+        report["rules"],
+        serde_json::json!([{"rule": "STD-01 §R1", "findings": 0, "files": 0, "baseline": 0}])
+    );
+    assert_eq!(report["findings"], serde_json::json!([]));
+}
+
+#[test]
+fn check_by_rule_cuts_findings_list_at_the_bound_not_counts() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    std::fs::write(dir.join("src/a.rs"), "// TODO x\n".repeat(201)).unwrap();
+
+    let out = run_in_deadline(&fx, &dir, &["check", "--by-rule", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(report["total"], 202);
+    assert_eq!(report["limit"], 200);
+    assert_eq!(report["cut"], true);
+    assert_eq!(report["findings"].as_array().unwrap().len(), 200);
+    assert_eq!(report["rules"][0]["findings"], 202);
+    assert!(
+        text(&out.stderr).contains("200 of 202 finding(s) listed"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn check_by_rule_reports_unrunnable_or_tampered_copy_as_typed_error() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    let locked = dir.join("src/locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    chmod(&fx, "000", &locked);
+    let out = run_in_deadline(&fx, &dir, &["check", "--by-rule", "--json"]);
+    let broken_error = text(&out.stderr);
+    chmod(&fx, "755", &locked);
+    std::fs::remove_dir(&locked).unwrap();
+    let rules = dir.join("docs/standards/STD-01-todo-comments/STD-01.md");
+    let rules_text = std::fs::read_to_string(&rules).unwrap();
+    std::fs::write(&rules, format!("{rules_text}\nEdited.\n")).unwrap();
+    let (tampered, payload, tampered_error) = check_by_rule(&fx, &dir);
+
+    assert_eq!(out.status.code(), Some(2), "{broken_error}");
+    assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
+    assert!(broken_error.contains("check_cannot_run"), "{broken_error}");
+    assert_eq!(tampered, Some(1), "{tampered_error}");
+    assert_eq!(payload, serde_json::Value::Null);
+    assert_eq!(tampered_error["code"], "check_failed");
+}
+
+#[test]
+fn check_by_rule_does_not_hide_silent_script_failure_behind_findings() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, true);
+    std::fs::write(dir.join("src/a.rs"), "// TODO one\n").unwrap();
+
+    let (code, payload, error) = check_by_rule(&fx, &dir);
+
+    assert_eq!(code, Some(2), "{error}");
+    assert_eq!(payload, serde_json::Value::Null);
+    assert_eq!(error["code"], "check_cannot_run");
+    assert!(
+        error
+            .to_string()
+            .contains("checks/silent.sh (exit 1 without a finding line)"),
+        "{error}"
+    );
+}
+
+#[test]
+fn check_by_rule_refuses_unsynced_adopter_before_running() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("bare");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n",
+    )
+    .unwrap();
+
+    let (code, _, error) = check_by_rule(&fx, &dir);
+
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(error["code"], "not_synced");
+}
+
+#[test]
+fn check_by_rule_standard_narrows_the_rows_and_names_only_adopted_ids() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+
+    let (code, narrowed, _) = check_by_rule_with(&fx, &dir, &["--standard", "std-1"]);
+    let (not_adopted, _, adopted_error) = check_by_rule_with(&fx, &dir, &["--standard", "STD-02"]);
+    let (malformed, _, malformed_error) = check_by_rule_with(&fx, &dir, &["--standard", "one"]);
+
+    assert_eq!(code, Some(0), "{narrowed}");
+    assert_eq!(narrowed["rules"][0]["findings"], 3);
+    assert_eq!(not_adopted, Some(1), "{adopted_error}");
+    assert_eq!(adopted_error["code"], "standard_not_adopted");
+    assert_eq!(malformed, Some(2), "{malformed_error}");
+    assert_eq!(malformed_error["code"], "standard_id_invalid");
+}
+
+#[test]
+fn check_by_rule_rejects_conflicting_flags() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("bare");
+    std::fs::create_dir_all(&dir).unwrap();
+    for flag in ["--to", "--canon", "--base"] {
+        let out = run_in_deadline(&fx, &dir, &["check", "--by-rule", flag, "x", "--json"]);
+        assert_eq!(out.status.code(), Some(2), "{flag}: {}", text(&out.stderr));
+        assert!(out.stdout.is_empty(), "{flag}: {}", text(&out.stdout));
+    }
+    let out = run_in_deadline(&fx, &dir, &["check", "--standard", "STD-01", "--json"]);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "--standard: {}",
+        text(&out.stderr)
+    );
+    assert!(out.stdout.is_empty(), "--standard: {}", text(&out.stdout));
+}
+
+/// A format 2 canon (copied from `canon-two`, committed) and a synced
+/// adopter writing `record` as its `canon.toml`, after running `prepare`
+/// on the adopter directory before `canon sync`.
+fn synced_format_two_adopter(
+    fx: &Fixture,
+    record: &str,
+    prepare: impl FnOnce(&Path),
+) -> (PathBuf, PathBuf) {
+    let canon = fx.elsewhere("canon-two");
+    support::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../canon-core/tests/fixture/canon-two"),
+        &canon,
+    );
+    fx.git(&canon, &["init", "-q"]);
+    commit(fx, &canon, "canon v2");
+    fx.serve("https://example.invalid/canon", &canon);
+
+    let dir = fx.elsewhere("adopter-two");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("canon.toml"), record).unwrap();
+    prepare(&dir);
+    let at = canon.display().to_string();
+    let out = run_in_deadline(fx, &dir, &["sync", "--canon", &at]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    (canon, dir)
+}
+
+#[test]
+fn check_warns_on_missing_decision_file_and_keeps_exit_status() {
+    let fx = Fixture::new();
+    let record = "\
+[adopt]
+format = 2
+canon = \"https://example.invalid/canon\"
+standards = [\"STD-02\"]
+profile = [\"rust\"]
+
+[[adopt.deviation]]
+rule = \"STD-02@1 §R1\"
+decision = \"docs/decisions/missing.md\"
+kind = \"waiver\"
+";
+    let (canon, dir) = synced_format_two_adopter(&fx, record, |_| {});
+    let at = canon.display().to_string();
+
+    let plain = run_in_deadline(&fx, &dir, &["check", "--canon", &at]);
+    assert_eq!(plain.status.code(), Some(0), "{}", text(&plain.stderr));
+    assert!(
+        text(&plain.stderr).contains("warning: deviation_decision_missing:"),
+        "{}",
+        text(&plain.stderr)
+    );
+    assert!(
+        text(&plain.stderr).contains("docs/decisions/missing.md does not exist"),
+        "{}",
+        text(&plain.stderr)
+    );
+
+    let json_out = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    assert_eq!(
+        json_out.status.code(),
+        Some(0),
+        "{}",
+        text(&json_out.stderr)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    let declaration = payload["declaration"].as_array().unwrap();
+    assert_eq!(declaration.len(), 1, "{payload}");
+    assert_eq!(declaration[0]["severity"], "error");
+    assert_eq!(declaration[0]["code"], "deviation_decision_missing");
+    assert!(
+        declaration[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("docs/decisions/missing.md does not exist"),
+        "{payload}"
+    );
+
+    // A sound record prints no extra warning and gives an empty declaration array.
+    std::fs::create_dir_all(dir.join("docs/decisions")).unwrap();
+    std::fs::write(dir.join("docs/decisions/missing.md"), "# Decision\n").unwrap();
+    let sound_plain = run_in_deadline(&fx, &dir, &["check", "--canon", &at]);
+    assert_eq!(
+        sound_plain.status.code(),
+        Some(0),
+        "{}",
+        text(&sound_plain.stderr)
+    );
+    assert_eq!(text(&sound_plain.stderr), "");
+    let sound_json = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    assert_eq!(sound_json.status.code(), Some(0));
+    let sound_payload: serde_json::Value = serde_json::from_slice(&sound_json.stdout).unwrap();
+    assert_eq!(sound_payload["declaration"], serde_json::json!([]));
+
+    // Removing the decision file while tampering with a vendored file keeps exit 1
+    // and still reports the declaration problem.
+    std::fs::remove_file(dir.join("docs/decisions/missing.md")).unwrap();
+    let vendored = dir.join("docs/standards/STD-02-todo-comments/STD-02.md");
+    let before = std::fs::read_to_string(&vendored).unwrap();
+    std::fs::write(&vendored, format!("{before}\nTampered.\n")).unwrap();
+    let failing = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    assert_eq!(failing.status.code(), Some(1), "{}", text(&failing.stderr));
+    let failing_payload: serde_json::Value = serde_json::from_slice(&failing.stdout).unwrap();
+    assert_eq!(
+        failing_payload["declaration"][0]["code"],
+        "deviation_decision_missing"
+    );
+}
+
+#[test]
+fn check_and_lint_report_the_same_declaration_problems_for_an_adopter() {
+    let fx = Fixture::new();
+    let record = "\
+[adopt]
+format = 2
+canon = \"https://example.invalid/canon\"
+standards = [\"STD-02\"]
+profile = [\"cli\"]
+
+[adopt.binds]
+\"STD-99\" = [\"src/**\"]
+
+[[adopt.deviation]]
+rule = \"STD-02@1 §R1\"
+decision = \"docs/decisions.md#missing-anchor\"
+kind = \"waiver\"
+";
+    let (canon, dir) = synced_format_two_adopter(&fx, record, |adopter| {
+        std::fs::create_dir_all(adopter.join("src")).unwrap();
+        std::fs::write(adopter.join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::create_dir_all(adopter.join("docs")).unwrap();
+        std::fs::write(
+            adopter.join("docs/decisions.md"),
+            "# Decisions\n\n## Other\n",
+        )
+        .unwrap();
+        std::fs::write(
+            adopter.join("canon.baseline"),
+            "STD-02 §R2\t1\tsrc/main.rs\n",
+        )
+        .unwrap();
+    });
+    let at = canon.display().to_string();
+
+    let lint_out = run_in_deadline(&fx, &dir, &["lint", "--json"]);
+    assert_eq!(
+        lint_out.status.code(),
+        Some(1),
+        "{}",
+        text(&lint_out.stderr)
+    );
+    let lint_json: serde_json::Value = serde_json::from_slice(&lint_out.stdout).unwrap();
+    let expected: Vec<serde_json::Value> = lint_json["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|problem| {
+            serde_json::json!({
+                "severity": problem["severity"],
+                "code": problem["code"],
+                "message": problem["message"],
+            })
+        })
+        .collect();
+    assert!(expected.len() >= 4, "{expected:?}");
+
+    let check_out = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    assert_eq!(
+        check_out.status.code(),
+        Some(0),
+        "{}",
+        text(&check_out.stderr)
+    );
+    let check_json: serde_json::Value = serde_json::from_slice(&check_out.stdout).unwrap();
+    let actual = check_json["declaration"].as_array().unwrap();
+    assert_eq!(actual, &expected);
+
+    let stderr = text(&check_out.stderr);
+    for problem in &expected {
+        let line = format!(
+            "warning: {}: {}",
+            problem["code"].as_str().unwrap(),
+            problem["message"].as_str().unwrap()
+        );
+        assert!(stderr.contains(&line), "missing {line:?} in:\n{stderr}");
+    }
+
+    // `--by-rule` omits `declaration`.
+    let by_rule = run_in_deadline(&fx, &dir, &["check", "--by-rule", "--json"]);
+    assert_eq!(by_rule.status.code(), Some(0), "{}", text(&by_rule.stderr));
+    let by_rule_json: serde_json::Value = serde_json::from_slice(&by_rule.stdout).unwrap();
+    assert!(by_rule_json.get("declaration").is_none(), "{by_rule_json}");
+}
+
+#[test]
+fn check_reports_format_one_declaration_warnings_as_lint_does() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = fx.elsewhere("adopter-one");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        "\
+[adopt]
+canon = \"https://example.invalid/canon\"
+standards = [\"STD-01\"]
+
+[adopt.binds]
+\"STD-99\" = [\"src/**\"]
+
+[[adopt.deviation]]
+rule = \"STD-01@1 §R1\"
+decision = \"docs/missing.md\"
+",
+    )
+    .unwrap();
+    let at = canon.display().to_string();
+    let synced = run_in_deadline(&fx, &dir, &["sync", "--canon", &at]);
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+
+    let lint_out = run_in_deadline(&fx, &dir, &["lint", "--json"]);
+    assert_eq!(
+        lint_out.status.code(),
+        Some(0),
+        "{}",
+        text(&lint_out.stderr)
+    );
+    let lint_json: serde_json::Value = serde_json::from_slice(&lint_out.stdout).unwrap();
+    let expected: Vec<serde_json::Value> = lint_json["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|problem| {
+            serde_json::json!({
+                "severity": problem["severity"],
+                "code": problem["code"],
+                "message": problem["message"],
+            })
+        })
+        .collect();
+    assert_eq!(expected.len(), 1, "{expected:?}");
+    assert_eq!(expected[0]["severity"], "warning");
+    assert_eq!(expected[0]["code"], "not_adopted");
+
+    let check_out = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    assert_eq!(
+        check_out.status.code(),
+        Some(0),
+        "{}",
+        text(&check_out.stderr)
+    );
+    let check_json: serde_json::Value = serde_json::from_slice(&check_out.stdout).unwrap();
+    assert_eq!(check_json["declaration"].as_array().unwrap(), &expected);
+    assert!(
+        text(&check_out.stderr).contains("warning: not_adopted:"),
+        "{}",
+        text(&check_out.stderr)
+    );
+}
+
+/// The one `declaration` entry of a `check --json` payload.
+fn sole_declaration(payload: &serde_json::Value) -> serde_json::Value {
+    let declaration = payload["declaration"].as_array().unwrap();
+    assert_eq!(declaration.len(), 1, "{payload}");
+    declaration[0].clone()
+}
+
+/// `canon lint --json` in `dir`: its exit code and the error object on stderr.
+fn lint_error(fx: &Fixture, dir: &Path) -> (Option<i32>, serde_json::Value) {
+    let out = run_in_deadline(fx, dir, &["lint", "--json"]);
+    let error = serde_json::from_slice(&out.stderr).unwrap_or_default();
+    (out.status.code(), error)
+}
+
+/// A decision file the record names and the process cannot read is one `error`
+/// declaration entry and one warning. `check` keeps the report, the pin
+/// distances and the exit status `check.sh` gave: 0 while the vendored copy
+/// passes, 1 once it is tampered with. `canon lint` still fails on the file.
+#[test]
+fn an_unreadable_decision_is_one_declaration_error_and_keeps_the_exit_status() {
+    let fx = Fixture::new();
+    let (canon, dir) = synced_format_two_adopter(&fx, DECISION_RECORD, |_| {});
+    let at = canon.display().to_string();
+    let decision = dir.join("docs/decisions/unreadable.md");
+    std::fs::create_dir_all(decision.parent().unwrap()).unwrap();
+    std::fs::write(&decision, "# Decision\n").unwrap();
+    chmod(&fx, "000", &decision);
+
+    let passing = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    let plain = run_in_deadline(&fx, &dir, &["check", "--canon", &at]);
+    let vendored = dir.join("docs/standards/STD-02-todo-comments/STD-02.md");
+    let before = std::fs::read_to_string(&vendored).unwrap();
+    std::fs::write(&vendored, format!("{before}\nTampered.\n")).unwrap();
+    let failing = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    let lint = lint_error(&fx, &dir);
+    chmod(&fx, "644", &decision);
+
+    assert_eq!(passing.status.code(), Some(0), "{}", text(&passing.stderr));
+    let passing_payload: serde_json::Value = serde_json::from_slice(&passing.stdout).unwrap();
+    assert_eq!(passing_payload["exit"], 0, "{passing_payload}");
+    assert!(
+        passing_payload["lines"]
+            .to_string()
+            .contains("canon check: OK"),
+        "{passing_payload}"
+    );
+    assert_eq!(
+        passing_payload["standards"][0]["distance"], "current",
+        "{passing_payload}"
+    );
+    let entry = sole_declaration(&passing_payload);
+    assert_eq!(entry["severity"], "error", "{passing_payload}");
+    assert_eq!(entry["code"], "io_failed", "{passing_payload}");
+    assert!(
+        entry["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("docs/decisions/unreadable.md: "),
+        "{passing_payload}"
+    );
+
+    assert_eq!(plain.status.code(), Some(0), "{}", text(&plain.stderr));
+    let stderr = text(&plain.stderr);
+    let warnings: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("warning: "))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{stderr}");
+    assert!(
+        warnings[0].starts_with("warning: io_failed: docs/decisions/unreadable.md: "),
+        "{stderr}"
+    );
+
+    assert_eq!(failing.status.code(), Some(1), "{}", text(&failing.stderr));
+    let failing_payload: serde_json::Value = serde_json::from_slice(&failing.stdout).unwrap();
+    assert_eq!(failing_payload["exit"], 1, "{failing_payload}");
+    assert_eq!(
+        sole_declaration(&failing_payload)["code"],
+        "io_failed",
+        "{failing_payload}"
+    );
+
+    assert_eq!(lint.0, Some(1), "{}", lint.1);
+    assert_eq!(lint.1["code"], "io_failed", "{}", lint.1);
+}
+
+/// A decision file over the read cap is one `file_too_large` declaration entry, and
+/// the exit status is again `check.sh`'s.
+#[test]
+fn an_oversized_decision_is_one_declaration_error_and_keeps_the_report() {
+    let fx = Fixture::new();
+    let (canon, dir) = synced_format_two_adopter(&fx, DECISION_RECORD, |_| {});
+    let at = canon.display().to_string();
+    let decision = dir.join("docs/decisions/unreadable.md");
+    std::fs::create_dir_all(decision.parent().unwrap()).unwrap();
+    std::fs::write(&decision, vec![b'x'; 4 * 1024 * 1024 + 1]).unwrap();
+
+    let json = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    let lint = lint_error(&fx, &dir);
+
+    assert_eq!(json.status.code(), Some(0), "{}", text(&json.stderr));
+    let payload: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(payload["exit"], 0, "{payload}");
+    assert_eq!(
+        sole_declaration(&payload)["code"],
+        "file_too_large",
+        "{payload}"
+    );
+    assert_eq!(lint.0, Some(1), "{}", lint.1);
+    assert_eq!(lint.1["code"], "file_too_large", "{}", lint.1);
 }

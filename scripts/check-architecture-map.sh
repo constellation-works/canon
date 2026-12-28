@@ -107,7 +107,11 @@ for doc, lines in documents:
         if line.startswith("## "):
             sections.append((doc, lines, current[0], current[1], line_index))
             spans = SPAN.findall(line)
-            current = (spans[0] if doc != DOC and spans and spans[0] in by_name and doc == f"docs/architecture/{spans[0]}.md" else None, line_index)
+            is_page = (
+                doc != DOC and spans and spans[0] in by_name
+                and doc == f"docs/architecture/{spans[0]}.md"
+            )
+            current = (spans[0] if is_page else None, line_index)
     sections.append((doc, lines, current[0], current[1], len(lines)))
 
 def walk_paths(base):
@@ -167,7 +171,10 @@ for doc, lines, crate_name, start, end in sections:
                 stack.pop()
             parent = stack[-1][1] if stack else ""
             tokens = field.split(" ")
-            if not stack and len(tokens) == 1 and sentence and not PLACEHOLDER.search(field) and looks_like_path(field):
+            if (
+                not stack and len(tokens) == 1 and sentence
+                and not PLACEHOLDER.search(field) and looks_like_path(field)
+            ):
                 documented_rows[crate_name].append((doc, lineno, field, sentence))
             for token in tokens:
                 if not looks_like_path(token) and not PLACEHOLDER.search(token):
@@ -377,7 +384,10 @@ def walk_rs(directory):
     if os.path.isdir(directory):
         for dirpath, dirnames, filenames in os.walk(directory):
             dirnames[:] = [d for d in sorted(dirnames) if d != "tests"]
-            files.extend(os.path.join(dirpath, fn) for fn in sorted(filenames) if fn.endswith(".rs"))
+            files.extend(
+                os.path.join(dirpath, fn)
+                for fn in sorted(filenames) if fn.endswith(".rs")
+            )
     return files
 
 def unit_files(crate, field):
@@ -388,21 +398,29 @@ def unit_files(crate, field):
         mod_dir = os.path.join(src, mod_name)
         mod_rs = os.path.join(mod_dir, "mod.rs")
         alt_rs = os.path.join(src, mod_name + ".rs")
-        doc_path = mod_rs if os.path.isfile(mod_rs) else (alt_rs if os.path.isfile(alt_rs) else None)
+        doc_path = (
+            mod_rs if os.path.isfile(mod_rs)
+            else (alt_rs if os.path.isfile(alt_rs) else None)
+        )
         files = ([alt_rs] if os.path.isfile(alt_rs) else []) + walk_rs(mod_dir)
         return f"{crate['"'"'name'"'"']}::{mod_name}", mod_name, doc_path, files
     file_path = os.path.join(src, field)
     if os.path.realpath(file_path) in roots_set:
-        return f"{crate['"'"'name'"'"']}: crate root {field}", None, file_path, [file_path] if os.path.isfile(file_path) else []
+        root_files = [file_path] if os.path.isfile(file_path) else []
+        return f"{crate['"'"'name'"'"']}: crate root {field}", None, file_path, root_files
     mod_name = field[:-3] if field.endswith(".rs") else field
-    files = ([file_path] if os.path.isfile(file_path) else []) + walk_rs(os.path.join(src, mod_name))
+    files = ([file_path] if os.path.isfile(file_path) else []) + (
+        walk_rs(os.path.join(src, mod_name))
+    )
     return f"{crate['"'"'name'"'"']}::{mod_name}", mod_name, file_path, files
 
 for crate in crates:
     name = crate["name"]
     if name in component_pages and name not in seen_sections:
-        fail(f"docs/architecture/{name}.md: crate `{name}` ({rel(crate['"'"'dir'"'"'])}) has no section "
-             f"(a `## ` heading whose first code span is `{name}`)")
+        fail(
+            f"docs/architecture/{name}.md: crate `{name}` ({rel(crate['"'"'dir'"'"'])}) "
+            f"has no section (a `## ` heading whose first code span is `{name}`)"
+        )
     for path in crate["roots"]:
         needs_doc(path, f"{name}: crate root {os.path.basename(path)}")
     if not os.path.isdir(crate["src"]):
@@ -422,7 +440,10 @@ for crate in crates:
     for module, path in sorted(modules.items()):
         shown = rel(path) if path else rel(os.path.join(crate["src"], module)) + "/"
         if name in seen_sections and module not in documented[name]:
-            fail(f"docs/architecture/{name}.md: the `{name}` section does not name module `{module}` ({shown})")
+            fail(
+                f"docs/architecture/{name}.md: the `{name}` section does not name "
+                f"module `{module}` ({shown})"
+            )
         if path:
             needs_doc(path, f"{name}::{module}")
     sibling_names = set(modules.keys())
@@ -433,19 +454,29 @@ for crate in crates:
             if line1.startswith("//!"):
                 actual = line1[3:].strip()
                 if actual != sentence:
-                    fail(f"{rel(doc_path)}:1: `{unit_label}` first `//!` line `{actual}` does not match {doc}:{lineno} `{sentence}`")
+                    fail(
+                        f"{rel(doc_path)}:1: `{unit_label}` first `//!` line `{actual}` "
+                        f"does not match {doc}:{lineno} `{sentence}`"
+                    )
         allowed = parse_imports(sentence)
         siblings = sibling_names if mod_name is None else (sibling_names - {mod_name})
         referenced = set()
         for src_file in files:
             referenced |= (crate_refs(src_file) & siblings)
         for target in sorted(referenced - allowed):
-            fail(f"{doc}:{lineno}: `{unit_label}` references `crate::{target}`, which its row omits from its `imports` clause")
+            fail(
+                f"{doc}:{lineno}: `{unit_label}` references `crate::{target}`, "
+                f"which its row omits from its `imports` clause"
+            )
 
 for message in fails:
     print(f"architecture-map: {message}", file=sys.stderr)
 if fails:
-    print(f"architecture-map: {len(fails)} problem(s); link crates in {DOC} and map each unit in docs/architecture/<crate>.md (STD-02 R43)", file=sys.stderr)
+    print(
+        f"architecture-map: {len(fails)} problem(s); link crates in {DOC} and map each "
+        f"unit in docs/architecture/<crate>.md (STD-02 R43)",
+        file=sys.stderr,
+    )
     sys.exit(1)
 print(f"architecture-map: ok ({len(crates)} crate(s))")
 ' "$metadata"

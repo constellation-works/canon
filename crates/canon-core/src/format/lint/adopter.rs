@@ -3,16 +3,16 @@
 //! decisions, its generated `check.sh`, and the canon's [`View`]. Each
 //! function is pure; a caller reads the files and the canon.
 
+use std::collections::BTreeSet;
+
 use super::{Problem, Severity, View};
 use crate::format::baseline::{self, Fault};
-use crate::format::cite;
 use crate::format::config::Adopt;
 use crate::format::date;
 use crate::format::glob;
-use crate::format::ledger;
 use crate::format::principle::{Principles, Resolved};
 use crate::format::vocabulary::Vocabulary;
-use std::collections::BTreeSet;
+use crate::format::{adopt, cite};
 
 /// The name an adopter's problems are reported under.
 const ADOPT: &str = "adopt";
@@ -342,7 +342,7 @@ pub fn against_canon(adopt: &Adopt, view: &View, profile: &BTreeSet<String>) -> 
         }
     }
     for deviation in &adopt.deviation {
-        let Some(citation) = crate::format::adopt::parse_citation(&deviation.rule) else {
+        let Some(citation) = adopt::parse_citation(&deviation.rule) else {
             continue;
         };
         let id = format!("{} §R{}", citation.id, citation.rule);
@@ -406,7 +406,7 @@ pub fn baseline(adopt: &Adopt, text: &str) -> Vec<Problem> {
     let deviated: BTreeSet<String> = adopt
         .deviation
         .iter()
-        .filter_map(|deviation| crate::format::adopt::parse_citation(&deviation.rule))
+        .filter_map(|deviation| adopt::parse_citation(&deviation.rule))
         .map(|cited| format!("{} §R{}", cited.id, cited.rule))
         .collect();
     let mut reported = BTreeSet::new();
@@ -424,49 +424,6 @@ pub fn baseline(adopt: &Adopt, text: &str) -> Vec<Problem> {
         }
     }
     problems
-}
-
-/// The problems of one ledger file's `text` (docs/format.md §7.2), the file
-/// `path` for `standard`: a first line that is not the format line for the
-/// standard (`ledger_header`), a line that is not six well-formed fields
-/// (`ledger_malformed`), a row out of path order (`ledger_unordered`) and a
-/// path that appears twice (`ledger_duplicate`).
-#[must_use]
-pub fn ledger(path: &str, standard: &str, text: &str) -> Vec<Problem> {
-    ledger::parse(standard, text)
-        .1
-        .into_iter()
-        .map(|fault| match fault {
-            ledger::Fault::Header { why } => problem(
-                "ledger_header",
-                Severity::Error,
-                format!("{path}: line 1: {why}"),
-            ),
-            ledger::Fault::Malformed { line, why } => problem(
-                "ledger_malformed",
-                Severity::Error,
-                format!("{path}: line {line}: {why}"),
-            ),
-            ledger::Fault::Unordered {
-                line,
-                path: row,
-                after,
-            } => problem(
-                "ledger_unordered",
-                Severity::Error,
-                format!("{path}: line {line}: {row} sorts before {after}, the path above it"),
-            ),
-            ledger::Fault::Duplicate {
-                line,
-                first,
-                path: row,
-            } => problem(
-                "ledger_duplicate",
-                Severity::Error,
-                format!("{path}: line {line}: {row} repeats line {first}"),
-            ),
-        })
-        .collect()
 }
 
 /// Each debt whose `until` date is before `today` (`YYYY-MM-DD`) or whose
@@ -552,7 +509,8 @@ pub fn citations(
 }
 
 /// Each profile key whose `detect` globs match one of `files`.
-fn detected(vocabulary: &Vocabulary, files: &[String]) -> BTreeSet<String> {
+#[must_use]
+pub fn detected(vocabulary: &Vocabulary, files: &[String]) -> BTreeSet<String> {
     vocabulary
         .profile
         .iter()

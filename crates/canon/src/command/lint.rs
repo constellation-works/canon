@@ -2,13 +2,14 @@
 //! the arguments to the `lint` app's `Command`, calls `app::lint::exec`, and
 //! turns the `Outcome` into a payload (STD-02 R2).
 
-use crate::output::{Failure, LintPayload, Output, Payload};
 use canon_core::app::lint::{self, Outcome};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use crate::output::{Failure, LintPayload, Output, Payload};
 
 pub(super) const LINT_EXAMPLES: &str = "\
 Examples:
@@ -29,18 +30,12 @@ pub(crate) struct LintArgs {
     /// The directory holding the canon's canon.toml; with --rev, the
     /// repository's root
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-    /// Read the canon at this commit instead of the working tree: a branch,
-    /// a tag or a commit id [default: the working tree]
+    /// Read the canon at this branch, tag or commit id [default: the working tree]
     #[arg(long, value_name = "REV")]
     #[serde(default)]
     pub(crate) rev: Option<String>,
-}
-
-/// The default directory: the one the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `lint` through the `lint` app against `runtime` for `origin`, pass
@@ -68,15 +63,24 @@ fn output(outcome: Outcome) -> Output {
             dir,
             commit,
             report,
+            adopter,
         } => {
             let dir = dir.display().to_string();
             let payload = LintPayload::new(dir.clone(), commit, &report);
             let standards = payload.standards.len();
             let errors = payload.error_count;
-            let notice = payload
-                .problems
-                .is_empty()
-                .then(|| format!("{dir}: no problems in {standards} standard(s)"));
+            let notice = payload.problems.is_empty().then(|| match adopter {
+                Some(adopted) if adopted.format < 2 => format!(
+                    "{dir}: no problems in the declaration of {} adopted standard(s) \
+                     (format {}: decision anchors were not checked)",
+                    adopted.standards, adopted.format
+                ),
+                Some(adopted) => format!(
+                    "{dir}: no problems in the declaration of {} adopted standard(s)",
+                    adopted.standards
+                ),
+                None => format!("{dir}: no problems in {standards} standard(s)"),
+            });
             let mut output = Output::new(Payload::Lint(payload));
             output.notice = notice;
             output.failure = (errors > 0).then_some(Failure::Lint { dir, errors });

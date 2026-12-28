@@ -1,10 +1,13 @@
+//! STD-04 R23: pure lock, changelog and drift combinations impractical as adopter repositories.
+
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::format::Tree;
 use crate::format::config::Deviation;
 use crate::format::vendor::Standard;
 use crate::format::vendor::report::{
     Change, Changed, Script, changelog, deviations, drift, pins, scripts,
 };
-use std::collections::{BTreeMap, BTreeSet};
 
 fn standard(version: u32) -> Standard {
     Standard {

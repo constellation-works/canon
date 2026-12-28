@@ -1,4 +1,4 @@
-Read each adopter's pins, integrity and block, and the upkeep due
+Read each adopter's pins, integrity and block
 
 Usage: canon status [OPTIONS] [DIR]
 
@@ -6,17 +6,17 @@ Arguments:
   [DIR]  The canon repository's root [default: .]
 
 Options:
-      --rev <REV>         Read the canon at this commit: a branch, a tag or a commit id [default: HEAD]
-      --clones <DIR>      The directory holding the adopters' clones, each at <DIR>/<name> [default: none; every adopter is unread]
-      --closed-task <ID>  Task ids confirmed closed by the caller, for reviewing debts [default: none]
-      --report <DIR>      Write standard pages and an adopter matrix to this directory [default: none, no files are written]
+      --rev <REV>         Read the canon at this branch, tag or commit id [default: HEAD]
+      --clones <DIR>      Adopters' clones, each at <DIR>/<name> [default: none; no adopter read]
+      --closed-task <ID>  A task id confirmed closed, for debt checks; repeatable [default: none]
+      --report <DIR>      No longer used and ignored; the next release refuses it [default: none]
   -h, --help              Print help
   -V, --version           Print version
 
 Global options:
       --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
-      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
-      --json             Shorthand for --format json [default: false]
+      --format <FORMAT>  auto, table or json [default: $CANON_FORMAT, else auto]
+      --json             Same as --format json [default: false]
 
 Examples:
   canon status --clones ..
@@ -27,6 +27,5 @@ It reads the canon at one commit, and each [[canon.adopter]] from its clone
 <clones>/<name> at origin/<branch>, from git objects: nothing is fetched
 or run. For each adopter it names the check scripts of its pinned
 standards that differ from the canon's, and the total its canon.baseline
-records per rule. --report writes pages to the named directory. An
-adopter with no clone or ref is listed as unread, with the reason. Exits
-0 whatever is out of step.
+records per rule. An adopter with no clone or ref is listed as unread, with
+the reason. Exits 0 whatever is out of step.

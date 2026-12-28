@@ -4,12 +4,12 @@ reader: Developers installing canon's agent skill and MCP server for Claude Code
 question: How do you install or remove the canon agent plugin and connect the Orbit plugin?
 summary: Command reference for canon setup, the agent plugin for Claude Code, Codex and Antigravity, and the Orbit plugin.
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-26
 ---
 
 # Plugins
 
-Install or remove the `canon` skill and MCP server for Claude Code, Codex, or Antigravity with `canon setup` (or install from a checkout's marketplace), or connect an Orbit workspace with the Orbit adapter in `orbit-plugin/`.
+Install or remove the `canon` skill with `canon setup` (or install from a checkout's marketplace) for Claude Code, Codex, or Antigravity, or connect an Orbit workspace with the Orbit adapter in `plugin/.orbit-plugin/`. Setup writes the skill files, including Antigravity's bundled MCP entry; for Claude Code and Codex, finish MCP registration yourself with the `claude mcp add` / `codex mcp add` commands setup lists (and the matching `mcp remove` commands after `canon setup --remove`).
 
 ## Agent plugin
 
@@ -27,7 +27,7 @@ canon setup --provider claude --provider codex
 canon setup --remove
 ```
 
-`canon setup` writes the embedded skill at user scope for every provider whose directory exists. Pass `--provider claude|codex|antigravity` (repeatable) to target specific providers.
+`canon setup` writes the embedded skill at user scope for every provider whose directory exists. Pass `--provider claude|codex|antigravity` (repeatable) to install or remove only those. Without it, `canon setup --remove` covers each provider setup installed for.
 
 | Provider | Directory that must exist | What setup writes |
 |---|---|---|
@@ -81,6 +81,10 @@ When removing, setup skips any provider whose directory became a link or writabl
 
 Before reading receipts or writing files, both `canon setup` and `canon setup --remove` take `<root>/setup.lock` without waiting. A concurrent run fails with `concurrent_edit`.
 
+Before changing files, setup saves the operation and original install bytes in the private store. If an install is interrupted, rerun `canon setup` with the same provider directories: replay requires each provider's current target to match the saved decision. If `canon setup --remove` is interrupted, replay uses the root recorded in the saved decision instead of resolving a current provider target. Removal can resume with a different or unset provider home, provided the recorded root passes its identity and path guards. After either command is interrupted, setup finishes the saved operation under the lock before applying your current request, even after an upgrade. Edits and links are preserved. A differing file left without a receipt by an older release stays unowned.
+
+If recovery cannot verify the decision or the directories required by that operation, setup keeps that provider pending and skips it. Restore the required install target or recorded removal root, and make the guarded directories safe before retrying. Keep the store intact, since deleting it loses ownership records for every provider.
+
 Directories setup creates are at most mode `0755` on Unix, whatever the umask. Each provider's receipt commits once its files finish, so one failing provider is reported `skipped` with its error code while others install.
 
 A provider is skipped with its reason in these cases:
@@ -90,7 +94,7 @@ A provider is skipped with its reason in these cases:
 | Named provider's directory is missing | Skipped; create or point the provider directory before rerunning. |
 | `HOME` is unset | Skipped (for Claude Code, only if `CLAUDE_CONFIG_DIR` is also unset). |
 | Guarded directory is writable by group or others | Skipped; run `chmod go-w` on it. |
-| Guarded directory is a symbolic link | Skipped; point `CLAUDE_CONFIG_DIR` or `CODEX_HOME` at the real directory, or replace the link. |
+| Guarded directory, or a directory above it, is a symbolic link | Skipped; point `CLAUDE_CONFIG_DIR` or `CODEX_HOME` at the real directory, or replace the link. A link above the guarded directories is followed only when it points straight at a directory, with no further link or `..` in its target or on the way to it; the superuser owns the link, the directory holding it and every directory its target names; and none of those directories is writable by group or others unless sticky, such as `/var` on macOS. |
 | Provider's own plugin manager holds `canon` | Skipped; uninstall the plugin in that harness first. |
 
 Guarded directories include the provider directory, the target directory, and every directory between them. For Codex this includes `HOME`, `~/.agents`, and `~/.agents/skills`; for Antigravity, `~/.gemini`, `~/.gemini/config`, and `~/.gemini/config/plugins`; for Claude Code, its config directory and `skills/`.
@@ -98,7 +102,7 @@ Guarded directories include the provider directory, the target directory, and ev
 | Refusal code | When it happens |
 |---|---|
 | `no_provider` | No provider directory exists and no `--provider` was named (install). Writes nothing. |
-| `setup_conflict` | Every considered provider was skipped (install or `--remove`). Writes nothing. |
+| `setup_conflict` | Every considered provider was skipped (install or `--remove`). |
 | `concurrent_edit` | Another `canon setup` holds `setup.lock`. Writes nothing. |
 
 Setup fails only when every considered provider fails or is skipped. Both `canon setup` (audited as `setup`) and `canon setup --remove` (audited as `setup remove`) are audited. Setup is not an MCP tool.
@@ -113,8 +117,8 @@ The skill's single source is `skills/canon/`. Run `make plugin-sync` to mirror i
 
 ## Orbit plugin
 
-`orbit-plugin/` holds canon's Orbit adapter, the plugin `canon`. Its tools run `canon` with `--json` inside an Orbit workspace: `canon.status`, `canon.resolve`, `canon.due`, `canon.certify`, `canon.amend`, `canon.sync`, `canon.drift`, `canon.bind`, `canon.misses`, `canon.gap`, and `canon.intake`.
+`plugin/.orbit-plugin/` holds canon's Orbit adapter, the plugin `canon`. Its tools run `canon` with `--json` inside an Orbit workspace: `canon.status`, `canon.amend`, `canon.sync`, `canon.drift`, `canon.misses`, `canon.gap`, and `canon.intake`.
 
 Around those calls, the adapter files and notes Orbit tasks, and keeps canon's inbox as Orbit frictions through a [command backend](inbox.md#a-command-backend).
 
-See the adapter's [README](../../orbit-plugin/README.md) for configuration, grants, routines, and how to export one commit's adapter and binary together. Run `make orbit-plugin-check` (in `make ci-fast`) and `make orbit-plugin-test` (in `make ci`) for its tests.
+See the adapter's [README](../../plugin/.orbit-plugin/README.md) for configuration, grants, routines, and how to export one commit's adapter and binary together. Run `make orbit-plugin-check` (in `make ci-fast`) and `make orbit-plugin-test` (in `make ci`) for its tests.

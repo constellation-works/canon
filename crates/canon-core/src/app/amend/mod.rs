@@ -13,7 +13,7 @@
 //! `retire.rs` (retire-standard) and `renumber.rs`. The prose writers are
 //! the pure `text/`, and `rules.toml` is written through `format::index`.
 
-pub(crate) mod canon;
+mod canon;
 mod change;
 mod convert;
 mod create;
@@ -29,13 +29,15 @@ mod shape;
 mod subgroup;
 mod text;
 
-pub use change::Op;
-
-use crate::composition::{Ctx, Runtime, State};
-use crate::format::lint::Problem;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::{Path, PathBuf};
+
+use crate::composition::{Ctx, Runtime, State};
+use crate::format::lint::Problem;
+use crate::worktree::Worktree;
+
+pub use change::Op;
 
 /// What the `amend` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,7 +159,7 @@ pub enum Error {
     },
     /// The amended standard would not pass `lint`. A surface reads the
     /// problems back from the error to show them.
-    #[error("the amended {standard} would fail the canon lint, so nothing was written: {first}")]
+    #[error("the amended {} would fail the canon lint, so nothing was written: {first}", .standard)]
     Unclean {
         /// `STD-nn`.
         standard: String,
@@ -353,7 +355,7 @@ pub(crate) fn checked(input: &Input) -> Result<serde_json::Value, Error> {
 ///
 /// The working tree's error when `dir` cannot be resolved.
 pub fn lock_name(dir: &Path) -> Result<String, Error> {
-    canon::lock_name(&crate::worktree::Worktree::new(dir.to_path_buf()))
+    canon::lock_name(&Worktree::new(dir.to_path_buf()))
 }
 
 /// Run one `amend` command through the kit's chokepoint, for the client

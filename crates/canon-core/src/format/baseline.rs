@@ -3,8 +3,9 @@
 //! [`parse`] reads the text and names each malformed line and each repeated
 //! key; the generated `check.sh` makes the same comparison in `sh` and `awk`.
 
-use super::adopt;
 use std::collections::BTreeMap;
+
+use super::adopt;
 
 /// The file beside `canon.toml` that holds the baseline.
 pub const FILE: &str = "canon.baseline";

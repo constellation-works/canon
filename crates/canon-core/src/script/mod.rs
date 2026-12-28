@@ -1,4 +1,4 @@
-//! Runs check.sh and configured programs under the kit's supervisor; imports no sibling modules.
+//! Runs check.sh and configured programs under the kit's supervisor; imports redact.
 //!
 //! The one module that runs a child other than `git`: an adopter's
 //! `check.sh` (design §5.3), and [`Call`], a configured program spoken to
@@ -15,8 +15,6 @@
 
 mod call;
 
-pub use call::{ANSWER_CAP, CALL_VARS, Call, CallError, Why};
-
 use cw_base::Kind;
 use cw_supervise::env::Allow;
 use cw_supervise::{Cap, End, Run};
@@ -25,18 +23,21 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
+pub(crate) use call::{CALL_VARS, Call, DiagnosticSource, Diagnostics};
+pub use call::{CallError, Why};
+
 /// How long a check may run before its group is stopped.
 pub const DEADLINE: Duration = Duration::from_secs(600);
 
 /// The most bytes of a check's merged output kept; the rest is discarded
 /// and the result marked truncated.
-pub const OUTPUT_CAP: usize = 1 << 20;
+pub(crate) const OUTPUT_CAP: usize = 1 << 20;
 
 /// The variables a check gets from the captured environment, and nothing
 /// else (STD-05): `sh` and the tools a check calls are found on `PATH`,
 /// and the locale and temporary directory are the operator's. No terminal
 /// variable: the output is captured, never a terminal.
-pub const VARS: [&str; 5] = ["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR"];
+pub(crate) const VARS: [&str; 5] = ["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR"];
 
 /// The name of the script under the vendored directory.
 const SCRIPT: &str = "check.sh";
@@ -67,7 +68,7 @@ impl Ended {
 
 /// What a check printed and how it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Ran {
+pub(crate) struct Ran {
     /// How it ended.
     pub ended: Ended,
     /// Its merged stdout and stderr, one entry per line.
@@ -83,7 +84,7 @@ pub struct Ran {
 
 /// An adopter's `check.sh`, beneath a root.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Script {
+pub(crate) struct Script {
     root: PathBuf,
     vars: Vec<(OsString, OsString)>,
 }

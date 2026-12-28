@@ -3,10 +3,14 @@
 //! binary's name, the records the goldens are seeded with, and store files
 //! written by hand.
 //!
-//! Every child runs through `TempRoot::command`: a cleared environment with
-//! only `HOME`, `PATH`, `CANON_ROOT` and `GIT_CEILING_DIRECTORIES`
-//! pointing into the fixture, so no test can read or write the real home or
-//! inherit the developer's `CANON_*`, `NO_COLOR` or `TERM` (STD-03 R20).
+//! Every child runs through `TempRoot::command`, which clears the environment
+//! to four defaults: `HOME`, `PATH`, `CANON_ROOT` and
+//! `GIT_CEILING_DIRECTORIES`. The fixture's folders back `HOME`, `CANON_ROOT`
+//! and `GIT_CEILING_DIRECTORIES`; `PATH` is the fixture's `bin` folder, then
+//! `/usr/bin` and `/bin` on Unix. Named additions go on top of those defaults,
+//! such as the Git identity and `GIT_CONFIG_NOSYSTEM` that `Fixture::git`
+//! sets. Clearing the environment keeps a child from inheriting the
+//! developer's `CANON_*`, `NO_COLOR` or `TERM` (STD-03 R20).
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_types,
@@ -25,7 +29,7 @@ pub(crate) mod pause;
 pub(crate) mod script;
 
 use cw_testkit::TempRoot;
-use std::io::{BufRead, BufReader, ErrorKind, Read};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -33,18 +37,11 @@ use std::time::{Duration, Instant};
 /// Maximum time a test waits for a child or its pipe readers.
 const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// How long a spawn keeps retrying `ETXTBSY` before it reports the error.
-const BUSY_WAIT: Duration = Duration::from_secs(10);
-
 /// The binary under test, exactly as cargo built it (STD-01 R24).
 pub const BIN: &str = env!("CARGO_BIN_EXE_canon");
 
 /// The fixture canon the lint tests and the documented examples read.
 pub const CANON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture/canon");
-
-/// The canon in the layout that predates format 1: two standards and no
-/// `canon.toml` or `rules.toml`.
-pub const LEGACY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture/legacy");
 
 /// The binary's environment prefix: the kit points `CANON_ROOT` at the
 /// fixture's data root.
@@ -79,10 +76,27 @@ impl Fixture {
 
     /// A path inside the fixture but outside both the home and the data
     /// root. Its folder exists, so a test can write the file directly.
+    /// Each folder it creates is closed to group and other writes whatever
+    /// the umask, since the binary refuses a data root under such a folder.
     pub fn elsewhere(&self, name: &str) -> PathBuf {
         let path = self.temp.elsewhere(name);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).expect("create the elsewhere folder");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let top = self.temp.elsewhere("");
+                let mut dir = Some(parent);
+                while let Some(at) = dir.filter(|at| at.starts_with(&top)) {
+                    let mode = std::fs::metadata(at)
+                        .expect("read the elsewhere folder")
+                        .permissions()
+                        .mode();
+                    std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode & !0o022))
+                        .expect("close the elsewhere folder");
+                    dir = at.parent();
+                }
+            }
         }
         path
     }
@@ -107,18 +121,14 @@ impl Fixture {
     pub fn fake_scribe(&self, list: &serde_json::Value) -> std::ffi::OsString {
         let bin = self.elsewhere("bin/scribe");
         let dir = bin.parent().expect("bin has a parent").to_path_buf();
-        std::fs::write(
+        write_executable(
             &bin,
             format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {calls:?}\ncase \"$1 $2\" in\n  \"entry list\") cat {list:?} ;;\n  \"entry pickup\") echo '{{}}' ;;\n  *) exit 2 ;;\nesac\n",
                 calls = dir.join("calls").display().to_string(),
                 list = dir.join("list.json").display().to_string(),
             ),
-        )
-        .expect("write the fake scribe");
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700))
-            .expect("make the fake scribe executable");
+        );
         std::fs::write(dir.join("list.json"), list.to_string()).expect("write its list");
         let inherited = self
             .command("true")
@@ -142,14 +152,6 @@ impl Fixture {
     pub fn canon(&self, name: &str) -> PathBuf {
         let dir = self.temp.elsewhere(name);
         copy_dir(Path::new(CANON), &dir);
-        dir
-    }
-
-    /// A copy of `tests/fixture/legacy/` at `name` outside the home and the
-    /// data root: a canon `migrate` turns into one that lints clean.
-    pub fn legacy(&self, name: &str) -> PathBuf {
-        let dir = self.temp.elsewhere(name);
-        copy_dir(Path::new(LEGACY), &dir);
         dir
     }
 
@@ -200,13 +202,28 @@ impl Fixture {
 
 /// A command whose output is collected with a deadline.
 pub trait CommandDeadline {
+    /// Run with a null stdin and piped stdout and stderr, waiting for exit and
+    /// both pipes under [`CHILD_TIMEOUT`].
     fn output_with_deadline(&mut self) -> std::io::Result<Output>;
+
+    /// Spawn with a null stdin and a piped stdout, owned by a guard that kills
+    /// and reaps the child on every exit path.
+    fn spawn_guarded(&mut self) -> std::io::Result<ChildGuard>;
 }
 
 impl CommandDeadline for Command {
     fn output_with_deadline(&mut self) -> std::io::Result<Output> {
-        let child = spawn_when_not_busy(self.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+        let child = self
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
         Ok(ChildGuard::new(child).finish())
+    }
+
+    fn spawn_guarded(&mut self) -> std::io::Result<ChildGuard> {
+        let child = self.stdin(Stdio::null()).stdout(Stdio::piped()).spawn()?;
+        Ok(ChildGuard::new(child))
     }
 }
 
@@ -241,9 +258,27 @@ impl ChildGuard {
         self.finish_with_timeout(CHILD_TIMEOUT)
     }
 
-    pub fn finish_with_timeout(mut self, timeout: Duration) -> Output {
+    pub fn finish_with_timeout(self, timeout: Duration) -> Output {
+        match self.collect(timeout, None) {
+            Ok(output) => output,
+            Err(stalled) => panic!("{stalled}"),
+        }
+    }
+
+    /// [`finish_with_timeout`](Self::finish_with_timeout) for a caller that
+    /// treats a stall as an answer: exit and both pipes share one deadline
+    /// from the call, each stream keeps at most `limit` bytes and the rest is
+    /// read and dropped so a chatty child never blocks on a full pipe. A stall
+    /// returns `None` and the guard kills the child as it drops.
+    pub fn finish_bounded(self, timeout: Duration, limit: usize) -> Option<Output> {
+        self.collect(timeout, Some(limit)).ok()
+    }
+
+    /// Drain both pipes while polling for exit, all under one deadline.
+    fn collect(mut self, timeout: Duration, limit: Option<usize>) -> Result<Output, &'static str> {
         let child = self.child();
         drop(child.stdin.take());
+        let deadline = Instant::now() + timeout;
         let (send, recv) = std::sync::mpsc::sync_channel(2);
         for (index, pipe) in [
             child
@@ -262,36 +297,33 @@ impl ChildGuard {
             std::thread::spawn(move || {
                 let mut data = Vec::new();
                 let result = match pipe {
-                    Some(mut pipe) => pipe.read_to_end(&mut data).map(|_| data),
+                    Some(mut pipe) => read_capped(&mut pipe, &mut data, limit).map(|()| data),
                     None => Ok(data),
                 };
                 let _ = send.send((index, result));
             });
         }
         drop(send);
-        let deadline = Instant::now() + timeout;
         let status = loop {
             match child.try_wait().expect("poll child") {
                 Some(status) => break status,
                 None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-                None => {
-                    panic!("child timed out");
-                }
+                None => return Err("child timed out"),
             }
         };
         let mut streams = [Vec::new(), Vec::new()];
         for _ in 0..2 {
             let (index, result) = recv
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .expect("child pipe timed out");
+                .map_err(|_| "child pipe timed out")?;
             streams[index] = result.expect("read child pipe");
         }
         let [stdout, stderr] = streams;
-        Output {
+        Ok(Output {
             status,
             stdout,
             stderr,
-        }
+        })
     }
 }
 
@@ -301,6 +333,26 @@ impl Drop for ChildGuard {
             let _ = child.kill();
             reap(&mut child);
         }
+    }
+}
+
+/// Read `pipe` to its end, keeping at most `limit` bytes (all when `None`).
+fn read_capped(
+    pipe: &mut dyn Read,
+    data: &mut Vec<u8>,
+    limit: Option<usize>,
+) -> std::io::Result<()> {
+    let Some(limit) = limit else {
+        return pipe.read_to_end(data).map(|_| ());
+    };
+    let mut chunk = [0u8; 8192];
+    loop {
+        let read = pipe.read(&mut chunk)?;
+        if read == 0 {
+            return Ok(());
+        }
+        let keep = read.min(limit.saturating_sub(data.len()));
+        data.extend_from_slice(&chunk[..keep]);
     }
 }
 
@@ -315,23 +367,61 @@ fn reap(child: &mut Child) {
     }
 }
 
-/// Spawn `command`, retrying while the kernel reports `ETXTBSY` (Linux error
-/// 26, `ExecutableFileBusy`). A script this process has just written can stay
-/// open for writing in a child that another test thread forked before that
-/// child reached its `exec`, and `execve` refuses a file open for writing. The
-/// wait is bounded, so a failure that does not clear still surfaces.
-pub fn spawn_when_not_busy(command: &mut Command) -> std::io::Result<Child> {
-    let deadline = Instant::now() + BUSY_WAIT;
-    loop {
-        match command.spawn() {
-            Err(error)
-                if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            result => return result,
+/// Publish an executable without ever opening its inode for writing in the
+/// multithreaded test process. The single-purpose `cp` child creates the inode;
+/// an inherited writer to the input or an older destination cannot hold it busy.
+/// The copy is owned by a [`ChildGuard`] and waited on for [`CHILD_TIMEOUT`], so
+/// a stalled copy fails the test instead of blocking it (STD-03 R18, R22).
+#[cfg(unix)]
+pub fn write_executable(path: &Path, contents: impl AsRef<[u8]>) {
+    write_executable_with("cp", path, contents, CHILD_TIMEOUT);
+}
+
+/// [`write_executable`] with the copier program and the wait's deadline named,
+/// so a test can stall the copy.
+#[cfg(unix)]
+pub(super) fn write_executable_with(
+    copier: impl AsRef<std::ffi::OsStr>,
+    path: &Path,
+    contents: impl AsRef<[u8]>,
+    timeout: Duration,
+) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let temp = TempRoot::new(PREFIX).expect("create executable input root");
+    let input = temp.path().join("input");
+    std::fs::write(&input, contents).expect("write executable input");
+    let name = format!(
+        ".canon-executable-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    let staged = path.parent().expect("executable has parent").join(name);
+    let mut copy = ChildGuard::new(
+        temp.command(copier)
+            .arg(&input)
+            .arg(&staged)
+            .spawn()
+            .expect("launch executable copy"),
+    );
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        if let Some(status) = copy.child().try_wait().expect("poll executable copy") {
+            break status;
         }
-    }
+        assert!(
+            Instant::now() < deadline,
+            "executable copy did not finish within {timeout:?}: {}",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(status.success(), "copy executable: {status}");
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o700))
+        .expect("set executable mode");
+    std::fs::rename(&staged, path).expect("publish executable");
 }
 
 pub fn text(bytes: &[u8]) -> String {

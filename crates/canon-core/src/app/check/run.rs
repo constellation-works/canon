@@ -2,23 +2,27 @@
 //! against the canon when it is reachable, then, under the worktree's
 //! shared lock, recheck the pins and stamp the vendor generation, and run
 //! `check.sh` without the lock; a generation stamped differently after the
-//! run is refused. The canon is measured first, so a `--to` that names no
-//! commit is refused before anything runs; it is read from git objects and
-//! never fetched.
+//! run and the read of the record beside `canon.toml` is refused. The canon
+//! is measured first, so a `--to` that names no commit is refused before
+//! anything runs; it is read from git objects and never fetched.
+
+use std::path::Path;
 
 use super::{Canon, Error, Outcome, Refusal, Standard, base};
 use crate::app::fetch::{Declared, declared};
+use crate::app::lint::adopter_problems;
 use crate::app::sync::{Failure, Head, Located, Refusal as CanonRefusal, generation, head, locate};
 use crate::composition::Ctx;
 use crate::format::config::Adopt;
-use crate::format::frontmatter;
+use crate::format::lint::adopter;
 use crate::format::vendor::distance::{self, Distance, Found};
 use crate::format::vendor::lock::{Lock, Unreadable};
 use crate::format::vendor::{self, CHECK, LOCK, Refusal as VendorRefusal};
+use crate::format::vocabulary::FILE;
+use crate::format::{config, frontmatter, vocabulary};
 use crate::git::{Error as GitError, Repository};
 use crate::script::{Ran, Script};
 use crate::worktree::{Error as WorktreeError, Stamp, Worktree};
-use std::path::Path;
 
 /// Why the canon could not be measured against.
 enum Unreachable {
@@ -59,11 +63,11 @@ impl From<Failure> for Unreachable {
 }
 
 /// What [`execute`] ran: the vendored directory and how its `check.sh` ended.
-pub(crate) struct Executed {
+pub(super) struct Executed {
     /// The vendored directory, relative to the root.
-    pub(crate) path: String,
+    pub(super) path: String,
     /// How the script ended and what it printed.
-    pub(crate) ran: Ran,
+    pub(super) ran: Ran,
 }
 
 /// What a check measures and compares against.
@@ -143,7 +147,9 @@ pub(super) fn check(ctx: &Ctx<'_>, root: &Path, against: &Against<'_>) -> Result
     };
     let observed = generation(&worktree, adopt)?;
     drop(hold);
-    let ran = run_unlocked(ctx, &worktree, adopt, root, &observed)?;
+    let (ran, declaration) = run_unlocked(ctx, &worktree, adopt, root, &observed, || {
+        adopter_problems(adopt, &worktree)
+    })?;
     Ok(Outcome::Checked {
         root: root.to_path_buf(),
         path: adopt.path.clone(),
@@ -160,6 +166,7 @@ pub(super) fn check(ctx: &Ctx<'_>, root: &Path, against: &Against<'_>) -> Result
             (None, None) => None,
         },
         base,
+        declaration,
     })
 }
 
@@ -168,7 +175,7 @@ pub(super) fn check(ctx: &Ctx<'_>, root: &Path, against: &Against<'_>) -> Result
 /// format this tool does not read, a script generated for another
 /// declaration), the same containment, and a run that spans a write to the
 /// vendor generation is refused rather than reported.
-pub(crate) fn execute(ctx: &Ctx<'_>, root: &Path) -> Result<Executed, Error> {
+pub(super) fn execute(ctx: &Ctx<'_>, root: &Path) -> Result<Executed, Error> {
     let refused = |refusal| Error::Refused {
         root: root.to_path_buf(),
         refusal,
@@ -193,7 +200,7 @@ pub(crate) fn execute(ctx: &Ctx<'_>, root: &Path) -> Result<Executed, Error> {
     fresh(&worktree, root, &declared, pins.as_ref(), &names)?;
     let observed = generation(&worktree, adopt)?;
     drop(hold);
-    let ran = run_unlocked(ctx, &worktree, adopt, root, &observed)?;
+    let (ran, ()) = run_unlocked(ctx, &worktree, adopt, root, &observed, || ())?;
     Ok(Executed {
         path: adopt.path.clone(),
         ran,
@@ -234,42 +241,42 @@ fn fresh(
     };
     let adopt = &declared.adopt;
     let script = worktree.read(&format!("{}/{CHECK}", adopt.path))?;
-    let vocabulary = worktree.read(&format!(
-        "{}/{}",
-        adopt.path,
-        crate::format::vocabulary::FILE
-    ))?;
-    let (vocabulary, _) = crate::format::vocabulary::parse(&String::from_utf8_lossy(&vocabulary));
-    let effective = crate::format::lint::adopter::profile_in_effect(adopt, &vocabulary, names);
+    let vocabulary = worktree.read(&format!("{}/{}", adopt.path, FILE))?;
+    let (vocabulary, _) = vocabulary::parse(&String::from_utf8_lossy(&vocabulary));
+    let effective = adopter::profile_in_effect(adopt, &vocabulary, names);
     let expected = vendor::check::effective_record(&effective);
     let script = String::from_utf8_lossy(&script);
     if !script.lines().any(|line| line == expected)
-        || crate::format::lint::adopter::checks_stale(adopt, &script).is_some()
+        || adopter::checks_stale(adopt, &script).is_some()
     {
         return Err(refused(Refusal::ChecksStale));
     }
-    if worktree.read(crate::format::config::FILE)? != declared.bytes {
+    if worktree.read(config::FILE)? != declared.bytes {
         return Err(refused(Refusal::Changed));
     }
     Ok(())
 }
 
-/// Run `check.sh` without the worktree's lock, then refuse the run when the
-/// vendor generation is not the one `observed`.
+/// Run `check.sh` and then `read` without the worktree's lock, then refuse
+/// the run when the vendor generation is not the one `observed`.
 ///
 /// The script is slow work, so it runs without the lock (STD-03 R1): a
 /// writer may replace the generation meanwhile. The stamp is taken again
 /// under the shared lock afterwards, and a run that spans a write is
-/// refused rather than reported, so no result describes two generations.
-fn run_unlocked(
+/// refused rather than reported. Whatever the result takes from the vendored
+/// files after the script is read in `read`, before that stamp, so no result
+/// describes two generations.
+fn run_unlocked<T>(
     ctx: &Ctx<'_>,
     worktree: &Worktree,
     adopt: &Adopt,
     root: &Path,
     observed: &Stamp,
-) -> Result<Ran, Error> {
+    read: impl FnOnce() -> T,
+) -> Result<(Ran, T), Error> {
     let ran =
         Script::new(root.to_path_buf(), ctx.state().check_vars().to_vec()).run(&adopt.path)?;
+    let read = read();
     let hold = worktree.hold_root_shared()?;
     let changed = generation(worktree, adopt)?.changed_since(observed);
     drop(hold);
@@ -278,7 +285,7 @@ fn run_unlocked(
             root: root.to_path_buf(),
             refusal: Refusal::Superseded { path },
         }),
-        None => Ok(ran),
+        None => Ok((ran, read)),
     }
 }
 
@@ -292,9 +299,9 @@ fn measured(
     to: Option<&str>,
     canon: Option<&Path>,
 ) -> Result<Option<(Canon, Vec<Standard>)>, Unreachable> {
-    match locate(ctx.state(), &adopt.canon, canon).map_err(Unreachable::Git)? {
-        Located::Found(repository, default) => {
-            let head = head(&repository, to.unwrap_or(default))?;
+    match locate(ctx.state(), &adopt.canon, canon, to).map_err(Unreachable::Git)? {
+        Located::Found(repository, rev) => {
+            let head = head(&repository, &rev)?;
             let standards = measure(&repository, &head, lock, adopt, names)?;
             let measured = Canon {
                 url: adopt.canon.clone(),

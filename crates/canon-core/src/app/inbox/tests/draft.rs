@@ -1,9 +1,12 @@
 //! Drafting through the app: the amend app's checks of a change's shape.
+//!
+//! STD-04 R23: malformed draft inputs as one table without a process per case.
+
+use canon_store::contract::{Kind, StateName};
 
 use super::resolve::{file, fixture};
 use crate::app::amend::Input;
 use crate::app::inbox::{self, Command, Outcome};
-use canon_store::contract::{Kind, StateName};
 
 #[test]
 fn a_draft_is_checked_as_an_amend_input_and_can_be_replaced() {

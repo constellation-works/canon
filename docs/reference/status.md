@@ -1,25 +1,24 @@
 ---
 type: guide
-summary: Command reference for canon status, reporting adopter pins, integrity, upkeep cadence, inbox counts and markdown status reports.
-reader: "Someone maintaining a canon who audits adopter pins, integrity, upkeep cadence, inbox backlog or status reports"
-question: "How does canon status report adopter pins, offline integrity, upkeep cadence, inbox counts and Markdown reports?"
+summary: Command reference for canon status, its offline audit of adopter pins, integrity and inbox counts.
+reader: "Someone maintaining a canon who audits adopter pins, integrity or inbox backlog"
+question: "How does canon status audit adopter pins, offline integrity and inbox counts?"
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-27
 ---
 
 # Status
 
-Run `canon status` in a canon repository to read the canon at one commit and audit every declared adopter's pins, integrity, upkeep cadence and inbox backlog offline.
+Run `canon status` in a canon repository to read the canon at one commit and audit every declared adopter's pins, integrity and inbox backlog offline.
 
 ## Contents
 
 - [Reading canon and adopter status](#reading-canon-and-adopter-status)
-- [Writing Markdown reports](#writing-markdown-reports)
 - [Pin distances and format 2 reviews](#pin-distances-and-format-2-reviews)
 - [Auditing unpublished pins](#auditing-unpublished-pins)
 - [Check scripts and baselines](#check-scripts-and-baselines)
 - [Offline integrity and managed-block checks](#offline-integrity-and-managed-block-checks)
-- [Upkeep cadence and inbox counts](#upkeep-cadence-and-inbox-counts)
+- [Inbox counts](#inbox-counts)
 - [Output, unread reasons and refusal codes](#output-unread-reasons-and-refusal-codes)
 
 ## Reading canon and adopter status
@@ -37,21 +36,12 @@ canon status --clones .. --json | jq '.adopters[] | select(.state == "unread")'
 | `--rev <REV>` | `HEAD` | Canon commit, branch or tag to read |
 | `--clones <DIR>` | none | Directory holding adopter clones at `<clones>/<name>` |
 | `--closed-task <ID>` | none | Task id confirmed closed for format 2 debt checks (repeatable) |
-| `--report <DIR>` | none | Write `STD-nn.md` pages and `matrix.md` to this directory |
 
 `status` reads the canon at `--rev` and each `[[canon.adopter]]` from `<clones>/<name>` using git objects, at `origin/<branch>` or `origin/HEAD` when no branch is set. Where clones sit belongs to the machine, not the canon, so `--clones` is a flag rather than a `canon.toml` key; without it, no adopter is read.
 
-`status` fetches nothing, runs nothing and — without `--report` — writes nothing and is not audited. Each adopter reflects its clone's last fetch: `ref` names the ref read, and `fetched` gives its newest reflog entry's timestamp in RFC 3339 UTC. A no-op fetch leaves `fetched` unchanged, and it is `null` when unknown (including when that reflog entry set a different commit than the one read).
+`status` fetches nothing, runs no adopter checks and writes nothing; it is not audited. Each adopter reflects its clone's last fetch: `ref` names the ref read, and `fetched` gives its newest reflog entry's timestamp in RFC 3339 UTC. A no-op fetch leaves `fetched` unchanged, and it is `null` when unknown (including when that reflog entry set a different commit than the one read).
 
 It exits 0 whatever it finds, including unread adopters and canon lint errors; use `--json` and `jq` to choose what to act on.
-
-## Writing Markdown reports
-
-Pass `--report <DIR>` to write one `STD-nn.md` page per standard and one `matrix.md` overview into `<DIR>` from the same reading.
-
-The pages report each standard's lifecycle, subgroups, adopter pins and distances, declines, deviations and contested rules. A rule is contested when waivers in two or more adopters are not copies of one another; a deviation with `from` counts together with the decision it copies as one.
-
-A report directory inside a standard directory is refused with `report_inside_standard`. Report generation is audited in `audit.jsonl`, while a plain status read is not. The owner chooses where to keep and commit snapshots.
 
 ## Pin distances and format 2 reviews
 
@@ -69,7 +59,7 @@ For each adopter pin, `status` computes `current` (the canon's version), `behind
 
 Without a `canon.lock`, pins come from each vendored standard's frontmatter, and an equal version reads `current`.
 
-In format 2, an adopter's `findings` array reports decisions and declarations needing review — including `decline_due` for a decline needing review, `debt_due` for an expired debt, and undeclared profiles (`profile_undeclared`) or retired standards (`standard_retired`). Each finding also prints as a warning on stderr.
+In format 2, an adopter's `findings` array reports decisions and declarations needing review — including `decline_due` for a decline needing review, `debt_due` for an expired debt, and undeclared profiles (`profile_undeclared`) or retired standards (`standard_retired`). Each finding also prints as a warning on stderr. A `citation_scan_incomplete` finding means at least one tracked blob is unavailable locally, so citation coverage may be incomplete; other adopter data remains available, and status does not fetch them.
 
 Date-based debts are checked against today's UTC date, while task-based debts use the ids you pass with `--closed-task <ID>` so `status` stays offline. `principles_distance` reports whether the adopter's active principles are `current` or `behind`.
 
@@ -89,9 +79,11 @@ Because this audit reads local refs as of the canon repository's last fetch and 
 
 Each adopter with `published: false` prints a stderr warning naming the commit and shows `no` in the `PUBLISHED` column. The Orbit plugin's `canon.status` lists these adopters under `unpublished`.
 
+`status --report <DIR>` once wrote pages. 0.2.0 still accepts the flag, ignores it and says so on stderr; the next release refuses it. Build pages from `--json`.
+
 ## Check scripts and baselines
 
-For each adopter it reads, `status` also shows the code the adopter would run and the debt it has recorded, from git objects, without running anything:
+For each adopter it reads, `status` also shows the code the adopter would run and the debt it has recorded, from git objects, without running the adopter's scripts:
 
 - `scripts` lists each file under `checks/` of a standard the adopter pins that differs between its vendored copy and the canon at `--rev`, as `{"path", "change"}`: `added` (the canon has it, the copy does not), `changed` (other bytes) or `removed` (the copy has it, the canon does not). A script can change with no version change, so a pin that reads `current` can still list one. A standard the canon does not hold is not compared.
 - `baseline` lists the total its `canon.baseline` at the ref records for each rule, as `{"rule", "count"}`, sorted by standard ID (shorter IDs first, then lexicographically) and numeric rule number, summed over every path. This order is independent of line order in a valid baseline. An adopter with no `canon.baseline` has an empty list. A file that cannot be read leaves the list empty and gives `baseline_error` the reader's code; the field is absent otherwise.
@@ -115,11 +107,7 @@ Two checks are stricter than `check.sh`: git objects cannot follow links, so a s
 
 `block` reports whether the instruction file (following symlinks inside the repository and reading raw bytes) holds the managed block as the vendored `check.sh` reads it: using that script's markers (current markers, or the umbrella's in older scripts), from the first begin line to the first end line after it. Newer generated scripts also bind those block bytes to the digest embedded in `check.sh`; older scripts check markers only.
 
-## Upkeep cadence and inbox counts
-
-`upkeep` reports `{"every", "changes", "due", "since", "unknown"}`. `since` is the last commit touching `<path>/UPKEEP.md` (deleting it counts as a pass), and `changes` sums each standard's version bumps since then — a standard added since counts its full version, and with no prior commit every version counts.
-
-A pass is `due` once `changes` reaches `[canon.upkeep] every`; without `[canon.upkeep]`, `every` and `due` are `null`. In a shallow clone, history stops at the graft, so `changes` and `due` are `null` and `unknown` is `"shallow_clone"`.
+## Inbox counts
 
 `inbox` reports `{"gap", "miss", "correction", "oldest", "bad", "error"}`: the canon's unresolved items ([Inbox](inbox.md): open and drafted) by kind, the first filed item in `oldest` (`{"id", "kind", "filed"}`, or `null` when none), and isolated bad rows across any canon in `bad`, from the built-in store or configured command.
 
@@ -127,7 +115,7 @@ With the built-in store, a missing store reads as empty and is not created. If t
 
 ## Output, unread reasons and refusal codes
 
-In table and auto modes, `status` prints one row per adopter and pin with columns `ADOPTER`, `STANDARD`, `PINNED`, `CANON`, `DISTANCE`, `INTEGRITY`, `BLOCK` and `PUBLISHED`. The notice on stderr summarizes the commit, lint counts, adopters read and unread, upkeep status and unresolved inbox items.
+In table and auto modes, `status` prints one row per adopter and pin with columns `ADOPTER`, `STANDARD`, `PINNED`, `CANON`, `DISTANCE`, `INTEGRITY`, `BLOCK` and `PUBLISHED`. The notice on stderr summarizes the commit, lint counts, adopters read and unread, and unresolved inbox items.
 
 With `--json`, the top-level object contains:
 
@@ -138,7 +126,6 @@ With `--json`, the top-level object contains:
 | `lint` | `{"ok", "error_count", "warning_count"}`; run `canon lint --rev` to list problems |
 | `standards` | Array of `{"id", "version", "tree"}` |
 | `adopters` | Array of adopter objects (fields below) |
-| `upkeep` | `{"every", "changes", "due", "since", "unknown"}` |
 | `inbox` | `{"gap", "miss", "correction", "oldest", "bad", "error"}` |
 
 Each entry in `adopters` contains:
@@ -173,7 +160,7 @@ When `error` is `format_unsupported`, `detail` names the file, the format found 
 
 ### Command refusal codes
 
-`status` fails (non-zero exit) only when the canon itself cannot be read at `--rev` or when `--report` cannot be written; canon lint findings in the standards exit 0 with `lint.ok: false`.
+`status` fails (non-zero exit) only when the canon itself cannot be read at `--rev`; canon lint findings in the standards exit 0 with `lint.ok: false`.
 
 | Code | Cause |
 |---|---|
@@ -181,4 +168,3 @@ When `error` is `format_unsupported`, `detail` names the file, the format found 
 | `config_invalid` | Canon's `canon.toml` at `--rev` is not valid UTF-8 or does not parse |
 | `format_unsupported` | Canon's `canon.toml` at `--rev` declares an unsupported `[canon]` or `[adopt]` format |
 | `rev_unknown`, `rev_invalid` | `--rev` names no commit or is not a valid revision |
-| `report_inside_standard` | `--report <DIR>` resolves inside a standard directory |

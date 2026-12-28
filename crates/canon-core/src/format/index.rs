@@ -3,9 +3,10 @@
 //! that place a rule in a part and forward a retired one, and a table per
 //! principle ([`Facts`]).
 
-use super::{Tree, rule, standard_id, toml_string as quoted};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+
+use super::{Unused, rule, toml_error, toml_string as quoted, toml_value_error};
 
 /// The file a standard holds its index in.
 pub const FILE: &str = "rules.toml";
@@ -109,8 +110,9 @@ pub struct Entry {
     pub partial: bool,
     /// The script under `checks/` that enforces a portable rule.
     pub script: Option<String>,
-    /// The last upkeep pass kept it.
-    pub kept: Option<Kept>,
+    /// No longer used, and left out when the file is written; the release
+    /// after 0.2.0 refuses it.
+    pub kept: Option<Unused>,
 }
 
 /// A rule's state.
@@ -131,7 +133,7 @@ pub enum Origin {
     Incident,
     /// The owner stated it.
     Direction,
-    /// It answers a foresight question.
+    /// It guards against a failure that has not happened here yet.
     Foresight,
     /// Copied from another canon.
     Seeded,
@@ -197,6 +199,18 @@ pub enum Stamp {
     Unknown(Unknown),
 }
 
+impl Stamp {
+    /// The version the stamp records: `Some` for a known stamp, `None` for
+    /// `"unknown"`.
+    #[must_use]
+    pub(crate) fn version(&self) -> Option<u32> {
+        match self {
+            Self::Known(dated) => Some(dated.version),
+            Self::Unknown(_) => None,
+        }
+    }
+}
+
 /// The literal `"unknown"`.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 pub enum Unknown {
@@ -205,35 +219,11 @@ pub enum Unknown {
     Unknown,
 }
 
-/// An upkeep pass's decision to keep a rule.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Kept {
-    /// `YYYY-MM-DD`.
-    pub date: String,
-    /// Why it was kept.
-    pub reason: String,
-}
-
-/// Each standard's parsed index in the tree, keyed by `STD-nn`; an
-/// unparsable file counts as none, as lint reports it.
-pub(crate) fn indexes(tree: &Tree) -> BTreeMap<String, Index> {
-    tree.files
-        .keys()
-        .filter_map(|path| {
-            let (directory, file) = path.split_once('/')?;
-            (file == "rules.toml").then_some(())?;
-            let id = standard_id(directory)?;
-            let parsed = parse(&tree.text(path)?).ok()?;
-            Some((id, parsed))
-        })
-        .collect()
-}
-
 /// Whether `name` is a check script's file name, `<name>.sh` or `<name>.py`.
 #[must_use]
 pub fn is_script_name(name: &str) -> bool {
     !name.contains('/')
+        && !name.chars().any(char::is_control)
         && SCRIPT_EXTENSIONS.iter().any(|extension| {
             name.strip_suffix(extension)
                 .is_some_and(|stem| stem.len() > 1 && stem.ends_with('.'))
@@ -247,23 +237,27 @@ pub fn is_script_path(path: &str) -> bool {
     path.strip_prefix("checks/").is_some_and(is_script_name)
 }
 
+/// Whether the script at `path`, relative to a standard's directory, has a
+/// name that starts with a dot. Format 1's `check.sh` finds scripts by a shell
+/// glob, which skips it; format 2's lists each script by path and runs it.
+pub(crate) fn is_hidden_script(path: &str) -> bool {
+    path.starts_with("checks/.")
+}
+
 /// Parse `rules.toml`.
 ///
 /// # Errors
 ///
 /// A one-line reason when the file is not TOML, a table is not named `Rn`,
-/// or a table breaks the shape above.
+/// a table breaks the shape above, or a value a command prints (`merged_into`,
+/// `script` or a `refs` entry) holds a control character.
 pub fn parse(text: &str) -> Result<Index, String> {
-    let raw: BTreeMap<String, Entry> = toml::from_str(text).map_err(|err| {
-        err.to_string()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    })?;
+    let raw: BTreeMap<String, Entry> = toml::from_str(text).map_err(|err| toml_error(text, err))?;
     let mut index = Index::new();
     for (key, entry) in raw {
         let number = rule::parse_rule_number(&key)
             .ok_or_else(|| format!("table [{key}] is not a rule number such as [R1]"))?;
+        entry_text(&key, &entry)?;
         index.insert(number, entry);
     }
     Ok(index)
@@ -275,10 +269,11 @@ pub fn parse(text: &str) -> Result<Index, String> {
 /// # Errors
 ///
 /// A one-line reason when the file is not TOML, a table is not named `Rn`
-/// or `Pn`, or a table breaks its shape.
+/// or `Pn`, a table breaks its shape, or a value a command prints holds a
+/// control character: `merged_into`, `script`, `refs`, `relocated`, a name in
+/// `realizes`, `moved_to`, `moved_from` or `split_from`, or a `refines` entry.
 pub fn parse_facts(text: &str) -> Result<Facts, String> {
-    let one_line = |message: String| message.split_whitespace().collect::<Vec<_>>().join(" ");
-    let raw: toml::Table = toml::from_str(text).map_err(|err| one_line(err.to_string()))?;
+    let raw: toml::Table = toml::from_str(text).map_err(|err| toml_error(text, err))?;
     let mut facts = Facts::default();
     for (key, value) in raw {
         let toml::Value::Table(mut table) = value else {
@@ -293,16 +288,22 @@ pub fn parse_facts(text: &str) -> Result<Facts, String> {
             }
             let entry: Entry = toml::Value::Table(table)
                 .try_into()
-                .map_err(|err: toml::de::Error| one_line(format!("[{key}]: {err}")))?;
+                .map_err(|err: toml::de::Error| format!("[{key}]: {}", toml_value_error(err)))?;
             let reach: Reach = toml::Value::Table(reach)
                 .try_into()
-                .map_err(|err: toml::de::Error| one_line(format!("[{key}]: {err}")))?;
+                .map_err(|err: toml::de::Error| format!("[{key}]: {}", toml_value_error(err)))?;
+            entry_text(&key, &entry)?;
+            reach_text(&key, &reach)?;
             facts.rules.insert(number, entry);
             facts.reach.insert(number, reach);
         } else if let Some(number) = rule::parse_principle_number(&key) {
             let entry: PrincipleEntry = toml::Value::Table(table)
                 .try_into()
-                .map_err(|err: toml::de::Error| one_line(format!("[{key}]: {err}")))?;
+                .map_err(|err: toml::de::Error| format!("[{key}]: {}", toml_value_error(err)))?;
+            entry
+                .refines
+                .iter()
+                .try_for_each(|target| refuse_control(&key, "refines", target))?;
             facts.principles.insert(number, entry);
         } else {
             return Err(format!(
@@ -311,6 +312,55 @@ pub fn parse_facts(text: &str) -> Result<Facts, String> {
         }
     }
     Ok(facts)
+}
+
+/// Refuse the free text of a rule's [`Entry`] that a command prints:
+/// `merged_into`, `script` and each of `refs`. Lint's messages print
+/// `merged_into` and `script` as they are, so a control character would reach
+/// the terminal, and print each `refs` entry with `{:?}`, which escapes it.
+fn entry_text(key: &str, entry: &Entry) -> Result<(), String> {
+    if let Some(target) = &entry.merged_into {
+        refuse_control(key, "merged_into", target)?;
+    }
+    if let Some(script) = &entry.script {
+        refuse_control(key, "script", script)?;
+    }
+    entry
+        .refs
+        .iter()
+        .try_for_each(|reference| refuse_control(key, "refs", reference))
+}
+
+/// Refuse the format 2 values of a rule's [`Reach`] that a command prints:
+/// `relocated`, which sync prints and writes into `canon.lock` for resolve to
+/// print, and each name in `realizes`, `moved_to`, `moved_from` and
+/// `split_from`, which lint's messages print.
+fn reach_text(key: &str, reach: &Reach) -> Result<(), String> {
+    if let Some(relocated) = &reach.relocated {
+        refuse_control(key, "relocated", relocated)?;
+    }
+    for (field, names) in [
+        ("realizes", &reach.realizes),
+        ("moved_to", &reach.moved_to),
+        ("moved_from", &reach.moved_from),
+        ("split_from", &reach.split_from),
+    ] {
+        names
+            .iter()
+            .try_for_each(|name| refuse_control(key, field, name))?;
+    }
+    Ok(())
+}
+
+/// Refuse `value` when it holds a control character: the reason names the
+/// table's key and field, and the value as `{:?}` shows it.
+fn refuse_control(key: &str, field: &str, value: &str) -> Result<(), String> {
+    if value.chars().any(char::is_control) {
+        return Err(format!(
+            "[{key}]: {field} {value:?} holds a control character"
+        ));
+    }
+    Ok(())
 }
 
 /// The text of `rules.toml` for `index`: one table per rule, the rules in
@@ -459,16 +509,6 @@ fn table(number: u32, entry: &Entry) -> String {
     }
     if let Some(script) = &entry.script {
         line("script", quoted(script));
-    }
-    if let Some(kept) = &entry.kept {
-        line(
-            "kept",
-            format!(
-                "{{ date = {}, reason = {} }}",
-                quoted(&kept.date),
-                quoted(&kept.reason)
-            ),
-        );
     }
     out
 }

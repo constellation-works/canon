@@ -4,7 +4,7 @@ summary: "The canon-store library as it is: the data directory, the SQLite datab
 reader: "Someone adding a persisted record, schema migration or store query in canon-store"
 question: "What does canon-store own, how are its driver, repositories and contracts separated, and how do reads and writes stay safe?"
 created_date: 2026-11-25
-updated_date: 2026-12-10
+updated_date: 2026-12-24
 ---
 
 # canon-store
@@ -13,12 +13,13 @@ The `canon-store` library owns the SQLite database, its append-only schema migra
 
 The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](../../ARCHITECTURE.md#crates) apply here, and the crate's module tree is [below](#canon-store-library). For design intent, see the [feature board](../design/FEATURES.md).
 
-The store holds two records: the inbox item (schema step 1) and the row of `canon setup`'s installation receipt (schema step 2). The template's example `note` record was removed before release.
+The store holds two records: the inbox item (schema step 1) and the row of `canon setup`'s installation receipt (schema step 2) with pending decisions (step 3). The template's example `note` record was removed before release.
 
 ## What it owns
 
 - The data directory's database file (`store.db`), its owner-only permission checks, and named advisory locks (`try_hold`).
 - The deployment's host configuration file (`<root>/config.toml`), read-only with owner-only checks.
+- Private truncated subprocess diagnostics (`<root>/diagnostics/`), created owner-only (`0700`/`0600`) with bounded retention (20 recorded files, verified by SHA-256 in `<root>/.diagnostics.manifest` before removal, with concurrent edits kept) under `<root>/.diagnostics.lock`.
 - The schema: one module per table and the single append-only `MIGRATIONS` list.
 - One private repository per record holding its SQL queries and row mappings.
 - The record shapes (`contract`) and the invariants each type enforces on itself.
@@ -28,7 +29,9 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 
 | Module | Role |
 |---|---|
-| [store.rs](../../crates/canon-store/src/store.rs) | `Store::open`, `read` (strict snapshot), `read_before_write` (ordinary snapshot), `write` (one transaction), `try_hold` (`Hold`), `host_config`, and `host_config_path` |
+| [store.rs](../../crates/canon-store/src/store.rs) | `Store::open`, `read` (strict snapshot), `read_before_write` (ordinary snapshot), `write` (one transaction), `try_hold` (`Hold`), `host_config`, `host_config_path`, and `save_diagnostic` |
+| [diagnostic.rs](../../crates/canon-store/src/diagnostic.rs) | Private owner-only durable storage for truncated subprocess diagnostics (`DIAGNOSTICS_DIR`, `DIAGNOSTIC_RETENTION`) |
+| [prune.rs](../../crates/canon-store/src/prune.rs) | Removes one recorded file only while it holds what canon wrote: renames it aside, verifies it there, then unlinks it or puts it back; the crate's one `std::fs` module |
 | [driver/sqlite/](../../crates/canon-store/src/driver/sqlite/) | Database file name (`store.db`), `open()`, immutable damage probe (`damage.rs`), and `schema/` with `MIGRATIONS` |
 | [repository/](../../crates/canon-store/src/repository/) | Private module holding `Snapshot`, `Tx`, and one repository per record (`inbox`, `setup`), re-exported from the crate root |
 | [contract/](../../crates/canon-store/src/contract/) | Validated persisted record shapes (`inbox`, `setup`) and JSON wire shape (`wire`) |
@@ -37,7 +40,7 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 
 ## Dependencies
 
-`canon-store` depends on the kit's `cw-base`, `cw-fs` (every file operation), and `cw-sqlite` (the database, with `rusqlite` named only through `cw_sqlite::rusqlite`). It holds no app rules; see [ARCHITECTURE.md](../../ARCHITECTURE.md#crates) for the full allowed and banned lists.
+`canon-store` depends on the kit's `cw-base`, `cw-fs` (every file operation but the renames, links and held reads of `prune.rs`), and `cw-sqlite` (the database, with `rusqlite` named only through `cw_sqlite::rusqlite`). It holds no app rules; see [ARCHITECTURE.md](../../ARCHITECTURE.md#crates) for the full allowed and banned lists.
 
 ## Entry points
 
@@ -49,14 +52,17 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 | `store.write(\|tx\| …)` | Creates the directory/database if needed, runs `IMMEDIATE` transaction `tx`, and commits or rolls back |
 | `store.try_hold(name)` | Acquires a non-blocking exclusive advisory lock (`<root>/<name>.lock`), released when `Hold` drops |
 | `store.host_config()` | Reads `<root>/config.toml` (up to 64 KiB, owner-only) without creating anything |
+| `store.save_diagnostic(source, bytes)` | Saves a redacted diagnostic capture as `0600` inside verified `0700` `<root>/diagnostics/` under `<root>/.diagnostics.lock` records it in `<root>/.diagnostics.manifest`, and prunes older recorded files past 20 whose contents still match; returns the path and any retention problems (`SavedDiagnostic`) |
 | `snapshot.<record>()` / `tx.<record>()` | The only way callers reach a record's repository (`inbox()`, `setup()`) |
 | `test_support::{execute, checkpoint}` | Raw SQL and WAL checkpoint behind the `test-support` feature for tests |
 
 ## `canon-store` (library)
 
 ```
-lib.rs               Exports store types; imports contract, driver, error, repository and store.
-store.rs             Opens the store and coordinates reads and writes; imports driver, error and repository.
+lib.rs               Exports store types; imports contract, diagnostic, driver, error, prune, repository and store.
+store.rs             Opens store and coordinates I/O; imports diagnostic, driver, error and repository.
+diagnostic.rs        Saves private diagnostic files with bounded retention; imports error and prune.
+prune.rs             Removes a recorded file only while it holds what canon wrote; imports no sibling modules.
 driver/              Sets up each storage mechanism; imports no sibling modules.
   mod.rs             one module per storage mechanism
   sqlite/mod.rs      the database: STORE_FILE (store.db), open() -> cw_sqlite::Db; no record query, no schema statement
@@ -65,16 +71,17 @@ driver/              Sets up each storage mechanism; imports no sibling modules.
     mod.rs           MIGRATIONS: the one append-only ordered list of every table's steps, each named
     inbox.rs         CREATE_INBOX (step 1): the inbox table
     setup.rs         CREATE_SETUP (step 2): the setup receipt, one row per installed file
+    pending.rs       CREATE_PENDING (step 3): unpublished provider decisions
 repository/          Holds record queries and row mappings; imports contract and error.
   mod.rs             Snapshot (one reader; path(), format(), inbox(), setup()), Tx (one write transaction; inbox(), setup())
   inbox.rs           Inbox (all, get), InboxMut (get, last_row, put): each row an Item or the BadRecord it is isolated as
-  setup.rs           Setup (all), SetupMut (replace one provider's rows under one root)
+  setup.rs           Setup (pending decisions and installed rows), SetupMut (decide and replace)
   tests/             mod.rs and inbox.rs: round trip, an empty store, a bad row beside valid ones
 contract/            Defines persisted record shapes; imports no sibling modules.
   mod.rs             re-exports the inbox and setup shapes
   inbox.rs           Item, ItemId, Kind, RuleRef, Pin, Cite, State, StateName, StdId, Said, Draft, Text, Line, InboxError
-  setup.rs           Installed: one file setup wrote, with its provider, root, digest and version
-  wire.rs            WireItem: an item as JSON, the shape inbox show prints and a command backend speaks
+  setup.rs           Installed and PendingSetup: receipt rows and unpublished decisions
+  wire.rs            WireItem: an item as JSON, the shape inbox show prints and a command backend speaks; item_time: an item's time as RFC 3339 UTC text; parse_item_time: an item's time read from RFC 3339 and converted to UTC, refused outside UTC years 0 to 9999
   tests/             mod.rs and inbox.rs: the parsers and the state's outcome rule
 error.rs             Defines store errors and bad-record reports; imports contract.
 test_support.rs      Provides raw SQL for tests behind a feature; imports driver, error and store.
@@ -86,7 +93,7 @@ A driver sets up one storage mechanism and returns its handle; a repository is o
 
 `driver/sqlite/schema/` holds one module per table exporting named steps, while `schema/mod.rs` holds the single append-only `MIGRATIONS` list in order. A later step for an earlier table goes at the end of `MIGRATIONS`; per-table lists are never concatenated, so no shipped step is ever renumbered (STD-03 R23).
 
-A step touching two tables lives in the file of the table it creates or alters, with `schema/mod.rs` setting its order. Schema-changing statements appear only under `driver/sqlite/schema/`.
+A step touching two tables lives in the file of the table it creates or alters, with `schema/mod.rs` setting its order. In production code, schema-changing statements appear only under `driver/sqlite/schema/`; tests run their own raw SQL to change the schema.
 
 Each record has one repository (`repository/<record>.rs`), never one per command, holding its SQL and row-to-contract mapping over the reader from `Store::read` or the transaction from `Store::write`. There is no file-system driver and no audit repository; `cw-app` owns the audit log.
 

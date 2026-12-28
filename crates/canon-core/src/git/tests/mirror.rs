@@ -1,7 +1,12 @@
-use crate::git::mirror::{Fetched, Mirror, key};
+//! STD-04 R23: Only direct calls exercise publication guards independently of mirror lookup.
+
 use cw_testkit::TempRoot;
 use std::ffi::OsString;
 use std::path::PathBuf;
+
+use crate::git::Repository;
+use crate::git::mirror;
+use crate::git::mirror::{Fetched, Mirror, key};
 
 /// The system's program directories, where the test finds `git`.
 const SEARCH_PATH: &str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";
@@ -100,7 +105,7 @@ fn withdrawal_preserves_a_peer_published_after_rename() {
             crate::worktree::fail_dir_removal_when(Some(is_public_key));
         }
         crate::worktree::install_after_dir_rename(Some(hook));
-        let err = mirror.fetch().unwrap_err();
+        let err = mirror.fetch(time::OffsetDateTime::UNIX_EPOCH).unwrap_err();
         let text = err.to_string();
         assert!(text.contains("final mirror key remains occupied"), "{text}");
         assert!(
@@ -135,7 +140,7 @@ fn withdrawal_omits_a_peer_marker_whose_state_cannot_be_verified() {
     let _clear_rename = ClearRename;
     crate::worktree::fail_sync_at(Some(2));
     crate::worktree::install_after_dir_rename(Some(publish_peer_with_unverifiable_marker));
-    let err = mirror.fetch().unwrap_err();
+    let err = mirror.fetch(time::OffsetDateTime::UNIX_EPOCH).unwrap_err();
     crate::worktree::fail_sync_at(None);
     crate::worktree::install_after_dir_rename(None);
 
@@ -239,14 +244,22 @@ fn only_https_ssh_and_git_urls_are_fetched() {
 }
 
 #[test]
-fn published_refuses_a_remote_helper_before_git_runs() {
-    let repository = crate::git::Repository::new(PathBuf::from("/c"), None);
+fn published_refuses_unsafe_urls_before_git_runs() {
+    let repository = Repository::new(PathBuf::from("/c"), None);
     for url in [
         "fd::17",
         "ext::sh -c touch /tmp/x",
         "helper::ssh://host/canon",
+        "-option",
+        "https://host/\nrepo",
+        "https://user@host/repo",
+        "ssh://user:password@host/repo",
+        "git://user:password@host/repo",
+        "ssh://user%3Apassword@host/repo",
+        "user:password@host:repo",
+        "user:password%40host:repo",
     ] {
-        let refused = crate::git::mirror::published(&repository, url, "0", Vec::new());
+        let refused = mirror::published(&repository, url, "0", Vec::new());
         assert_eq!(
             refused.map_err(|err| err.code()),
             Err("canon_url_invalid"),
@@ -316,7 +329,7 @@ fn a_first_fetch_whose_parent_sync_fails_after_the_rename_leaves_no_mirror() {
     // after the rename fails, after the marker's directory sync.
     let _clear = ClearSync;
     crate::worktree::fail_sync_at(Some(2));
-    let err = mirror.fetch().unwrap_err();
+    let err = mirror.fetch(time::OffsetDateTime::UNIX_EPOCH).unwrap_err();
     crate::worktree::fail_sync_at(None);
 
     let text = err.to_string();
@@ -331,7 +344,10 @@ fn a_first_fetch_whose_parent_sync_fails_after_the_rename_leaves_no_mirror() {
     assert!(left.is_empty(), "left behind: {left:?}");
 
     // A retry clones again, and the reported outcome now matches the state.
-    assert_eq!(mirror.fetch().unwrap(), Fetched::Cloned);
+    assert_eq!(
+        mirror.fetch(time::OffsetDateTime::UNIX_EPOCH).unwrap(),
+        Fetched::Cloned
+    );
     assert!(mirror.exists());
 }
 
@@ -356,7 +372,7 @@ fn a_failed_withdrawal_after_a_failed_parent_sync_reports_where_the_mirror_remai
     let _unremovable = ClearRemoval;
     crate::worktree::fail_sync_at(Some(2));
     crate::worktree::fail_dir_removal_when(Some(is_staging));
-    let err = mirror.fetch().unwrap_err();
+    let err = mirror.fetch(time::OffsetDateTime::UNIX_EPOCH).unwrap_err();
     crate::worktree::fail_sync_at(None);
     crate::worktree::fail_dir_removal_when(None);
 
@@ -396,6 +412,9 @@ fn a_failed_withdrawal_after_a_failed_parent_sync_reports_where_the_mirror_remai
     // adopts it nor passes it off as a fresh clone.
     assert!(!mirror.exists(), "an unsettled mirror reads as fetched");
     assert!(!mirror.path().exists(), "{text}");
-    assert!(mirror.fetch().is_ok(), "a retry clones beside the leftover");
+    assert!(
+        mirror.fetch(time::OffsetDateTime::UNIX_EPOCH).is_ok(),
+        "a retry clones beside the leftover"
+    );
     assert!(mirror.exists());
 }

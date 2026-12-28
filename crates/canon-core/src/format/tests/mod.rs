@@ -5,7 +5,7 @@ mod baseline;
 mod cite;
 mod config;
 mod format;
-mod ledger;
+mod index;
 mod listing;
 mod principle;
 mod retire;

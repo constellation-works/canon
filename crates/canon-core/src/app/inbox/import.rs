@@ -7,19 +7,21 @@
 //! its source (`scribe:<entry id>`) is not filed again, only noted or
 //! queued, so a run that stopped between the two never files an entry twice.
 
-use super::backend::Inbox;
-use super::file::{canon_of, filed};
-use super::relay::{Relay, RelayError};
-use super::scribe::{self, Listing};
-use super::{Deferred, Error, Filed, Imported, Linked, Outcome, Skipped, Unnoted};
-use crate::composition::Ctx;
-use crate::script::{CALL_VARS, Call, CallError, Why};
-use crate::worktree::Error as WorktreeError;
 use canon_store::contract::ItemId;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use super::backend::{Access, Inbox};
+use super::file::{canon_of, filed};
+use super::relay::{Relay, RelayError};
+use super::scribe::{self, Listing};
+use super::{Deferred, Error, Filed, Imported, Linked, Outcome, Skipped, Unnoted};
+use crate::composition::Ctx;
+use crate::redact::Redactor;
+use crate::script::{CALL_VARS, Call, CallError, DiagnosticSource, Diagnostics, Why};
+use crate::worktree::Error as WorktreeError;
 
 /// How long one scribe call may run.
 const SCRIBE_DEADLINE: Duration = Duration::from_secs(60);
@@ -98,7 +100,7 @@ fn file_entries(
     listing: &Listing,
     note: impl Fn(&str) -> Result<(), Unnoted>,
 ) -> Result<Outcome, Error> {
-    let inbox = Inbox::open(ctx.state())?;
+    let inbox = Inbox::open(ctx.state(), Access::Write)?;
     let mut known = sources(&inbox)?;
     let mut imported = Imported {
         canon,
@@ -191,8 +193,14 @@ fn call(ctx: &Ctx<'_>, program: &str, root: Option<&Path>) -> Result<Call, Error
             "the scribe program is empty: name it, or leave the default",
         )));
     }
-    let vars = ctx.state().vars(CALL_VARS.into_iter().chain([SCRIBE_ROOT]));
-    let call = Call::new(vec![program.to_owned()], SCRIBE_DEADLINE, vars)
+    let state = ctx.state();
+    let vars = state.vars(CALL_VARS.into_iter().chain([SCRIBE_ROOT]));
+    let diagnostics = Diagnostics::new(
+        DiagnosticSource::Scribe,
+        state.store().clone(),
+        Redactor::from_env(state.env()),
+    );
+    let call = Call::new(vec![program.to_owned()], SCRIBE_DEADLINE, vars, diagnostics)
         .ok_or_else(|| Error::Invalid(String::from("the scribe program is empty")))?;
     Ok(match root {
         Some(root) => {

@@ -4,6 +4,7 @@
     "commit": "<commit>",
     "url": "https://example.invalid/canon"
   },
+  "declaration": [],
   "exit": 0,
   "lines": [
     "canon check: OK (docs/standards intact, block present, checks clean)"

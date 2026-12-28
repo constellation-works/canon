@@ -3,19 +3,20 @@
 //! `Command`, calls `app::status::exec`, and turns the `Outcome` into a
 //! payload (STD-02 R2).
 
-use crate::output::{
-    LintPayload, Output, PATHS_SHOWN, Payload, StatusAdopter, StatusBaseline, StatusInbox,
-    StatusIntegrity, StatusLint, StatusOldest, StatusPayload, StatusPin, StatusScript,
-    StatusStandard, StatusUpkeep,
-};
 use canon_core::app::inbox::{Unresolved, timestamp};
-use canon_core::app::status::{self, Adopter, Outcome, Reading, Upkeep};
+use canon_core::app::status::{self, Adopter, Outcome, Reading};
 use canon_core::format::vendor::integrity::State;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use crate::output::{
+    LintPayload, Output, PATHS_SHOWN, Payload, StatusAdopter, StatusBaseline, StatusInbox,
+    StatusIntegrity, StatusLint, StatusOldest, StatusPayload, StatusPin, StatusScript,
+    StatusStandard,
+};
 
 pub(super) const STATUS_EXAMPLES: &str = "\
 Examples:
@@ -27,9 +28,8 @@ It reads the canon at one commit, and each [[canon.adopter]] from its clone
 <clones>/<name> at origin/<branch>, from git objects: nothing is fetched
 or run. For each adopter it names the check scripts of its pinned
 standards that differ from the canon's, and the total its canon.baseline
-records per rule. --report writes pages to the named directory. An
-adopter with no clone or ref is listed as unread, with the reason. Exits
-0 whatever is out of step.";
+records per rule. An adopter with no clone or ref is listed as unread, with
+the reason. Exits 0 whatever is out of step.";
 
 /// Arguments to `status`, and the `status` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
@@ -38,32 +38,24 @@ adopter with no clone or ref is listed as unread, with the reason. Exits
 pub(crate) struct StatusArgs {
     /// The canon repository's root
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-    /// Read the canon at this commit: a branch, a tag or a commit id
-    /// [default: HEAD]
+    /// Read the canon at this branch, tag or commit id [default: HEAD]
     #[arg(long, value_name = "REV")]
     #[serde(default)]
     pub(crate) rev: Option<String>,
-    /// The directory holding the adopters' clones, each at <DIR>/<name>
-    /// [default: none; every adopter is unread]
+    /// Adopters' clones, each at <DIR>/<name> [default: none; no adopter read]
     #[arg(long, value_name = "DIR")]
     #[serde(default)]
     pub(crate) clones: Option<PathBuf>,
-    /// Task ids confirmed closed by the caller, for reviewing debts [default: none]
+    /// A task id confirmed closed, for debt checks; repeatable [default: none]
     #[arg(long = "closed-task", value_name = "ID")]
     #[serde(default)]
     pub(crate) closed_tasks: Vec<String>,
-    /// Write standard pages and an adopter matrix to this directory
-    /// [default: none, no files are written]
+    /// No longer used and ignored; the next release refuses it [default: none]
     #[arg(long, value_name = "DIR")]
     #[serde(default)]
     pub(crate) report: Option<PathBuf>,
-}
-
-/// The default directory: the one the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `status` through the `status` app against `runtime` for `origin`,
@@ -74,12 +66,16 @@ pub(super) fn run<R>(
     origin: &Origin,
     finish: impl FnOnce(Result<Output, Error>) -> R,
 ) -> (R, Option<AuditWarning>) {
+    if args.report.is_some() {
+        tracing::warn!(
+            "--report is no longer used and is ignored: status writes no pages, so build them from --json; the next release refuses it"
+        );
+    }
     let command = status::Command::Read {
         dir: args.dir,
         rev: args.rev,
         clones: args.clones,
         closed_tasks: args.closed_tasks.into_iter().collect(),
-        report: args.report,
     };
     let (outcome, audit) = status::exec(runtime, origin, command).into_parts();
     let rendered = finish(outcome.map(output));
@@ -87,7 +83,7 @@ pub(super) fn run<R>(
 }
 
 /// The app's outcome as the payload every output mode renders, with one
-/// notice: the commit, the lint, the adopters read and the upkeep.
+/// notice: the commit, the lint, the adopters read and the inbox.
 fn output(outcome: Outcome) -> Output {
     match outcome {
         Outcome::Read {
@@ -96,7 +92,6 @@ fn output(outcome: Outcome) -> Output {
             report,
             standards,
             adopters,
-            upkeep,
             inbox,
         } => {
             let dir = dir.display().to_string();
@@ -143,10 +138,9 @@ fn output(outcome: Outcome) -> Output {
                 .ok()
                 .and_then(|unresolved| super::inbox::shadowed_warning(unresolved.shadowed));
             let notice = format!(
-                "{dir} at {commit}: {}; {read} adopter(s) read, {} unread; {}; {}{}",
+                "{dir} at {commit}: {}; {read} adopter(s) read, {} unread; {}{}",
                 linted_phrase(&lint),
                 adopters.len() - read,
-                upkeep_phrase(&upkeep),
                 inbox_phrase(&inbox),
                 if read == 0 {
                     ""
@@ -167,13 +161,6 @@ fn output(outcome: Outcome) -> Output {
                     })
                     .collect(),
                 adopters,
-                upkeep: StatusUpkeep {
-                    every: upkeep.every,
-                    changes: upkeep.changes,
-                    due: upkeep.due(),
-                    since: upkeep.since,
-                    unknown: upkeep.unknown,
-                },
                 inbox: status_inbox(inbox),
             };
             let mut output = Output::new(Payload::Status(payload));
@@ -352,19 +339,6 @@ fn linted_phrase(lint: &StatusLint) -> String {
             "lint {} error(s), {} warning(s)",
             lint.error_count, lint.warning_count
         )
-    }
-}
-
-/// The upkeep as the notice says it.
-fn upkeep_phrase(upkeep: &Upkeep) -> String {
-    let Some(changes) = upkeep.changes else {
-        let why = upkeep.unknown.unwrap_or("not counted");
-        return format!("upkeep unknown ({why})");
-    };
-    match upkeep.every {
-        Some(every) if changes >= every => format!("upkeep due ({changes}/{every})"),
-        Some(every) => format!("upkeep not due ({changes}/{every})"),
-        None => format!("upkeep not configured ({changes} change(s))"),
     }
 }
 

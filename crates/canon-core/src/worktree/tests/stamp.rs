@@ -1,13 +1,16 @@
 //! A stamp changes with every write, creation or removal at or beneath its
 //! paths, ABA included, and stays equal when nothing was written.
+//!
+//! STD-04 R23: ABA rewrites and entry changes between two stamps are invisible via CLI.
 
 #![expect(
     clippy::disallowed_methods,
     reason = "a test sets up fixture files; production code may not"
 )]
 
-use crate::worktree::{Mode, Worktree};
 use cw_testkit::TempRoot;
+
+use crate::worktree::{Mode, Worktree};
 
 /// The paths a sync writes in [`fixture`].
 const PATHS: [&str; 3] = ["canon.toml", "docs/standards", "AGENTS.md"];
@@ -21,6 +24,19 @@ fn fixture(temp: &TempRoot) -> Worktree {
     std::fs::write(root.join("AGENTS.md"), "# Agents\n").unwrap();
     std::fs::write(root.join("docs/standards/STD-01/STD-01.md"), "one\n").unwrap();
     Worktree::new(root)
+}
+
+/// Returns once the file system gives a later time than any it gave before.
+/// Some kernels advance file times only every few milliseconds, so two changes
+/// within one step carry the same time.
+fn next_file_time(temp: &TempRoot) {
+    let probe = temp.path().join("probe");
+    let time = || {
+        std::fs::write(&probe, "x").unwrap();
+        std::fs::metadata(&probe).unwrap().modified().unwrap()
+    };
+    let first = time();
+    while time() <= first {}
 }
 
 #[test]
@@ -46,6 +62,7 @@ fn a_captured_stamp_detects_directory_entry_changes() {
     let before = worktree.stamp(&PATHS).unwrap();
     assert_eq!(worktree.changed_since(&before).unwrap(), None);
 
+    next_file_time(&temp);
     let scratch = worktree.root().join("docs/standards/.scratch");
     std::fs::write(&scratch, "x").unwrap();
     std::fs::remove_file(&scratch).unwrap();

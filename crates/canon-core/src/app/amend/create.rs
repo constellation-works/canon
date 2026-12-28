@@ -2,6 +2,9 @@
 //! under the next free id (never a retired one), written whole or not at
 //! all.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
 use super::canon::{self, Canon};
 use super::change::{Change, NewRule, Op, canonical_id};
 use super::edit::budget;
@@ -9,12 +12,10 @@ use super::text::template::{self, Draft, Rule};
 use super::text::{self, check, standard};
 use super::{Amended, Error};
 use crate::composition::Ctx;
-use crate::format::index::{self, Dated, Entry, Index, Stamp, State};
+use crate::format::index::{self, Check, Dated, Entry, Index, Origin, Stamp, State};
 use crate::format::lint::{self, Problem, Severity};
 use crate::format::{FileKind, Tree};
 use crate::worktree::{Error as WorktreeError, FILE_CAP, Mode, TREE_CAP};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 /// The template's directory beneath the standards directory.
 const TEMPLATE: &str = "_template";
@@ -283,11 +284,9 @@ fn entry(rule: &NewRule, today: &str) -> Entry {
         changed: None,
         retired: None,
         merged_into: None,
-        origin: rule
-            .origin
-            .unwrap_or(crate::format::index::Origin::Unrecorded),
+        origin: rule.origin.unwrap_or(Origin::Unrecorded),
         refs: rule.refs.clone().unwrap_or_default(),
-        check: rule.kind.unwrap_or(crate::format::index::Check::Review),
+        check: rule.kind.unwrap_or(Check::Review),
         partial: rule.partial.unwrap_or(false),
         script: rule.script.clone(),
         kept: None,
@@ -322,7 +321,6 @@ pub(super) fn check_lint(
         .into_iter()
         .filter(|problem| problem.standard == id && problem.severity == Severity::Error)
         .collect();
-    problems.extend(canon.broken_answers(&tree, id));
     let main = files.text(&format!("{id}.md")).unwrap_or_default();
     if verbatim.iter().any(|text| !main.contains(text)) {
         problems.push(Problem {

@@ -1,25 +1,27 @@
 //! Regression coverage for `baseline` with absent paths at initial stamp and
 //! ordinary unchanged paths, synchronized deterministically through the
-//! worktree's post-stamp probe: the generation stamp `audit`'s scan takes
+//! worktree's post-stamp probe: the generation stamp `check`'s scan takes
 //! after reading the baseline and again after the scripts ran is where a
 //! test edits the tree.
+//! STD-04 R23: stamp-race interleaving needs the post-stamp probe unavailable via CLI.
 
 #![expect(
     clippy::disallowed_methods,
     reason = "a test sets up fixture repositories and files; production code may not"
 )]
 
-use crate::app::baseline::{self, Command, Outcome};
-use crate::app::sync;
-use crate::format::{baseline as file, config};
-use crate::worktree::{clear_after_stamp, install_after_stamp};
-use crate::{Kind, Origin, Runtime, State, Surface};
 use canon_store::Store;
 use cw_testkit::TempRoot;
 use std::cell::Cell;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+
+use crate::app::baseline::{self, Command, Outcome};
+use crate::app::sync;
+use crate::format::{baseline as file, config};
+use crate::worktree::{clear_after_stamp, install_after_stamp};
+use crate::{Kind, Origin, Runtime, State, Surface};
 
 /// The system's program directories, where the test finds `git`.
 const SEARCH_PATH: &str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";
@@ -108,6 +110,8 @@ fn synced_adopter(temp: &TempRoot) -> (Runtime, PathBuf) {
             root: adopter.clone(),
             to: None,
             canon: Some(canon),
+            mirrors: None,
+            effect: sync::Effect::Write,
         },
     )
     .into_parts()

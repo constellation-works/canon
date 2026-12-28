@@ -15,9 +15,9 @@
 
 mod support;
 
-use support::CommandDeadline;
-
 use std::fs;
+
+use support::CommandDeadline;
 use support::script::copy_script;
 
 #[test]

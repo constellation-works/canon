@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::process::Stdio;
+
 use support::mcp::{CLIENT, Session};
 use support::{ChildGuard, Fixture};
 
@@ -54,12 +55,13 @@ fn every_command_is_a_tool_whose_parameters_are_its_arguments() {
         .into_iter()
         .filter(|(path, cmd)| {
             // A command with subcommands is a tool too when it runs on
-            // its own, as `upkeep` lists a pass's candidates.
-            // `setup` is the one command that is no tool, recorded in
-            // 4_decisions, "The MCP surface"; tool_parity names it.
+            // its own.
+            // `setup` and `completions` are the commands that are no tool,
+            // recorded in 4_decisions, "The MCP surface"; tool_parity names them.
             path != "canon"
                 && path != "canon mcp"
                 && path != "canon setup"
+                && path != "canon completions"
                 && (cmd.get_subcommands().next().is_none()
                     || cmd.is_args_conflicts_with_subcommands_set())
         })
@@ -148,6 +150,48 @@ fn the_usage_table_lists_every_tool_and_its_access() {
 }
 
 #[test]
+fn no_property_description_names_a_flag_the_tool_does_not_take() {
+    // STD-01 R36: an MCP client sees no flag. A description may name a `--flag`
+    // only when the tool takes that flag as a parameter (`--by-rule` is
+    // `by_rule`). `amend`'s `item` once named `--input`, which the tool skips,
+    // so its schema pointed clients at a parameter the tool does not have.
+    let fx = Fixture::new();
+    let mut session = Session::start(&fx);
+    let tools = session.tools();
+    session.close();
+    for tool in tools.as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        let properties = tool["inputSchema"]["properties"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        for (property, schema) in &properties {
+            let description = schema["description"].as_str().unwrap_or_default();
+            for flag in named_flags(description) {
+                assert!(
+                    properties.contains_key(flag.replace('-', "_").as_str()),
+                    "{name}'s `{property}` names --{flag}, which the tool does not take: \
+                     {description}"
+                );
+            }
+        }
+    }
+}
+
+/// The `--flag` names written in `text`, without their dashes.
+fn named_flags(text: &str) -> Vec<String> {
+    text.split("--")
+        .skip(1)
+        .map(|rest| {
+            rest.chars()
+                .take_while(|character| character.is_ascii_lowercase() || *character == '-')
+                .collect::<String>()
+        })
+        .filter(|flag| !flag.is_empty())
+        .collect()
+}
+
+#[test]
 fn a_call_the_server_cannot_route_runs_nothing() {
     let fx = Fixture::new();
     let mut session = Session::start(&fx);
@@ -199,11 +243,21 @@ fn structured(result: &Value) -> Value {
 }
 
 #[test]
-fn lint_returns_a_failing_report_as_its_result_not_a_tool_error() {
+fn lint_reports_match_the_command_line() {
     // STD-01 R6, R10: the tool returns what `--json` prints; only the command
     // line exits 1 on a lint error.
     let fx = Fixture::new();
     let dir = fx.canon("canon");
+    let dir_arg = dir.to_str().unwrap();
+    let mut session = Session::start(&fx);
+    let result = session.call("lint", &json!({"dir": dir_arg}));
+    let cli = fx.run(&["lint", dir_arg, "--json"]);
+    assert_eq!(cli.status.code(), Some(0));
+    let printed: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    assert_eq!(structured(&result), printed);
+    assert_eq!(printed["ok"], json!(true));
+    session.close();
+
     std::fs::remove_file(dir.join("standards/STD-01-todo-comments/why.md")).unwrap();
     let dir_arg = dir.to_str().unwrap();
     let mut session = Session::start(&fx);
@@ -237,30 +291,6 @@ fn init_through_the_tool_writes_what_the_command_line_writes() {
     assert_eq!(tool["path"], printed["path"]);
     assert!(by_tool.join("canon.toml").is_file());
     assert!(by_tool.join("docs/standards/_template/STD-nn.md").is_file());
-}
-
-#[test]
-fn migrate_through_the_tool_writes_what_the_command_line_writes() {
-    // STD-01 R6, R10: the tool returns what `--json` prints.
-    let fx = Fixture::new();
-    let by_tool = fx.legacy("by-tool");
-    let by_cli = fx.legacy("by-cli");
-    let mut session = Session::start(&fx);
-    let result = session.call(
-        "migrate",
-        &json!({"name": "example", "dir": by_tool.to_str().unwrap()}),
-    );
-    let tool = structured(&result);
-    session.close();
-    let cli = fx.run(&["migrate", "example", by_cli.to_str().unwrap(), "--json"]);
-    assert_eq!(cli.status.code(), Some(0), "{}", support::text(&cli.stderr));
-    let printed: Value = serde_json::from_slice(&cli.stdout).unwrap();
-    assert_eq!(tool["standards"], printed["standards"]);
-    assert_eq!(tool["files"], printed["files"]);
-    assert_eq!(
-        std::fs::read(by_tool.join("docs/standards/STD-01-todo-comments/rules.toml")).unwrap(),
-        std::fs::read(by_cli.join("docs/standards/STD-01-todo-comments/rules.toml")).unwrap()
-    );
 }
 
 #[test]
@@ -355,6 +385,15 @@ fn valid_adopt_call_keeps_its_result_shape() {
     let fx = Fixture::new();
     let dir = fx.elsewhere("adopter");
     std::fs::create_dir_all(&dir).unwrap();
+    let canon = fx.canon("canon");
+    support::copy_dir(
+        &canon.join("standards/STD-01-todo-comments"),
+        &canon.join("standards/STD-03-copy"),
+    );
+    fx.git(&canon, &["init", "-q", "-b", "main"]);
+    fx.git(&canon, &["add", "-A"]);
+    fx.git(&canon, &["commit", "-q", "-m", "canon v1"]);
+    fx.serve("https://example.invalid/canon", &canon);
     std::fs::write(
         dir.join("canon.toml"),
         "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n",
@@ -373,9 +412,31 @@ fn valid_adopt_call_keeps_its_result_shape() {
             "root": dir.to_str().unwrap(),
             "change": "add",
             "ids": ["STD-03"],
-            "standards": ["STD-01", "STD-03"]
+            "standards": ["STD-01", "STD-03"],
+            "checked": true,
+            "fetched_from": "https://example.invalid/canon"
         })
     );
+    session.close();
+}
+
+#[test]
+fn adopt_rejects_a_list_that_also_changes_the_declaration() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("adopter");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = Session::start(&fx);
+
+    for extra in [json!({"ids": ["STD-01"]}), json!({"remove": true})] {
+        let mut input = extra;
+        input["list"] = json!(true);
+        input["dir"] = json!(dir.to_str().unwrap());
+        let result = session.call("adopt", &input);
+
+        assert_eq!(result["isError"], json!(true), "{result}");
+        assert_eq!(result["structuredContent"]["code"], "usage_error");
+    }
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     session.close();
 }
 
@@ -397,4 +458,62 @@ fn init_refuses_when_its_audit_line_cannot_be_started() {
     // A refusal, never an internal failure.
     assert_eq!(reply["structuredContent"]["kind"], "refused", "{reply}");
     assert!(!dir.join("canon.toml").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn check_tool_returns_declaration_problems_matching_the_command_line() {
+    let fx = Fixture::new();
+    let canon = fx.elsewhere("canon-two");
+    support::copy_dir(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../canon-core/tests/fixture/canon-two"),
+        &canon,
+    );
+    fx.git(&canon, &["init", "-q"]);
+    fx.git(&canon, &["add", "-A"]);
+    fx.git(&canon, &["commit", "-q", "-m", "canon v2"]);
+    fx.serve("https://example.invalid/canon", &canon);
+
+    let dir = fx.elsewhere("adopter-two");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        "\
+[adopt]
+format = 2
+canon = \"https://example.invalid/canon\"
+standards = [\"STD-02\"]
+profile = [\"rust\"]
+
+[[adopt.deviation]]
+rule = \"STD-02@1 §R1\"
+decision = \"docs/decisions/missing.md\"
+kind = \"waiver\"
+",
+    )
+    .unwrap();
+    let canon_arg = canon.to_str().unwrap();
+    let dir_arg = dir.to_str().unwrap();
+    let synced = fx.run(&["sync", "--dir", dir_arg, "--canon", canon_arg]);
+    assert_eq!(
+        synced.status.code(),
+        Some(0),
+        "{}",
+        support::text(&synced.stderr)
+    );
+
+    let cli = fx.run(&["check", "--dir", dir_arg, "--canon", canon_arg, "--json"]);
+    assert_eq!(cli.status.code(), Some(0), "{}", support::text(&cli.stderr));
+    let printed: Value = serde_json::from_slice(&cli.stdout).unwrap();
+
+    let mut session = Session::start(&fx);
+    let result = session.call("check", &json!({"dir": dir_arg, "canon": canon_arg}));
+    session.close();
+
+    assert_eq!(structured(&result), printed);
+    assert_eq!(
+        printed["declaration"][0]["code"],
+        json!("deviation_decision_missing")
+    );
 }

@@ -2,12 +2,12 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-10
+updated_date: 2026-12-27
 status: Accepted
 feature: 0-canon
 type: design
 doc_role: design
-summary: "Approved design, nothing built: the canon format (`canon.toml`, five prose files, a tool-owned `rules.toml`, portable `checks/`), `canon amend` with origin, check kind and merge, vendoring with the adopter's own declaration and a lock, the inbox of gaps, misses and corrections, the upkeep pass, foresight questions, status and health, the agent surface, the Orbit and scribe adapters, and the migration of the constellation canon and plugin."
+summary: "Approved design, nothing built: the canon format (`canon.toml`, five prose files, a tool-owned `rules.toml`, portable `checks/`), `canon amend` with origin, check kind and merge, vendoring with the adopter's own declaration and a lock, the inbox of gaps, misses and corrections, status, the agent surface, the Orbit and scribe adapters, and the migration of the constellation canon and plugin."
 ---
 
 # Design: canon
@@ -25,16 +25,14 @@ today's plugin were read from the umbrella's `.orbit-plugin/` directory at const
  agents apply and check ◄─ adopters sync to a pin ◄─ a new version of a standard
 ```
 
-Every part of the tool serves one step of this loop, or reports on it. Two side passes keep
-the loop honest: **upkeep** removes what the loop no longer uses, and **foresight** covers the
-failures the loop must never be allowed to learn from.
+Every part of the tool serves one step of this loop, or reports on it.
 
 ## 2. The parts
 
 | Layer | What | Needs |
 |---|---|---|
 | Format | The layout of a canon and of an adopter's vendored copy, as a versioned specification | Nothing |
-| Core | The `canon` binary: lint, amend, adopt, sync, check, status, resolve, inbox, upkeep, foresight, health | `git` |
+| Core | The `canon` binary: lint, amend, adopt, sync, check, status, resolve, inbox | `git` |
 | Agent surface | One skill, the managed block in the instruction file, vendored task instructions, an MCP server | An agent harness |
 | Adapters | An Orbit plugin and a scribe import | Orbit, scribe |
 
@@ -63,9 +61,6 @@ retired = [                       # ids never reused; today this is scraped from
 
 [canon.budget]                    # optional, section 8
 "STD-07" = { rules = 48 }
-
-[canon.upkeep]
-every = 20                        # normative changes between upkeep passes, section 8
 
 [[canon.adopter]]                 # who adopts; replaces the umbrella's operations/scripts/repos.tsv for this
 name = "orbit"
@@ -121,8 +116,8 @@ retired = { version = 9, date = "2026-12-04" }
 merged_into = "R12"               # only when a merge retired it
 ```
 
-Why a sixth file and not a stricter grammar for the prose files. The reports in sections 8 and
-10 need, for every rule, when it was added and last changed, where it came from and how it is
+Why a sixth file and not a stricter grammar for the prose files. The tool needs,
+for every rule, when it was added and last changed, where it came from and how it is
 checked. Today the first lives in changelog prose whose form differs from file to file, the
 second in reason prose, and the third in a table cell that reads `review-only` or anything
 else. Making all three parseable means three grammars over files meant for reading, and the
@@ -139,7 +134,7 @@ Origins:
 |---|---|---|
 | `incident` | Something went wrong, or had to be done twice | The task, friction, PR or commit |
 | `direction` | The owner stated it, as a correction or a request | Where the owner said it |
-| `foresight` | It answers a foresight question; no incident yet | The question id |
+| `foresight` | It guards against a failure that has not happened here yet | The question or record that raised it |
 | `seeded` | Copied from another canon when the standard was created | The source canon and commit |
 | `unrecorded` | The rule predates this field | None |
 
@@ -173,7 +168,15 @@ standards. Today's `task-implement.md`, `task-review.md` and `task-pilot.md` mov
 
 Unchanged from today. A standard has one positive integer `version`. A normative change (a
 rule added, removed or changed in meaning) bumps it, once per commit. An editorial change does
-not. A rule number is never reused or renumbered. A retired standard's id is never reused.
+not. A rule number is never reused or renumbered. A retired standard's id is never
+reused, except by the canon's one `renumber` (section 9.6 of the format reference):
+once per canon, a retired number may be given out again to a moved standard. The
+retired entry records `until`, the last version the retired holder carried under that
+number, and the moved standard's version starts above it, so a citation at or below
+`until` still names the retired holder while a citation above it names the moved
+standard. An unversioned citation defaults to the moved standard; read with `--as-of`
+earlier than the renumbering date, it names the retired holder instead. A moved
+standard's old number is never given to another standard.
 
 ### 3.7 The format and the tool
 
@@ -206,8 +209,7 @@ What is new against `standards.amend`:
   of a retired rule resolves through `merged_into`: `canon resolve` and the lint of an adopter
   both answer "STD-nn §R3 was merged into §R12 in v9".
 - **`from`** on `create` exists so that borrowing is visible. A rule copied from someone
-  else's canon is marked `seeded` until an incident or a direction here replaces that origin,
-  and the upkeep pass lists seeded rules with no local use first.
+  else's canon is marked `seeded` until an incident or a direction here replaces that origin.
 - **The budget warning.** When a change takes a standard past its line in `[canon.budget]`,
   the output carries `over_budget` with the count and the line. The change is still written:
   the owner sees the warning in the diff and decides.
@@ -219,8 +221,12 @@ Today's refusal codes are kept (`version_conflict`, `rule_exists`, `rule_retired
 `origin_required`, `check_required`, `merge_invalid`, `format_unsupported`, `rule_number_used`
 (an explicit number on `add` at or below the highest used), `source_not_found` (a `from`
 that cannot be read) and `rollback_failed` (a write failed
-and putting back failed too, so the tree may hold part of the change; every other failure leaves
-it byte-identical).
+and putting back failed too, so the tree may hold part of the change). A refusal before the
+first write — validation, a version or lock check, or the recheck that no file changed while
+the change was prepared — writes nothing, so every other such failure leaves the tree
+byte-identical. A conflict or I/O failure during a multi-file write rolls back newest first,
+restoring only files that still hold this run's bytes and leaving intervening foreign bytes in
+place; the failure keeps its own code.
 
 **The change.** One JSON object; an unknown field is `invalid_input`.
 
@@ -301,21 +307,28 @@ result, and an adopter's extra binds live in the plugin's configuration on one h
 declaration puts what a repository intends in the repository, where a PR reviews it.
 
 `canon adopt STD-05` edits the list. It vendors nothing. Its grammar is
-`canon adopt <STD-nn>... [--remove] [--canon-url <url>] [--dir <dir>]`: the ids are added,
+`canon adopt (<STD-nn>... [--remove] | --list) [--canon-url <url>] [--dir <dir>]`: the ids are added,
 or with `--remove` dropped, all of them or none, as one audited change. Only the list's bytes
 change (an id is appended after the last element; a removed one goes with its comma), so
 comments and order elsewhere in `canon.toml` are kept. With no `[adopt]` table, or no
 `canon.toml`, `--canon-url <url>` starts the table; `--canon` always means a local clone, as on
-`sync`. `adopt` checks an id's form only, not against the canon: `sync` resolves each id at the
-commit it vendors (section 5.2) and refuses one that names no standard there (`standard_unknown`).
+`sync`. An added id is looked up in the canon's mirror (section 5.2) at its default commit, and
+refused when the canon lacks it (`standard_unknown`) or retired it (`standard_retired`). With no
+mirror yet, `adopt` fetches it first, as `fetch` does; with one, it uses no network. A canon no
+mirror can hold, such as one at a local path, is not read: the ids are written with a warning.
+`--remove` reads no canon. `sync` still resolves each id at the commit it vendors. `--list` prints
+what the canon offers and writes nothing anywhere (STD-01 R31): without a mirror it refuses
+(`canon_not_fetched`), and `canon fetch --canon-url <url>` fills one before anything is declared.
+Beside a declaration, `fetch` and `--list` refuse another URL than the declared one
+(`canon_url_conflict`), so neither reads a canon the caller did not name.
 Refusals, each writing nothing: `adopt_not_declared` (an addition with no table and no
 `--canon-url`), `standard_invalid` (not `STD-nn`, a usage error), `standard_duplicate` (already
 declared, or named twice), `standard_not_adopted` (`--remove` of an id not declared; with no table,
 every removal, as nothing is declared), `adopt_ids_empty` (the MCP tool's
 `ids` list is empty), and `adopt_remove_canon_url_conflict` (`remove` and `canon_url` are both
-set in an MCP request). `adopt` takes an advisory
-lock on the repository directory before reading `canon.toml` and holds it through
-the durable write. The lock follows the directory inode, so path aliases and
+set in an MCP request). `adopt` reads the canon without a lock, then takes an advisory
+lock on the repository directory, reads `canon.toml` again and holds the lock through
+the durable write; a declaration that names another canon by then is `concurrent_edit`. The lock follows the directory inode, so path aliases and
 separate data directories coordinate without adding a file. `concurrent_edit`
 is retryable and means another operation holds the lock or the final byte check
 detected an edit. `check` takes the same lock shared, only to read and stamp the vendor
@@ -356,7 +369,8 @@ accepts today's `constellation-standards` markers and replaces them.
 
 Where the canon comes from: `--canon <dir>` names a local clone; otherwise the tool uses its
 mirror under `canons/` in its data directory (`--root`, else `CANON_ROOT`, else `~/.canon`),
-which `canon fetch` fills. `fetch` is the only command that moves a mirror's refs; a sync's
+which `canon fetch` fills, or the first `canon adopt`. `fetch` is the only command that moves an
+existing mirror's refs; a sync's
 publication check may add objects to the mirror or the `--canon` clone, never a ref. Before it
 writes to the adopter, `sync` asks the canon's declared URL whether a branch or tag there reaches the commit it would
 pin, and refuses one that none does (`canon_commit_unpublished`) or a URL it cannot read
@@ -364,7 +378,12 @@ pin, and refuses one that none does (`canon_commit_unpublished`) or a URL it can
 check runs `git` in the operator's profile and, when the mirror or `--canon` clone lacks an
 advertised tip, fetches those objects into it, writing no ref, tag or `FETCH_HEAD`, so a refusal
 leaves the adopter untouched but may leave new objects in the source clone. A
-shallow clone whose history cannot show a branch or tag reaching the commit is refused as
+caller with no network passes `--mirrors <dir>`, with or without `--canon`: the check then asks no
+URL and reads the URL's mirror there, as of the last `canon fetch`. It refuses `canon_not_fetched`
+without one, `mirror_mismatch` for one cloned from another URL, `canon_url_unsupported` for a local
+path or `file://` URL, which no mirror holds, and `canon_commit_not_fetched` for a commit it does
+not show on a branch or tag. Without `--mirrors`, a sync with `--canon` reads no mirror and asks the
+URL. A shallow clone whose history cannot show a branch or tag reaching the commit is refused as
 undecided (`shallow_clone`), never as unpublished.
 
 Three properties are part of the design:
@@ -397,24 +416,33 @@ As built, settled by formation-0-capt:
   being the URL made one directory name (scheme and user dropped, other characters folded to
   `-`, a trailing `.git` dropped) and the first 8 hex digits of the URL's SHA-256, so two URLs
   that fold alike keep two mirrors. It is not a bare clone, so the `git/` module reads it like
-  any clone. A later `fetch` runs `git fetch --prune`, then discovers the remote's
+  any clone. A later `fetch` makes the mirror's branches and tags equal to the remote's: it moves
+  what moved and drops what the remote no longer has. Neither a clone nor an update leaves a
+  branch of the mirror's own, so `--to <name>` finds a branch only among `origin`'s, and
+  `origin/<name>` never means a tag or branch the remote gave that name. `fetch` then discovers the remote's
   default: when Git can infer one from the remote's symbolic `HEAD` or a
   detached `HEAD` at exactly one branch tip, it sets `origin/HEAD` with
   `git remote set-head origin --auto`. If the remote is reachable but has no
   inferable default (empty, unborn, dangling, or detached at no branch tip or
   at several), it clears `origin/HEAD` instead of keeping an earlier default.
   Transport failures still fail the fetch.
-  `fetch` and `sync` refuse a mirror whose `remote.origin.url` is not the declared URL
+  `fetch`, and each `sync` that reads a mirror (without `--canon`, or with `--mirrors` even
+  with `--canon`), refuses a mirror whose `remote.origin.url` is not the declared URL
   (`mirror_mismatch`).
-- **Transports.** A canon URL that `fetch`, or a sync without `--canon`, reads must be
+- **Transports.** A canon URL that `fetch`, a sync without `--canon`, or a sync with `--mirrors` reads must be
   `https://`, `ssh://`, `git://` or the ssh form `[user@]host:path` (its host may be a bracketed IPv6 address, `[::1]`), checked before any
   `git` runs; a local path, `file://` or a remote helper
   (`fd::`, `<helper>::`) is refused (`canon_url_unsupported`). A local clone is read with
   `--canon <dir>`, which `fetch` never touches; the provenance check below may still add objects
-  to that clone. With `--canon`, the declared URL's form is not checked: sync asks it with
-  `ls-remote` like any other, so a local path is read, and a URL that is empty, starts with `-`,
-  holds a control character, names a remote helper or cannot be read is
-  `canon_source_unreadable`.
+  to that clone. With `--canon` and no `--mirrors`, publication also accepts local paths. With
+  `--mirrors`, the URL's mirror is read even with `--canon`, so a local path or `file://` URL is
+  refused as `canon_url_unsupported`, and a remote helper as `canon_url_invalid`, which the
+  `--canon` URL check refuses first.
+  All declarations must omit passwords and HTTPS userinfo. Use Git credential
+  helpers for HTTPS. SSH permits a login name. Percent escapes in the authority
+  are refused. Invalid addresses, including remote helpers with `--canon`,
+  fail with `canon_url_invalid` before publication. An accepted source that
+  Git cannot read fails with `canon_source_unreadable`.
 - **Names.** A canon file name holding a control character is refused, as one that leaves the
   root is (`path_outside_root`), so no name can split a `SHA256SUMS` line.
 - **The canon side.** A sync reads `canon.toml` at the commit, refuses a `format` it does not
@@ -425,6 +453,13 @@ As built, settled by formation-0-capt:
   the old copy at a retained path, or removed when an old path is absent from the new copy; a
   deviation is listed when its rule's `added`, `changed` or `retired` version in the
   new `rules.toml` is later than the version it cites.
+- **What a preview is.** `canon sync --dry-run` is the same flow stopped before its first
+  write, so it refuses where a sync refuses and counts what a sync then writes. It lists each
+  rule the sync brings once, from the two copies' `rules.toml` and rule text, and separates
+  what needs a decision (a rule that applies here and that no script fully checks, a deviation
+  whose rule changed, a retired standard) from what comes along. It only reports, so it is not
+  audited and takes the lock shared, never exclusive (STD-01 R31). It names the check scripts
+  that differ and runs none. A `sync` gives the same `rules` in its JSON.
 - **check.sh** exits 2 when no SHA-256 tool is installed. An integrity failure exits 1, and
   no canon script runs after one. Otherwise each `checks/*.sh` runs from the repository root:
   any finding exits 1, else any other non-zero exit is 2, else 0.
@@ -449,8 +484,8 @@ As built, settled by formation-0-capt:
 
 Four choices set new surface; the owner settled them in formation request
 req-g-11-9b22c144 (option a). The default commit is the mirror's
-`origin/HEAD`, or `HEAD` of `--canon <dir>`, and a sync with no mirror is refused
-(`canon_not_fetched`): a sync never fills a mirror or moves its refs; its provenance check may
+`origin/HEAD`, or `HEAD` of `--canon <dir>`, and a sync that must read a mirror with none is
+refused (`canon_not_fetched`): a sync never fills a mirror or moves its refs; its provenance check may
 add objects to one. A fetch's `git`, and the `git` of
 a sync's provenance check (which may fetch advertised objects into the mirror or `--canon`
 clone, never a ref), run in the operator's profile
@@ -515,8 +550,15 @@ or no `check.sh`) is `check_cannot_run`, exit 2. When the script runs, each is r
 the payload is printed; refusals before it runs (no `check.sh`, a declaration lint rejects,
 an explicit canon selection cannot be read, or `concurrent_edit`, before or after the
 script) print none. A missing
-`check.sh` exits 2, as does an explicit `--to` with no `--canon` whose canon URL names no
-mirror (`canon_url_unsupported`, `canon_url_invalid`: a usage error, `Kind::Usage`). The
+`check.sh` exits 2, as does an explicit `--to` whose canon URL uses an unsupported
+mirror transport (`canon_url_unsupported`), or an explicit `--to` or `--canon` with an
+invalid canon URL (`canon_url_invalid`: a usage error, `Kind::Usage`). An unsupported
+mirror transport matters when `check` must look up a mirror: for
+`ftp://example.invalid/example`, `--to HEAD` alone exits 2 with
+`canon_url_unsupported`, while `--canon <readable clone> --to HEAD` reads the clone
+and runs the script. With `--canon`, the declared URL is still validated before the
+clone is read, so an invalid URL refuses (exit 2, no payload) even when the clone is
+readable. The
 other refusals exit 1, the code findings use. Without `--to` or `--canon`, an unreadable
 canon only produces a notice; check continues toward the script
 unless the later lock, pin or stamp recheck refuses with `concurrent_edit`. The payload is
@@ -577,9 +619,8 @@ A deviation stays a decision in the adopter's own design docs. `[[adopt.deviatio
 index entry: the rule at the version it was decided against, and a pointer to the decision.
 The reason stays in the decision, so it is stated once.
 
-The index exists for two readers. `canon sync` lists every deviation whose rule changed
-between the old pin and the new one, so the sync PR re-reads it. The upkeep pass counts
-deviations per rule across adopters: a rule many repositories deviate from is a rule to change.
+The index exists for `canon sync`, which lists every deviation whose rule changed between the
+old pin and the new one, so the sync PR re-reads it.
 
 ### 6.3 Local gates
 
@@ -652,168 +693,32 @@ the quote guard included, and the command only stores; a write (`draft` or `reso
 the state and update time canon read, so a command shared by hosts refuses one another host
 overtook. The
 command assigns ids: a decimal, as the built-in store issues, or its own token of 1 to 64
-letters, digits and `.`, `_`, `:` or `-`. The command runs with a fixed argv, no shell, a deadline and only the variables
+letters, digits and `.`, `_`, `:` or `-` that does not start with `-`. The command runs with a fixed argv, no shell, a deadline and only the variables
 the deployment allows. There is one backend per deployment, so an item is never recorded
 twice: with a command named, the store is not read for items, and unresolved items left in it
 are reported, not moved. The built-in store is local
 to a host; a fleet across hosts uses the Orbit backend.
 
-## 8. Upkeep: keeping the canon small
+## 8. Keeping the canon small
 
-No rule has been retired in 69 version bumps. The amend path makes adding one call; nothing
-makes removing a habit. Two mechanisms do.
-
-### 8.1 The budget
+The amend path makes adding a rule one call. The budget is what asks whether to remove one.
 
 `[canon.budget]` gives a standard a line: a number of live rules. Passing it is a warning in
 `amend` output and in `lint`, never a refusal (section 4). The migration sets each
 standard's line to its live rule count on that day, as the owner chose. After that the owner
 raises a line or asks for a merge.
 
-### 8.2 The upkeep pass
-
-`canon status` says a pass is **due** when the number of normative changes since the last
-pass reaches `[canon.upkeep] every`. The trigger counts changes, not days: November had 57
-bumps and October had 3, so a calendar would fit neither. The number is the owner's; the 20 in
-section 3.1 is an example, not a recommendation.
-
-`canon upkeep` computes candidates. It starts no model and decides nothing.
-
-| Candidate | Rule of selection | Likely outcome |
-|---|---|---|
-| Unused | `review` rules with no signal since the last pass | Retire, or gate |
-| Unproven | `seeded` or `unrecorded` rules with no signal ever | Retire, or record the origin |
-| Contested | Rules with deviations in two or more adopters, or two or more open gaps | Change |
-| Overlapping | Pairs of live rules in the canon whose wording overlaps past a threshold, or that are cited together most of the time | Merge |
-| Missed | `review` rules with misses | Give it a gate |
-
-A **signal** is evidence a rule was used: a citation `STD-nn §Rn` in an adopter's tree or in
-its commit messages, an inbox item naming the rule, a deviation, or a citation the adapter
-reports from tasks. A `portable` or `local` rule is used by its gate and is never an unused
-candidate.
-
-The owner and an agent go through the candidates in a session. Every outcome is an ordinary
-`amend` (`retire`, `merge`, `change`). For a candidate the owner keeps, `canon upkeep keep
-STD-nn §Rn --reason <why>` writes `kept` on the rule in `rules.toml`, and the next passes skip
-it until a new signal against it arrives. That is what stops the same rule from being argued
-at every pass. `canon upkeep close` appends one line to `UPKEEP.md` in the canon's `path`
-directory: the date, the change count, and how many rules were retired, merged, gated and
-kept.
-
-The overlap threshold is set by the build task from a run over the constellation canon, and
-the task reports the pairs it finds. The measure is lexical. Whether two rules are one
-principle is the owner's judgement.
-
-**As built.** The owner settled the surface and eight choices in formation request
-req-g-11-22daf5e7 (option a). The build waited for the inbox (section 7), so no pass
-shipped without it. A pass reads the canon's items through the inbox app's list read, every
-state included. The inbox is therefore always present: a store with no items reads as
-empty, and one that cannot be read fails the pass with the inbox's code, as `inbox list`
-does. An item naming no rule (`new`, or a new rule in a standard) is not a signal.
-
-- **Surface.**
-  - `canon upkeep [DIR] [--rev] [--clones]` reads the canon from git objects at `--rev`, as
-    `status` does. It is not audited. It is the read-only MCP tool `upkeep`.
-  - `canon upkeep keep <STD-nn §Rn> [DIR] --reason` and `canon upkeep close [DIR]` write
-    the working tree under `amend`'s lock and are audited. They are the mutating MCP tools
-    `upkeep_keep` and `upkeep_close`: every command is an MCP tool, and these write only the
-    working tree, as `amend` does (formation request req-g-11-f6b2b8826, option a).
-  - A kind is computed only when every source it reads is present at run time. Otherwise it
-    is `not computed`, with the absent sources listed, never empty. An adopter that cannot be
-    read is listed and does not stop the pass.
-- **Signals and "since the last pass".**
-  - A citation in an adopter's tree at its ref counts whenever present. The tree excludes
-    the vendored copy.
-  - A citation in a commit message counts when its committer date is after the date of the
-    `since` commit, the one `status` names. An inbox item counts when it was filed after
-    that date.
-  - A deviation counts while it is declared.
-  - Unproven reads the whole history.
-- **`kept`.** A rule is skipped while every signal naming it is older than `kept.date`. A
-  tree citation is dated by its file's last change, and a deviation by the first adopter
-  commit whose `canon.toml` holds it.
-- **Thresholds.**
-  - Contested: deviations in two or more adopters at any version, or two or more gaps that
-    are `open` or `drafted`.
-  - Missed: one or more misses since the last pass, in any state but `rejected`.
-  - Co-cited: in at least half the commit messages that cite either rule, with at least
-    three such commits.
-  - Wording: the Jaccard measure over each bullet's words, lower-cased, without code spans,
-    citations, words of two letters or fewer, the requirement keywords and the commonest
-    function words. A pair overlaps at 0.25 or more with at least three shared words.
-    - The run over the constellation canon read 340 live rules. Pairs had a median of 0,
-      p99 of 0.078 and p99.9 of 0.134.
-    - At 0.25 it found 8 pairs. Seven read as one principle stated twice, and STD-12 R13 and
-      R16 share only the wording of a check script.
-    - Without the three-word floor, a pair of two-word rules passed on noise.
-- **`UPKEEP.md`.** Each line is `- <date> · <n> changes · retired <n> · merged <n> · gated
-  <n> · kept <n>`, under a `# Upkeep passes` heading.
-  - `close` counts `rules.toml` at the `since` commit against the working tree, so the line
-    can be committed with the pass's amends. Closing again before that commit replaces the
-    uncommitted line, so a pass gets one line. Any other uncommitted change to `UPKEEP.md` is
-    refused (`upkeep_uncommitted`).
-  - It counts `kept` when a rule's `kept` value changed since the last pass, so it needs no
-    commit date. This refines the proposal's comparison of dates, and was accepted after the
-    settlement.
-  - A shallow clone is refused.
+The tool computes no candidates for removal: the owner retires or merges a rule through `amend`
+when they see that it no longer helps. The upkeep pass that once did this is
+[removed](4_decisions.md#upkeep-health-and-foresight-are-removed).
 
 ## 9. Foresight questions
 
-Learning from incidents is right for failures a project can afford. It is wrong for a leaked
-credential, a deleted store or a message sent to the wrong people. For those the tool ships
-**questions**, grouped by topic:
+Removed, with their file and lint codes
+([4_decisions.md](4_decisions.md#upkeep-health-and-foresight-are-removed)). A rule may still state `foresight` as its
+origin: it guards against a failure that has not happened here yet.
 
-- secrets and credentials;
-- destructive and irreversible operations;
-- data loss and durability;
-- publishing and sending;
-- spending;
-- what an agent may install or run;
-- many agents on one checkout or one store;
-- people named in public text.
-
-A question asks what the canon's owner has decided, for example "What stops an agent from
-printing or committing a credential it can read?" or "Which operations cannot be undone, and
-who confirms each one?". It never says what the answer should be.
-
-Each canon answers each question once, in `foresight.toml` at its root:
-
-| Answer | Meaning |
-|---|---|
-| `rule = "STD-05 §R3"` | A rule covers it. A rule written for the question has origin `foresight` and a reason that says why the failure cannot be afforded here |
-| `not_applicable = "<why>"` | The project cannot fail this way |
-| `accepted = "<why>"` | The owner knows and takes the risk |
-| No entry | Unanswered, and `canon health` says so |
-
-`canon foresight` lists the questions and the answers. A question never becomes a rule by
-itself, and the tool offers no rule text. This is how the design keeps to the owner's position
-on borrowed rules: what moves between owners is the question.
-
-The question lists ship with the tool and carry stable ids (`Q-secrets-1`). A release that
-adds questions shows them as unanswered in every canon, which is the intended effect. The
-first lists are written by a build task from the incidents behind the constellation canon's
-security, concurrency and public-text rules, as questions.
-
-The first lists hold 33 questions under eight topic ids: `secrets`, `destructive`,
-`durability`, `publishing`, `spending`, `installing`, `concurrency` and `people`. Two pairs
-of the first draft asked one thing twice and were merged before release. The environment and
-secrets a started process sees are asked once, as `Q-secrets-3`. What serializes concurrent
-writers, what refuses the second and what happens to a dead holder's lock are asked once, as
-`Q-durability-2`. Ids are never reused, so the merged ids (`Q-installing-4` and
-`Q-concurrency-2`) stay in the shipped file with `merged_into`, leaving gaps. They are not
-listed, and an answer to one draws a warning that names the question to answer instead.
-`foresight.toml` sits in the canon's root, the directory `[canon] path` names, and its shape
-and lint codes are in [format.md §6.1](../../format.md#61-foresighttoml). A rule answer cites
-a rule bare (`STD-nn §Rn`, no version) and names each rule once. `canon lint` fails a malformed
-file (`foresight_invalid`) and a rule answer naming a rule the canon lacks
-(`foresight_rule_unknown`) or has retired (`foresight_rule_retired`): for a merged rule the
-message names the live rule its `merged_into` chain ends at, and for a retired standard the
-standard its rules went to. `canon foresight` fails as `foresight_invalid` on a malformed file,
-`canon_not_found` when `canon.toml` is missing or declares no `[canon]`, `layout_missing` when
-`path` names no directory, and with the declaration's own lint code when `canon.toml` is not
-UTF-8 or does not parse.
-
-## 10. Status and health
+## 10. Status
 
 `canon status` answers "is anything out of step right now?":
 
@@ -834,89 +739,30 @@ UTF-8 or does not parse.
   fetch and says when that was");
 - the inbox: the canon's unresolved (open and drafted) items by kind, the oldest, and the
   store's bad rows; a store that cannot be read is reported by its code and never fails the
-  command;
-- whether an upkeep pass is due: the normative changes since the last pass are the standards'
-  version bumps since the last commit that changed `UPKEEP.md`, a standard added since
-  counting its whole version; in a shallow clone, whose history stops at the graft, the count
-  is unknown.
+  command.
 
-`canon health` answers "is the canon governing?", and replaces the measurement log that
-`program.md` asks someone to fill by hand:
-
-| Reading | From |
-|---|---|
-| Live and retired rules per standard, against the budget | `rules.toml`, `canon.toml` |
-| Check coverage: `portable`, `local`, partial and `review`, per standard and per adopter | `rules.toml`, each adopter's `[adopt.gates]` |
-| Origin mix | `rules.toml` |
-| How often someone still had to ask: corrections filed per week, per adopter | The inbox |
-| Misses and gaps by rule; time from filing to the version that answered | The inbox |
-| Rules added, changed, merged and retired per month | `rules.toml` |
-| Upkeep: changes since the last pass, and its result | `UPKEEP.md` |
-| Foresight questions unanswered | `foresight.toml` |
-
-Both commands read; neither files anything. Both take `--json`.
-
-**As built.** The owner settled the surface and the choices below in formation request
-req-g-11-8c0aa075 (option a), with formation-0-capt's change to the empty inbox accepted.
-`docs/reference.md` gives the readings and their reasons.
-
-- **Surface.** `canon health [DIR] [--rev] [--clones]` reads the canon from git objects at
-  `--rev`, as `status` does, and the inbox through the inbox app's list read, every state
-  included. It is not audited, creates no store, exits 0, and is the read-only MCP tool
-  `health`. Its readings are `rules`, `coverage`, `origins`, `corrections`, `inbox_by_rule`,
-  `rule_changes`, `upkeep` and `foresight`. Each is `{reading, available, reason,
-  ...values}`; an unavailable one carries a stable reason and no values. Coverage per
-  adopter and upkeep's last pass are parts of `coverage` and `upkeep`, each with its own
-  availability and reason.
-- **The inbox.** No inbox at all, meaning no `[inbox]` command and no store database, makes
-  the inbox readings unavailable (`inbox_unused`). An inbox that exists but holds no item for
-  this canon is a measured zero, not unavailable: the proposal's `inbox_unused` for an empty
-  inbox was dropped in the settlement. An inbox that cannot be read makes only the inbox
-  readings unavailable, with its code: health is a report of independent readings, unlike
-  upkeep's pass.
-- **Corrections per adopter.** By the item's `repo`, every state, rejected included: the
-  reading counts how often someone had to ask. ISO weeks in UTC, the last 12 zero-filled, and
-  the total.
-- **Time to answer.** For `applied` items, the days from filing to the date of the version
-  in the standard's `CHANGELOG.md`, the version's own date rather than when the item was
-  resolved. A version with no date is `undated`, never 0, and one dated before filing is
-  `early`; neither enters the median or the maximum per kind. Per kind, answered, undated
-  and early add up to the applied items.
-- **Coverage per adopter.** Needs `--clones`; portable rules count for every adopter, since
-  the script ships with the canon; a gate naming no live rule is `stale`.
-- **Rule changes from the history.** The history of each `rules.toml` is walked, both sides
-  of every merge, and each distinct `(rule, changed.version)` counts once, so a rule changed
-  twice counts twice. Renames are not followed. The history is not linted, so a date that is
-  not a calendar `YYYY-MM-DD` counts as `undated`, in no month. Every valid date is counted,
-  and every month with events is listed. Only the months from max(earliest event, current
-  month − 119) through the current month are zero-filled, so the list stays bounded. A
-  shallow clone makes the
-  reading unavailable (`shallow_clone`), and so does a history git cannot read, with git's
-  code.
-- **Upkeep and foresight.** The last `UPKEEP.md` line is parsed, `no_pass` without the file.
-  A missing `foresight.toml` is a runtime-missing source (`no_foresight`); with the file, a
-  question with no entry counts as unanswered, as section 9 says.
+It reads git objects and the inbox, writes and files nothing, and takes `--json`.
 
 ## 11. The agent surface
 
 - **The skill `canon`.** Its common path is applying a standard in an adopter: resolve, read
   the bound rules, cite, ship the gate, file a gap. References cover amending, adopting,
-  triage of the inbox, the upkeep pass and answering foresight questions. It follows STD-11
-  and is mirrored to each provider's plugin as scribe's is.
+  and triage of the inbox. It follows STD-11 and is mirrored to each provider's plugin as scribe's is.
 - **The managed block** in the instruction file (section 5.2).
 - **Vendored instructions** (section 3.5), for a harness that injects files by task.
 - **An MCP server** over the kit's surface: one tool per registered command that runs,
-  `canon mcp` and `canon setup` aside, each calling the same app and returning the payload
-  `--json` prints, and failing with the command's code. `lint`, `status`, `upkeep`,
-  `foresight`, `resolve`, `inbox list` and `inbox show` read; `init`, `migrate`,
-  `upkeep keep`, `upkeep close`, `adopt`, `amend`, `reindex`, `fetch`, `sync`, `check`, `gap`,
-  `inbox draft`, `inbox import` and `inbox resolve` may write, `check` because it runs the
-  vendored script. The tools are registered explicitly and checked against the command
-  tree; docs/reference.md lists them, checked against `tools/list`, with the parameters a tool
-  does not take ([4_decisions.md](4_decisions.md#the-mcp-surface)). `health` (section 10) is
-  planned: it joins the registry with its command, with parity cases beside the others.
-  `setup` is the one documented exemption: it writes what an agent harness loads, and
-  STD-05 keeps that choice away from an agent.
+  `canon mcp`, `canon setup` and `canon completions` aside, each calling the same app and
+  returning the payload `--json` prints, and failing with the command's code. `lint`,
+  `status`, `resolve`, `inbox list` and `inbox show`
+  read; `init`, `adopt`, `amend`, `fetch`, `sync`, `check`,
+  `baseline`, `gap`, `inbox draft`, `inbox import` and `inbox resolve` may write,
+  `check` because it runs the vendored script. The tools are registered explicitly and checked
+  against the command tree; docs/reference.md lists them, checked against `tools/list`, with
+  the parameters a tool does not take
+  ([4_decisions.md](4_decisions.md#the-mcp-surface)). `setup` and `completions` are the two
+  documented exemptions and are not MCP tools. `setup` writes what an agent harness loads, and
+  STD-05 keeps that choice away from an agent. `completions` prints a script for the owner's
+  shell, which no MCP client runs.
 
 The command line:
 
@@ -924,18 +770,14 @@ The command line:
 |---|---|
 | `canon init` | Creates `canon.toml` with `[canon]` and the `_template/` |
 | `canon lint` | Validates a canon's standards, an adopter's `[adopt]` declaration, or both; the declaration's codes are in section 5.1. It does not read the vendored copy, which `canon check` verifies (section 5.3) |
-| `canon amend` | Writes one rule change into the canon's working tree |
-| `canon reindex` | Rewrites a format 2 canon's generated `INDEX.md` files from the current rules, with no version bump |
-| `canon adopt` | Edits the adopter's declared set: `<STD-nn>...`, `--remove`, `--canon-url <url>` to start `[adopt]` (section 5.1) |
-| `canon fetch` | Clones or updates the local mirror of the declared canon (section 5.2) |
+| `canon amend` | Writes one rule change into the canon's working tree. In a format 2 canon, an `editorial` change is also the [repair for a stale `INDEX.md`](../../reference/amend.md#repairing-a-stale-indexmd): it regenerates that standard's file and adds a changelog bullet, with no version bump |
+| `canon adopt` | Edits the adopter's declared set: `<STD-nn>...`, `--remove`, `--canon-url <url>` to start `[adopt]`; `--list` prints what the canon offers (section 5.1) |
+| `canon fetch` | Clones or updates the local mirror of the declared canon, or with no `[adopt]` table of the one at `--canon-url` (section 5.2) |
 | `canon sync` | Vendors the declared set at one canon commit: `--to <rev>`, `--canon <dir>` (section 5.2) |
 | `canon check` | Runs integrity and the portable checks, and each pin's distance from the canon: `--to <rev>`, `--canon <dir>` (section 5.3) |
 | `canon resolve` | Says which rules bind a change |
 | `canon gap`, `canon inbox` | File, list, draft, resolve and import inbox items |
-| `canon upkeep` | Computes candidates, records `kept`, closes a pass |
-| `canon foresight` | Lists questions and answers |
-| `canon status`, `canon health` | Report |
-| `canon migrate` | One-time: writes `canon.toml` and `rules.toml` for a canon in today's layout |
+| `canon status` | Reports |
 | `canon setup` | Installs the skill the binary embeds for Claude Code, Codex or Antigravity, or removes it |
 | `canon mcp` | Serves the MCP surface |
 
@@ -967,12 +809,14 @@ calls `canon --json` for everything about standards.
 | `standards.bind` and the standards note | Adapter | The note on a task, the pilot's picks, the per-adopter report |
 | `standards.misses` | Adapter | Reads review reports and files misses |
 | `standards.gap` | The inbox backend command | Items kept as frictions, so they federate across hosts |
-| `standards.intake` | Adapter | A correction becomes an amend task and a decision task; the owner's answer is the approval |
+| `standards.intake` | Adapter | A correction becomes an amend task and a decision task; the owner's answer is the approval, or with `amend_approval = "text"` the amend task is held until the owner approves the exact text |
 
 The adapter's tools are named `canon.*`. The umbrella plugin keeps the other intakes and is
 renamed in the same reinstall.
 
 ### 12.2 Scribe
+
+The [Scribe waiver](4_decisions.md#scribe-import-and-legacy-citations) covers both import transports.
 
 `canon inbox import --from scribe` reads new scribe `standard` entries and files each as a
 `correction`, with the verbatim words the entry holds as its quote (scribe's `quote` when it
@@ -992,7 +836,7 @@ The relay job that pulls lists and forwards pickups stays in the umbrella.
 
 - **A public repository** created from the Rust CLI template (`--kind cli`) and onboarded by
   the umbrella's repository-onboarding runbook (RB-20): crates `canon-store` (the inbox and host settings), `canon-core` (the format, lint,
-  amend, vendoring, resolve, upkeep, health) and `canon` (the command line and MCP surfaces),
+  amend, vendoring, resolve) and `canon` (the command line and MCP surfaces),
   on the kit crates the template pins.
 - **Git through a subprocess.** The tool reads commits with `git show` and `git ls-tree`
   under the kit's process runner. It links no git library.
@@ -1004,8 +848,7 @@ The relay job that pulls lists and forwards pickups stays in the umbrella.
   ([4_decisions.md](4_decisions.md#a-repositorys-files-are-read-and-written-in-the-core)).
 - **The store** is the data directory, `--root`, else `$CANON_ROOT`, else `~/.canon`: the
   inbox database, the audit log and the canon mirrors. Nothing a canon or an adopter needs lives only there.
-- **What ships beside the binary:** the format specification, `_template/`, the foresight
-  question lists, a small example canon of two toy standards used by the tests and the
+- **What ships beside the binary:** the format specification, `_template/`, a small example canon of two toy standards used by the tests and the
   documentation, the skill and the provider plugins, and the Orbit plugin.
 - **Public wording.** The person who approves a rule is "the owner". No file names a person or
   quotes one, as STD-11 §R26 and STD-06 §R15 require.
@@ -1018,7 +861,8 @@ specification, and the existing Python tests' fixtures are the reference cases f
 
 The order below is by dependency. Steps 1 to 7 need the tool; step 8 needs only the scrub.
 
-1. **The canon gains `canon.toml` and `rules.toml`.** `canon migrate` fills what it can read:
+1. **The canon gains `canon.toml` and `rules.toml`.** `canon migrate`, since removed (every known
+   canon is migrated), filled what it could read:
    - state, number and cluster from the rule bullets;
    - the check kind from `checks.md`: a cell that is exactly `review-only`, or starts with it,
      becomes `review`; a cell that names a gate and also says review-only becomes `local` with
@@ -1068,12 +912,7 @@ The build tasks prove these with tests on fixtures, and the tasks' criteria poin
   pin lacks is an error entry.
 - **Inbox.** Each kind is filed, drafted and resolved to each end state. A command backend
   receives the same calls the store does. An item is never written to two backends.
-- **Upkeep.** Each candidate kind is selected on a fixture built for it and not otherwise. A
-  gated rule is never unused. A `kept` rule is skipped until a new signal names it. `close`
-  appends one line.
-- **Foresight.** An unanswered question is reported. Each answer kind is read. A `rule` answer
-  naming a retired or unknown rule fails `lint`.
-- **Status and health.** Each reading equals a count made by hand on the fixture.
+- **Status.** Each reading equals a count made by hand on the fixture.
 - **Parity.** On the fixtures of today's Python tests for `amend`, `sync`, `status` and
   `resolve`, the tool gives the same result, except where this design names a change.
 
@@ -1085,16 +924,10 @@ The build tasks prove these with tests on fixtures, and the tasks' criteria poin
   owner's commit, branch protection and the adapters carry the proof.
 - **The built-in inbox is local to one host.**
 - **An adopter's local gates are declared, not verified.**
-- **Signals undercount.** A rule an agent read and followed without citing leaves no trace, so
-  the unused list is a list of candidates, never a verdict.
-- **The overlap measure is lexical.** It finds rules that sound alike, not rules that mean the
-  same.
 - **The migration cannot recover every rule's first version or origin.** Those read `unknown`
   and `unrecorded`.
 - **A private canon stays unreadable to outsiders.** Vendored copies are whole, but their
   links into the canon's repository resolve only for people who can open it.
-- **A foresight list is only as good as its questions,** and an answer of `accepted` or
-  `not_applicable` is the owner's word.
 
 ## Task References
 

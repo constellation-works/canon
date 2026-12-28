@@ -22,6 +22,7 @@ mod support;
 use cw_testkit::Goldens;
 use std::path::{Path, PathBuf};
 use std::process::Output;
+
 use support::Fixture;
 
 /// The goldens folder.
@@ -296,6 +297,188 @@ fn an_unsafe_path_is_config_invalid_without_reading_it() {
     }
 }
 
+#[test]
+fn a_script_name_with_a_control_character_is_index_invalid() {
+    let (fx, dir) = canon();
+    let rules_path = dir.join("standards/STD-01-todo-comments/rules.toml");
+    let valid = std::fs::read_to_string(&rules_path).unwrap();
+    let ok = lint_in(&fx, &dir, &["--json"]);
+    assert_eq!(ok.status.code(), Some(0), "{}", text(&ok.stderr));
+
+    for script in [
+        "checks/todo\\u0001item.sh",
+        "checks/todo\\u001bitem.py",
+        "checks/todo\\u007fitem.sh",
+    ] {
+        let (fx, dir) = canon();
+        let rules_path = dir.join("standards/STD-01-todo-comments/rules.toml");
+        let broken = valid.replace("checks/todo-item.sh", script);
+        std::fs::write(&rules_path, broken).unwrap();
+        fx.git(&dir, &["init", "-q"]);
+        fx.git(&dir, &["add", "-A"]);
+        fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+        for rev in [false, true] {
+            let codes = lint_codes(&fx, &dir, rev);
+            assert!(
+                codes.contains(&("STD-01".to_owned(), "index_invalid".to_owned())),
+                "{script} rev={rev}: {codes:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_retired_entry_with_a_control_character_is_config_invalid() {
+    let retired_toml = [
+        r#"retired = [{ id = "STD-0\u00012" }]"#,
+        r#"retired = [{ id = "STD-02", into = "STD-0\u001b3" }]"#,
+        r#"retired = [{ id = "STD-02", rules = { "R\u00011" = ["STD-01 §R1"] } }]"#,
+        r#"retired = [{ id = "STD-02", rules = { R1 = ["STD-01 §R\u001b1"] } }]"#,
+        r#"retired = [{ id = "STD-02", rules = { R1 = [] }, relocated = { "R\u00011" = "runbook.md" } }]"#,
+        r#"retired = [{ id = "STD-02", rules = { R1 = [] }, relocated = { R1 = "runbook\u001b.md" } }]"#,
+    ];
+    for retired in retired_toml {
+        let config = format!("[canon]\nformat = 2\nname = \"example\"\n{retired}\n");
+        let (fx, dir) = canon();
+        std::fs::write(dir.join("canon.toml"), &config).unwrap();
+        fx.git(&dir, &["init", "-q"]);
+        fx.git(&dir, &["add", "-A"]);
+        fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+        for rev in [false, true] {
+            let codes = lint_codes(&fx, &dir, rev);
+            assert_eq!(
+                codes,
+                vec![("canon".to_owned(), "config_invalid".to_owned())],
+                "{retired} rev={rev}"
+            );
+        }
+    }
+}
+
+/// A format 2 canon: `canon-core`'s `canon-two` fixture at its own temp
+/// root, committed, so `lint --rev` reads the same files as the working tree.
+fn format_two_canon() -> (Fixture, PathBuf) {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("canon");
+    support::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../canon-core/tests/fixture/canon-two"),
+        &dir,
+    );
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+    (fx, dir)
+}
+
+/// Replace `from` once with `to` in `directory`'s `rules.toml`, then commit.
+fn edit_rules(fx: &Fixture, dir: &Path, directory: &str, from: &str, to: &str) {
+    let path = dir.join("standards").join(directory).join("rules.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "{directory} rules.toml lacks {from:?}");
+    std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+    fx.git(dir, &["add", "-A"]);
+    fx.git(dir, &["commit", "-q", "-m", "edit"]);
+}
+
+/// The `(standard, code)` pairs a `rules.toml` of `directory` that is not
+/// TOML gives, working tree or commit: the malformed index's refusal today,
+/// which a refused control character must match.
+fn malformed_index_codes(directory: &str, rev: bool) -> Vec<(String, String)> {
+    let (fx, dir) = format_two_canon();
+    edit_rules(&fx, &dir, directory, "[R1]", "this is = [not toml\n[R1]");
+    lint_codes(&fx, &dir, rev)
+}
+
+#[test]
+fn a_rules_toml_value_a_command_prints_with_a_control_character_is_refused_as_malformed() {
+    // Each value is one a command prints: `relocated` in sync's and resolve's
+    // output, `moved_to` and `merged_into` raw in lint's messages, and `refs`,
+    // `realizes` and `refines` in lint's messages with `{:?}`.
+    let cases = [
+        (
+            "STD-01-commit-messages",
+            "STD-01",
+            "merged_into = \"R4\"",
+            "merged_into = \"R4\"\nrelocated = \"runbook\\u001b.md\"",
+        ),
+        (
+            "STD-01-commit-messages",
+            "STD-01",
+            "merged_into = \"R4\"",
+            "merged_into = \"R4\"\nmoved_to = [\"CP-1\\u001b\"]",
+        ),
+        (
+            "STD-01-commit-messages",
+            "STD-01",
+            "merged_into = \"R4\"",
+            "merged_into = \"R\\u001b4\"",
+        ),
+        (
+            "STD-01-commit-messages",
+            "STD-01",
+            "refs = [\"task-a\"]",
+            "refs = [\"task-a\\u001b\"]",
+        ),
+        (
+            "STD-01-commit-messages",
+            "STD-01",
+            "refines = [\"CP-1\"]",
+            "refines = [\"CP-\\u001b1\"]",
+        ),
+        (
+            "STD-02-todo-comments",
+            "STD-02",
+            "realizes = [\"R1\"]",
+            "realizes = [\"R\\u001b1\"]",
+        ),
+    ];
+    for (directory, standard, from, to) in cases {
+        for rev in [false, true] {
+            let malformed = malformed_index_codes(directory, rev);
+            let (fx, dir) = format_two_canon();
+            edit_rules(&fx, &dir, directory, from, to);
+            let codes = lint_codes(&fx, &dir, rev);
+            assert!(
+                codes.contains(&(standard.to_owned(), "index_invalid".to_owned())),
+                "{to:?} rev={rev}: {codes:?}"
+            );
+            assert_eq!(codes, malformed, "{to:?} rev={rev}");
+        }
+    }
+}
+
+#[test]
+fn an_ordinary_relocated_value_lints_clean_with_its_index_line() {
+    let (fx, dir) = format_two_canon();
+    edit_rules(
+        &fx,
+        &dir,
+        "STD-01-commit-messages",
+        "merged_into = \"R4\"",
+        "merged_into = \"R4\"\nrelocated = \"runbook.md\"",
+    );
+    let index = dir.join("standards/STD-01-commit-messages/INDEX.md");
+    let before = std::fs::read_to_string(&index).unwrap();
+    let after = before.replacen(
+        "- R2 · merged into R4\n",
+        "- R2 · merged into R4; relocated: runbook.md\n",
+        1,
+    );
+    assert_ne!(before, after, "INDEX.md lacks the retired rule's line");
+    std::fs::write(&index, after).unwrap();
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "index"]);
+    for args in [&["--json"][..], &["--rev", "HEAD", "--json"][..]] {
+        let out = lint_in(&fx, &dir, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+    }
+}
+
 /// The `(standard, code)` pairs of a `--json` lint, working tree or commit.
 fn lint_codes(fx: &Fixture, dir: &Path, rev: bool) -> Vec<(String, String)> {
     let args: Vec<&str> = if rev {
@@ -514,6 +697,58 @@ fn a_format_two_record_is_checked_against_the_files_beside_it_in_both_modes() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
 }
 
+/// Canon no longer reads the answers in `foresight.toml` or the passes in
+/// `UPKEEP.md`: a leftover one is not read, in both modes.
+#[test]
+fn leftover_foresight_and_upkeep_files_are_ignored_in_both_modes() {
+    let fx = Fixture::new();
+    let dir = fx.canon("canon");
+    std::fs::write(dir.join("standards/foresight.toml"), "not toml [\n").unwrap();
+    std::fs::write(dir.join("standards/UPKEEP.md"), "free text\n").unwrap();
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+
+    for args in [&["."][..], &[".", "--rev", "HEAD"]] {
+        let out = lint_in(&fx, &dir, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stdout)
+        );
+    }
+}
+
+/// Canon once kept a certification ledger in `canon.certified/`. A leftover
+/// one is a directory like any other: neither its rows nor their faults are
+/// read, in both modes.
+#[test]
+fn a_leftover_certification_ledger_is_ignored_in_both_modes() {
+    let fx = Fixture::new();
+    let dir = format_two_adopter(&fx);
+    std::fs::create_dir(dir.join("canon.certified")).unwrap();
+    std::fs::write(
+        dir.join("canon.certified/STD-01.tsv"),
+        b"not a header\nsrc/main.rs\tnot-a-blob\t\xff\n",
+    )
+    .unwrap();
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "adopter"]);
+    let expected: Vec<(String, String)> = [
+        "profile_unknown",
+        "deviation_decision_missing",
+        "checks_stale",
+    ]
+    .iter()
+    .map(|code| ("adopt".to_owned(), (*code).to_owned()))
+    .collect();
+
+    assert_eq!(lint_codes(&fx, &dir, false), expected);
+    assert_eq!(lint_codes(&fx, &dir, true), expected);
+}
+
 #[test]
 fn a_baseline_is_linted_for_a_missing_deviation_a_malformed_line_and_a_duplicate_key() {
     let fx = Fixture::new();
@@ -578,4 +813,133 @@ fn a_crlf_baseline_line_is_malformed_as_the_generated_check_reads_it() {
 
     assert_eq!(lint_codes(&fx, &dir, false), expected);
     assert_eq!(lint_codes(&fx, &dir, true), expected);
+}
+
+#[test]
+fn a_non_utf8_baseline_is_baseline_malformed_in_both_modes() {
+    let fx = Fixture::new();
+    let dir = format_two_adopter(&fx);
+    std::fs::write(
+        dir.join("docs/design/history/4_decisions.md"),
+        "# Decisions\n\n## Long subjects\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        std::fs::read_to_string(dir.join("canon.toml"))
+            .unwrap()
+            .replace("[\"go\"]", "[\"rust\"]"),
+    )
+    .unwrap();
+    let mut baseline = Vec::new();
+    baseline.extend_from_slice("STD-01 §R1\t1\tsrc/".as_bytes());
+    baseline.push(0xff);
+    baseline.extend_from_slice(".rs\n".as_bytes());
+    std::fs::write(dir.join("canon.baseline"), baseline).unwrap();
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "adopter"]);
+    let out = lint_in(&fx, &dir, &["--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let problems = payload["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0]["standard"], "adopt");
+    assert_eq!(problems[0]["code"], "baseline_malformed");
+    assert!(
+        problems[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("is not valid UTF-8"),
+        "{problems:?}"
+    );
+    let adopt = |code: &str| ("adopt".to_owned(), code.to_owned());
+    let expected = vec![adopt("baseline_malformed")];
+    assert_eq!(lint_codes(&fx, &dir, false), expected);
+    assert_eq!(lint_codes(&fx, &dir, true), expected);
+}
+
+#[test]
+fn an_adopter_only_notice_names_the_declaration_and_notes_format_one() {
+    // Format 2 adopter-only: names the declaration and count of adopted standards.
+    let fx = Fixture::new();
+    let dir = format_two_adopter(&fx);
+    std::fs::write(
+        dir.join("docs/design/history/4_decisions.md"),
+        "# Decisions\n\n## Long subjects\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        std::fs::read_to_string(dir.join("canon.toml"))
+            .unwrap()
+            .replace("[\"go\"]", "[\"rust\"]")
+            .replace("[\"STD-01\"]", "[\"STD-01\", \"STD-02\"]"),
+    )
+    .unwrap();
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "clean format 2 adopter"]);
+    for args in [&["."][..], &["--rev", "HEAD"]] {
+        let out = lint_in(&fx, &dir, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        assert_eq!(text(&out.stdout), "", "{args:?}");
+        assert_eq!(
+            text(&out.stderr),
+            ".: no problems in the declaration of 2 adopted standard(s)\n",
+            "{args:?}"
+        );
+    }
+
+    // Format 1 adopter-only (both implicit and explicit format = 1): also notes
+    // that decision anchors were not checked.
+    for header in ["[adopt]", "[adopt]\nformat = 1"] {
+        let fx = Fixture::new();
+        let dir = fx.elsewhere("adopter-one");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("canon.toml"),
+            format!(
+                "{header}\ncanon = \"https://example.invalid/canon\"\n\
+                 standards = [\"STD-01\", \"STD-02\", \"STD-03\"]\n"
+            ),
+        )
+        .unwrap();
+        fx.git(&dir, &["init", "-q"]);
+        fx.git(&dir, &["add", "-A"]);
+        fx.git(&dir, &["commit", "-q", "-m", "clean format 1 adopter"]);
+        for args in [&["."][..], &["--rev", "HEAD"]] {
+            let out = lint_in(&fx, &dir, args);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{args:?}: {}",
+                text(&out.stderr)
+            );
+            assert_eq!(text(&out.stdout), "", "{args:?}");
+            assert_eq!(
+                text(&out.stderr),
+                ".: no problems in the declaration of 3 adopted standard(s) \
+                 (format 1: decision anchors were not checked)\n",
+                "{args:?}"
+            );
+        }
+    }
+
+    // A repository holding both [canon] and [adopt] keeps the canon notice.
+    let (fx, dir) = canon();
+    let both = format!(
+        "{}\n[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n",
+        std::fs::read_to_string(dir.join("canon.toml")).unwrap()
+    );
+    std::fs::write(dir.join("canon.toml"), both).unwrap();
+    let out = lint_in(&fx, &dir, &["."]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(text(&out.stderr), ".: no problems in 1 standard(s)\n");
 }

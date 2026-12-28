@@ -1,4 +1,4 @@
-//! Opens the store and coordinates reads and writes; imports driver, error and repository.
+//! Opens store and coordinates I/O; imports diagnostic, driver, error and repository.
 //!
 //! The [`Store`] facade: one data directory, read as a snapshot, written in
 //! one transaction.
@@ -22,11 +22,13 @@
 //! The store decides nothing about a record: which id comes next, which
 //! records a listing returns and when a command is refused are an app's rules.
 
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::diagnostic::{self, SavedDiagnostic};
 use crate::driver::sqlite::{self, STORE_FILE};
 use crate::error::{Error, Result};
 use crate::repository::{Snapshot, Tx};
-use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 /// How long a writer waits for another writer before refusing (STD-03 R7).
 const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(10);
@@ -201,6 +203,58 @@ impl Store {
     #[must_use]
     pub fn host_config_path(&self) -> PathBuf {
         self.root.join(HOST_CONFIG)
+    }
+
+    /// Where truncated subprocess diagnostics are stored: `<root>/diagnostics`.
+    /// Unit tests only.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn diagnostics_dir(&self) -> PathBuf {
+        self.root.join(diagnostic::DIAGNOSTICS_DIR)
+    }
+
+    /// Persist a redacted diagnostic capture as an owner-only (`0600`) file
+    /// inside `<root>/diagnostics` (`0700`), refusing symlinks, foreign owners,
+    /// unsafe ancestry, or open modes, then prune the oldest files canon
+    /// recorded past [`crate::DIAGNOSTIC_RETENTION`] whose contents still match.
+    /// Retention problems come back in [`SavedDiagnostic::cleanup`], beside
+    /// the saved path.
+    ///
+    /// # Errors
+    ///
+    /// The store's typed [`Error`], translated into `cw_base::Error` here at
+    /// the crate's boundary, when the source tag is invalid, the destination is
+    /// refused, the lock cannot be taken, or the file cannot be written.
+    pub fn save_diagnostic(
+        &self,
+        source: &str,
+        bytes: &[u8],
+    ) -> std::result::Result<SavedDiagnostic, cw_base::Error> {
+        Ok(diagnostic::save(
+            &self.root,
+            self.lock_wait,
+            source,
+            time::OffsetDateTime::now_utc(),
+            bytes,
+        )?)
+    }
+
+    /// Persist a diagnostic capture at an explicit timestamp, for deterministic
+    /// unit tests of retention ordering.
+    #[cfg(test)]
+    pub(crate) fn save_diagnostic_at(
+        &self,
+        source: &str,
+        now: time::OffsetDateTime,
+        bytes: &[u8],
+    ) -> std::result::Result<SavedDiagnostic, cw_base::Error> {
+        Ok(diagnostic::save(
+            &self.root,
+            self.lock_wait,
+            source,
+            now,
+            bytes,
+        )?)
     }
 
     /// Check the data directory (a link, another user's, open to others)

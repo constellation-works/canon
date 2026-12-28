@@ -2,10 +2,8 @@
 //!
 //! The canon format, versions 1 and 2 (docs/format.md), as pure functions over
 //! bytes: `canon.toml` ([`config`]) and an adopter's `[adopt]` in it
-//! ([`adopt`]), an adopter's recorded debt ([`baseline`]), its certification
-//! ledger ([`ledger`]), the `YYYY-MM-DD`
-//! form ([`date`]), the owner's answers to
-//! the foresight questions ([`foresight`]), a
+//! ([`adopt`]), an adopter's recorded debt ([`baseline`]), the `YYYY-MM-DD`
+//! form ([`date`]), a
 //! standard's frontmatter ([`frontmatter`]), its rule bullets and the
 //! numbers its prose names ([`rule`]), its facts index ([`index`]), the
 //! one-line-per-block rule ([`wrap`]), the lint that holds them together
@@ -23,11 +21,9 @@ pub mod baseline;
 pub mod cite;
 pub mod config;
 pub mod date;
-pub mod foresight;
 pub mod frontmatter;
 pub mod glob;
 pub mod index;
-pub mod ledger;
 pub mod lint;
 pub mod listing;
 pub mod part;
@@ -38,7 +34,21 @@ pub mod vendor;
 pub mod vocabulary;
 pub mod wrap;
 
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
+
+/// The value of a key Canon no longer uses, whatever it holds. A removed key
+/// stays accepted for one release (STD-01 R35): `lint::retired_keys` names
+/// each, and nothing reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unused;
+
+impl<'de> Deserialize<'de> for Unused {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        IgnoredAny::deserialize(deserializer).map(|_| Self)
+    }
+}
 
 /// The files of a canon's root directory (the `path` of `[canon]`), by
 /// their path relative to it with `/` separators.
@@ -129,6 +139,51 @@ pub(crate) fn toml_string(text: &str) -> String {
         }
     }
     out.push('"');
+    out
+}
+
+/// Why the TOML document `text` does not parse, as one line: where, and the
+/// parser's reason. Never the line itself or a string value the reason names,
+/// since either may hold a credential (STD-05 R14).
+pub(crate) fn toml_error(text: &str, err: toml::de::Error) -> String {
+    let at = err.span().map(|span| {
+        let before = text.get(..span.start).unwrap_or(text);
+        let line = before.matches('\n').count() + 1;
+        let start = before.rfind('\n').map_or(0, |newline| newline + 1);
+        let column = before[start..].chars().count() + 1;
+        format!("TOML parse error at line {line}, column {column}: ")
+    });
+    at.unwrap_or_default() + &toml_value_error(err)
+}
+
+/// Why a TOML value already parsed does not fit its type, as [`toml_error`]
+/// says it, without a place.
+pub(crate) fn toml_value_error(mut err: toml::de::Error) -> String {
+    // Without its input, the error does not quote the line it is on.
+    err.set_input(None);
+    let message = err.to_string();
+    let line = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    unquoted(&line)
+}
+
+/// `message` with the text of each `string "<text>"` left out: how serde
+/// names a string value of the wrong type, its quotes and backslashes escaped.
+fn unquoted(message: &str) -> String {
+    const NAMED: &str = "string \"";
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(at) = rest.find(NAMED) {
+        out.push_str(&rest[..at]);
+        out.push_str("a string");
+        let mut escaped = false;
+        let end = rest[at + NAMED.len()..].find(|ch| {
+            let closes = ch == '"' && !escaped;
+            escaped = ch == '\\' && !escaped;
+            closes
+        });
+        rest = end.map_or("", |end| &rest[at + NAMED.len() + end + 1..]);
+    }
+    out.push_str(rest);
     out
 }
 

@@ -39,7 +39,7 @@ The gate that enforces each rule in [STD-09](STD-09.md), or `review-only`. Ship 
 | R33 | `checks/project-docs.py`: the root README links the start page, and every guide is within three links of it. Review: the website's links, and the heading over the records. |
 | R34 | `checks/project-docs.py`: both keys are present. Review: the reader is a person in a situation, and not just "users". |
 | R35 | `checks/project-docs.py`: there is text before the first `##`. Review: its first sentence answers the question. |
-| R36 | `checks/project-docs.py` counts words as `wc -w` does, and compares the list with the headings. Run by hand with `--write-contents`, it writes each record's list. |
+| R36 | `checks/project-docs.py` counts words as `wc -w` does, and compares the list with the headings. Run by hand, `scripts/write-contents.py <repository>` writes each record's list. |
 | R37 | review-only. Read as the page's `reader`, looking for the answer to its `question`, or use a cold read (below). |
 | R38 | review-only. Read as the page's `reader`, and list the terms they could not explain, or use a cold read (below). |
 | R39 | `checks/project-docs.py` counts words, and lists a page once, at the block furthest over its cap. |

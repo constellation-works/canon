@@ -3,7 +3,7 @@
 # on the stable toolchain cannot make: R12 blank lines, R13 line width (fixed
 # at 100), R16 one module per use, R19 the rustfmt::skip reason, R21 a type
 # beside its impls, R22 the order of an inherent impl's members and R26 no
-# `super::super`.
+# `super::super`, and shell R2, R4 and R5 on SHELL_SOURCES.
 #
 # The checks, the files they read and their known limits are in
 # scripts/check-source-style.py, which this runs in its `style` mode.

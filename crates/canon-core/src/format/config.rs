@@ -6,10 +6,11 @@
 /// before the format 2 superset, so a format 2 key in a format 1 table is an
 /// unknown key as it always was.
 mod one {
-    use super::{Adopter, Budget, Upkeep};
     use serde::Deserialize;
     use serde::de::IgnoredAny;
     use std::collections::BTreeMap;
+
+    use super::{Adopter, Budget, Unused};
 
     /// The whole file, both tables format 1.
     #[derive(Deserialize)]
@@ -61,8 +62,8 @@ mod one {
         /// Budget lines.
         #[serde(default)]
         budget: BTreeMap<String, Budget>,
-        /// The upkeep cadence.
-        upkeep: Option<Upkeep>,
+        /// No longer used.
+        upkeep: Option<Unused>,
         /// The adopters.
         #[serde(default)]
         adopter: Vec<Adopter>,
@@ -120,6 +121,8 @@ mod one {
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+use super::{Unused, toml_error};
+
 /// The original format, used when an adopter omits its format and when starting a new canon.
 pub const FORMAT: u32 = 1;
 
@@ -161,8 +164,8 @@ pub struct Canon {
     /// Live-rule lines per standard id.
     #[serde(default)]
     pub budget: BTreeMap<String, Budget>,
-    /// When an upkeep pass is due.
-    pub upkeep: Option<Upkeep>,
+    /// `[canon.upkeep]`, no longer used; the release after 0.2.0 refuses it.
+    pub upkeep: Option<Unused>,
     /// The repositories that adopt the canon.
     #[serde(default)]
     pub adopter: Vec<Adopter>,
@@ -180,16 +183,6 @@ impl Canon {
         self.retired
             .iter()
             .any(|entry| entry.id == id && entry.until.is_none())
-    }
-
-    /// The last version the retired standard held under `id` before the
-    /// renumbering gave the number to another standard.
-    #[must_use]
-    pub fn held_until(&self, id: &str) -> Option<u32> {
-        self.retired
-            .iter()
-            .filter(|entry| entry.id == id)
-            .find_map(|entry| entry.until)
     }
 
     /// The retired entry for `id` that applies to an adopter holding
@@ -257,14 +250,6 @@ pub struct Renumbering {
 pub struct Budget {
     /// The number of live rules past which the tool warns.
     pub rules: u32,
-}
-
-/// `[canon.upkeep]`.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Upkeep {
-    /// Normative changes between upkeep passes.
-    pub every: u32,
 }
 
 /// One `[[canon.adopter]]`.
@@ -458,10 +443,10 @@ impl Refusal {
     }
 }
 
-/// Parse `canon.toml` for a format 1 command such as `adopt` or `amend`. Read each table's format
-/// before its fields are parsed strictly, so a later format's new keys are
-/// reported as the format, not as unknown keys. `[canon]` is read first;
-/// `[adopt]`'s `format` may be absent, which means [`FORMAT`].
+/// Parse `canon.toml` in format 1. Read each table's format before its fields
+/// are parsed strictly, so a later format's new keys are reported as the
+/// format, not as unknown keys. `[canon]` is read first; `[adopt]`'s `format`
+/// may be absent, which means [`FORMAT`].
 ///
 /// # Errors
 ///
@@ -484,7 +469,7 @@ pub fn read(text: &str) -> Result<Config, Refusal> {
 /// Parse `canon.toml`, each table in a format from 1 to `newest`.
 pub(crate) fn parse_up_to(text: &str, newest: u32) -> Result<Config, Refusal> {
     let table: toml::Table =
-        toml::from_str(text).map_err(|err| Refusal::Invalid(one_line(&err.to_string())))?;
+        toml::from_str(text).map_err(|err| Refusal::Invalid(toml_error(text, err)))?;
     let known = |found: i64| (1..=i64::from(newest)).contains(&found);
     let canon_format = match table.get("canon").and_then(toml::Value::as_table) {
         Some(canon) => {
@@ -518,15 +503,20 @@ pub(crate) fn parse_up_to(text: &str, newest: u32) -> Result<Config, Refusal> {
         (false, true) => toml::from_str::<one::AdoptOnly>(text).map(drop),
         (false, false) => Ok(()),
     };
-    strict.map_err(|err| Refusal::Invalid(one_line(&err.to_string())))?;
+    strict.map_err(|err| Refusal::Invalid(toml_error(text, err)))?;
     let config: Config =
-        toml::from_str(text).map_err(|err| Refusal::Invalid(one_line(&err.to_string())))?;
+        toml::from_str(text).map_err(|err| Refusal::Invalid(toml_error(text, err)))?;
     if let Some(canon) = &config.canon {
         if !valid_name(&canon.name) {
             return Err(Refusal::Invalid(name_rule(&canon.name)));
         }
         if !beneath(&canon.path) {
             return Err(Refusal::Invalid(path_rule(&canon.path)));
+        }
+        for retired in &canon.retired {
+            if let Some(reason) = retired_control_error(retired) {
+                return Err(Refusal::Invalid(reason));
+            }
         }
     }
     Ok(config)
@@ -591,6 +581,55 @@ pub fn declaration(name: &str, path: &str) -> Result<String, String> {
     if same { Ok(text) } else { Err(name_rule(name)) }
 }
 
+/// A refusal reason when a retired standard's entry carries a control
+/// character in its id, successor, citation keys, targets or destinations.
+fn retired_control_error(retired: &Retired) -> Option<String> {
+    let has_control = |text: &str| text.chars().any(char::is_control);
+    if has_control(&retired.id) {
+        return Some(format!(
+            "retired id {:?} must not contain control characters",
+            retired.id
+        ));
+    }
+    if let Some(into) = retired.into.as_deref().filter(|into| has_control(into)) {
+        return Some(format!(
+            "retired {} into {into:?} must not contain control characters",
+            retired.id
+        ));
+    }
+    if let Some(rules) = &retired.rules {
+        for (key, targets) in rules {
+            if has_control(key) {
+                return Some(format!(
+                    "retired {} rules key {key:?} must not contain control characters",
+                    retired.id
+                ));
+            }
+            if let Some(target) = targets.iter().find(|target| has_control(target)) {
+                return Some(format!(
+                    "retired {} {key} target {target:?} must not contain control characters",
+                    retired.id
+                ));
+            }
+        }
+    }
+    for (key, place) in &retired.relocated {
+        if has_control(key) {
+            return Some(format!(
+                "retired {} relocated key {key:?} must not contain control characters",
+                retired.id
+            ));
+        }
+        if has_control(place) {
+            return Some(format!(
+                "retired {} relocated {key} {place:?} must not contain control characters",
+                retired.id
+            ));
+        }
+    }
+    None
+}
+
 /// The default directory of a canon's or an adopter's standards.
 fn default_path() -> String {
     DEFAULT_DIRECTORY.to_owned()
@@ -599,9 +638,4 @@ fn default_path() -> String {
 /// The default instruction file.
 fn default_instruction_file() -> String {
     "AGENTS.md".to_owned()
-}
-
-/// A multi-line parser message as one line.
-fn one_line(message: &str) -> String {
-    message.split_whitespace().collect::<Vec<_>>().join(" ")
 }

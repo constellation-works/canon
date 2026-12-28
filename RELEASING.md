@@ -1,25 +1,25 @@
 ---
 type: guide
-summary: Operator procedure for validating, tagging and publishing a canon GitHub release and @orbit-tools/canon npm package, and smoke-testing both installers.
+summary: Operator procedure for validating and tagging a canon release, which CI publishes, then promoting it to main and publishing the @orbit-tools/canon npm package.
 reader: "An operator validating, tagging, and publishing a canon release"
-question: "How do you validate a release candidate, publish a GitHub release and npm package, and smoke-test both?"
+question: "How do you validate a release candidate, tag it for publication, promote it to main, and publish and smoke-test npm?"
 created_date: 2026-12-08
-updated_date: 2026-12-12
+updated_date: 2026-12-21
 ---
 
 # Releasing canon
 
-Validate the exact reviewed commit on `agent-main` with CI and version checks, push an annotated `vX.Y.Z` tag so the release workflow builds and drafts the GitHub release, then publish and smoke-test the installer.
+Validate the exact reviewed commit on `agent-main` with CI and version checks, then push an annotated `vX.Y.Z` tag: the release workflow builds, verifies and publishes the GitHub release. Promote the tag to `main` afterwards, as a separate step. Canon follows [STD-16](docs/standards/STD-16-release-engineering/STD-16.md).
 
-Publication is an operator action; preparation creates no tag, GitHub release, or npm publication. Choose an unused version and use the exact commit from the release handoff. Canon is not published to crates.io (`publish = false`, depending on the `cw-kit` satellites by git revision): a release is the tag, its GitHub release (`install.sh` and four platform binaries), and the `@orbit-tools/canon` npm proxy package.
+Pushing the tag is the operator action that publishes; preparation, pull requests, manual workflow runs and merges to `main` create no GitHub release, and nothing publishes npm. Choose an unused version and use the exact commit from the release handoff. Canon is not published to crates.io (`publish = false`): a release is the tag, its GitHub release (`install.sh`, four platform binaries and a signed checksum list), and the `@orbit-tools/canon` npm proxy package.
 
 ## Validate the candidate
 
 1. Fetch `agent-main`, check out the exact reviewed commit, and verify `git status --short` is empty and `git rev-parse HEAD` matches the approved SHA.
-2. Confirm hosted [Linux CI](.github/workflows/ci.yml) and [macOS CI](.github/workflows/ci-macos.yml) passed for that SHA. If a newer commit replaced a waiting macOS run, start one with Actions -> `ci macos` -> **Run workflow** on a branch or tag at that SHA.
+2. Confirm hosted [Linux CI](.github/workflows/ci.yml) and [macOS CI](.github/workflows/ci-macos.yml) completed with full native checks for that SHA. A prose-only Linux run can skip compilation, tests, and MSRV, while a prose-only or portable-diff macOS run can skip its native job. If either workflow lacks a full native run for the candidate SHA, dispatch that workflow with Actions -> `ci` or `ci macos` -> **Run workflow**, selecting a branch or tag at that exact SHA. Both workflows support manual dispatch.
 3. Confirm every version-bearing file agrees with the proposed version (see the table below), resolving any discrepancy before release.
 4. Run `CI=true STANDARDS_STRICT=1 make ci` and `cargo build --locked --release --bin canon`. Check `target/release/canon --version`, `--help`, and `init` then `lint` of a new canon in an isolated `CANON_ROOT` and directory. Record any live check not run.
-5. Compile the version's section of [CHANGELOG.md](CHANGELOG.md) from work merged since the last release, with any `### Breaking` migrations, and review it and the compatibility disposition with Daniel. Land it on `agent-main` via pull request before tagging so the tag carries it.
+5. Compile the version's section of [CHANGELOG.md](CHANGELOG.md) (`## X.Y.Z - <date>`) from work merged since the last release, with any `### Breaking` migrations, and review it and the compatibility disposition with Daniel. It is the release notes. Land it, with the version bump, in a preparation pull request into `agent-main`, and tag only its merged commit once the required checks above passed on that commit.
 
 ### Version files to check
 
@@ -29,8 +29,10 @@ Publication is an operator action; preparation creates no tag, GitHub release, o
 | `Cargo.lock` | Entries for `canon`, `canon-core`, and `canon-store` | `make release-version-check`, `--locked` builds |
 | `npm/package.json` | `version` (names the GitHub Release tag `v<version>` it downloads) | `make release-version-check`, `npm test --prefix npm` |
 | `plugin/plugin.json`, `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Manifest and marketplace `version` | `make release-version-check`, `make plugin-check` |
-| `orbit-plugin/.orbit-plugin/plugin.yaml` | `metadata.version` | `make release-version-check`, `make orbit-plugin-check` |
+| `plugin/.orbit-plugin/plugin.yaml` | `metadata.version` | `make release-version-check`, `make orbit-plugin-check` |
 | `README.md` | Version badge | `make docs-check` |
+| `crates/canon/tests/goldens/version/with-commit.txt`, `without-commit.txt` | The printed version | `make goldens` (the first only; the second is checked when built without a commit) |
+| `release-signing.pub`, `install.sh`, `npm/scripts/install-binary.js` | Both installers' embedded release signing public keys match the committed public key | `make release-key-check` |
 
 ## Publish after confirmation
 
@@ -43,30 +45,101 @@ git push origin vX.Y.Z
 
 The tag push triggers the [release workflow](.github/workflows/release.yml). It fails if the tag does not match `v` plus the second word of `canon --version` (the commit follows in parentheses). Wait for all four native builds and installer smoke tests: `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, and `x86_64-unknown-linux-gnu`.
 
-The workflow creates a GitHub **draft** release containing `install.sh`, one `canon-<target>` binary, and one matching `.sha256` per target.
+When every build passed, the workflow's publish job runs [`scripts/release-publish.sh`](scripts/release-publish.sh). It refuses, writing nothing, if an asset is missing, a binary does not match its `.sha256`, `CHANGELOG.md` has no section for the version, or the signing secret is missing. Otherwise it writes `canon-checksums.txt`, signs it, checks the signature against the committed `release-signing.pub` (see [Release signing key](#release-signing-key)), and publishes `install.sh`, the four `canon-<target>` binaries, their `.sha256` files, `canon-checksums.txt` and `canon-checksums.txt.sig`, with that section as the notes, in one public release; there is no draft to publish by hand. A re-run never replaces a release: it finishes without writing when the public release's asset digests equal the rebuilt ones, and fails otherwise or when a draft exists for the tag.
 
-1. Confirm the tag resolves to the approved SHA, the draft lists all eight binary and checksum assets plus `install.sh`, and each SHA-256 matches its downloaded binary.
-2. Review the draft and replace its generated notes with the version's section of [CHANGELOG.md](CHANGELOG.md).
-3. Publish the draft.
-4. Smoke-test the published release in a disposable directory with `CANON_INSTALL_DIR` and confirm the installed binary prints the expected version:
+1. Confirm the tag resolves to the approved SHA and the release lists all eight binary and checksum assets, `canon-checksums.txt`, `canon-checksums.txt.sig` and `install.sh`.
+2. Smoke-test the published release from this checkout, whose committed `release-signing.pub` verifies the installer before it runs. The commands install into a disposable directory and stop at the first failure; confirm the last line prints the expected version (they need `openssl`):
 
    ```sh
-   dir=$(mktemp -d)
-   curl --fail --location --output "$dir/install.sh" \
-       https://github.com/constellation-works/canon/releases/download/vX.Y.Z/install.sh
-   CANON_INSTALL_DIR="$dir/bin" sh "$dir/install.sh" vX.Y.Z
-   "$dir/bin/canon" --version
+   (
+     set -eu
+     version=vX.Y.Z
+     key=$PWD/release-signing.pub
+     dir=$(mktemp -d)
+     cd "$dir"
+     release=https://github.com/constellation-works/canon/releases/download/$version
+     for asset in install.sh canon-checksums.txt canon-checksums.txt.sig; do
+       curl --fail --show-error --location --proto '=https' --proto-redir '=https' \
+         --output "$asset" "$release/$asset"
+     done
+     openssl dgst -sha256 -verify "$key" -signature canon-checksums.txt.sig canon-checksums.txt
+     test "$(openssl dgst -sha256 -r install.sh | cut -d ' ' -f 1)  install.sh" = \
+       "$(grep ' install\.sh$' canon-checksums.txt)" ||
+       { echo 'install.sh does not match the signed checksum list' >&2; exit 1; }
+     CANON_INSTALL_DIR="$dir/bin" sh install.sh "$version"
+     "$dir/bin/canon" --version
+   )
    ```
 
-5. Advance `main`, which receives only releases, to the tagged commit.
+3. Promote the tag to `main` (below).
+
+## Release signing key
+
+Every release carries `canon-checksums.txt`, a [`sha256sum`](https://www.gnu.org/software/coreutils/manual/html_node/sha256sum-invocation.html)-format list of every other asset (`install.sh` included, but not itself or its signature), and `canon-checksums.txt.sig`, a detached RSA PKCS#1 v1.5 signature over its SHA-256 made as Orbit's release is:
+
+```sh
+openssl dgst -sha256 -sign "$key" -out canon-checksums.txt.sig canon-checksums.txt
+openssl dgst -sha256 -verify release-signing.pub -signature canon-checksums.txt.sig canon-checksums.txt
+```
+
+- **Public key.** [`release-signing.pub`](release-signing.pub) (key id `canon-release-key-1`; RSA 3072-bit, DER SHA-256 `82b413a94819422839126be7d14ab338c583e6d695c53b45503b4b93ca1fc16c`). Both installers, `install.sh` and `npm/scripts/install-binary.js`, embed these bytes; `make release-key-check` fails when either copy differs from the committed key. The constellation CLI compiles the key into itself to install canon.
+- **Private key.** Actions secret `CANON_RELEASE_SIGNING_KEY_PEM` of `constellation-works/canon`, a PEM private key whose public half is `release-signing.pub`. It is canon's own key, not shared with another tool. The publish job passes it only to `scripts/release-publish.sh`, which refuses to publish when it is missing or its signature does not verify against the committed key.
+- **Verification.** `install.sh` downloads `canon-checksums.txt` and its signature, verifies the signature with the embedded key, and only then reads the binary's checksum from the list; it refuses a missing or invalid signature, a list that does not name the binary exactly once, or a binary that does not match. `openssl` is required. `CANON_RELEASE_PUBLIC_KEY_FILE` replaces the key for tests, and only with `CANON_RELEASE_PUBLIC_KEY_FILE_ACKNOWLEDGE_TRUST_CHANGE=1`. The `@orbit-tools/canon` npm package does the same with Node's `crypto` and its own embedded copy of the key (`npm/scripts/install-binary.js`), so it needs no `openssl`; neither installer reads the per-binary `.sha256` files.
+
+### Set up the key (one-time, operator)
+
+Generating the key pair and storing the secret is the operator's act; no task or agent does it, and none needs the private key:
+
+1. Generate the pair offline: `openssl genrsa -out canon-release-key.pem 3072`, then `openssl rsa -in canon-release-key.pem -pubout -out release-signing.pub`.
+2. Store the private key as the Actions secret: `gh secret set CANON_RELEASE_SIGNING_KEY_PEM --repo constellation-works/canon < canon-release-key.pem`. Keep an offline backup in custody independent of GitHub, then remove the working copy.
+3. Commit `release-signing.pub` and the same block in `install.sh` and in `npm/scripts/install-binary.js`; run `make release-key-check`.
+
+### Rotate or revoke the key
+
+Each release's `install.sh` embeds the key that signed that release, so published releases keep installing after a rotation. The npm package of a version embeds the key of the release it was published from; publish it only after the GitHub Release is public, with the key that signed that release. Rotation changes who is trusted, so it is the operator's decision:
+
+1. Generate the successor pair offline, with custody independent of the old private key.
+2. Replace `release-signing.pub` and the embedded blocks in `install.sh` and `npm/scripts/install-binary.js` together, name the new key `canon-release-key-N+1` here, and update `CANON_RELEASE_SIGNING_KEY_PEM`. Run `make release-key-check` and `make release-test`.
+3. Cut a release; it is the first signed by the successor. Tell the constellation CLI's owner to compile in the new key before that release, or it cannot install it.
+4. After a compromise, publish a patch signed by the new key, and delete or mark the exposed releases as broken in their notes.
+
+## Promote to main
+
+`main` receives only releases, through a pull request from the exact tagged commit merged with a merge commit; never push `main` and never promote the `agent-main` tip. [`scripts/release-promote.sh`](scripts/release-promote.sh) reads the fetched refs and writes nothing:
+
+```sh
+git fetch origin --tags
+scripts/release-promote.sh gate vX.Y.Z
+git push origin "vX.Y.Z^{commit}:refs/heads/promote/vX.Y.Z"
+gh pr create --repo constellation-works/canon --base main --head promote/vX.Y.Z \
+    --title "Promote vX.Y.Z to main" --body-file - <<'EOF'
+Promotes the tagged commit vX.Y.Z.
+
+Cases: Unchanged; this PR promotes the already tested tagged tree.
+Coverage: The promotion gate verifies the tag and resulting tree; release validation covers the tagged commit.
+Cost: The tagged tree adds no tests; promotion runs the normal PR checks.
+Validation: Candidate CI and release checks, published release smoke test, and promotion gate passed as described in the release procedure.
+EOF
+```
+
+The evidence in the body describes the preceding release steps; include links or details of the actual results, and correct it if any check was not run. The gate refuses unless the tag is on `origin/agent-main` and merging `origin/main` into it is clean and yields exactly the tagged tree. A refusal means `main` holds something the release lacks, such as an unreconciled hotfix: reconcile it on `agent-main` and cut a new release; do not force anything. Merge the pull request with **Create a merge commit**, never squash or rebase, then check the result:
+
+```sh
+git fetch origin
+scripts/release-promote.sh verify vX.Y.Z
+```
+
+`verify` refuses unless `origin/main` is a merge commit whose second parent is the tagged commit and whose tree is the tagged tree. `make release-test` runs both scripts and the publish script offline.
+
+**`main` does not exist yet.** Canon's repository has no `main` branch, so the gate stops at the first promotion. Before it, an operator creates `main` at the first release's tagged commit and protects it (pull requests only, merge commits allowed); no task or agent creates it.
 
 ## Publish to npm
 
-`@orbit-tools/canon` ([npm/](npm/README.md)) is a proxy and carries no binary. Its postinstall downloads `canon-<target>` and `canon-<target>.sha256` from the GitHub Release whose tag is `v` plus the package version, and installs the binary only when the digest matches. Publication is an operator action; no workflow publishes, and an agent never runs `npm publish`.
+`@orbit-tools/canon` ([npm/](npm/README.md)) is a proxy and carries no binary. Its postinstall downloads `canon-checksums.txt` and `canon-checksums.txt.sig` from the GitHub Release whose tag is `v` plus the package version, verifies the signature with the key embedded in the package, then downloads `canon-<target>` and installs it only when its digest matches the signed list. Publication is an operator action; no workflow publishes, and an agent never runs `npm publish`.
 
 You need publish rights on the `@orbit-tools` npm scope and its one-time password. The manifest sets `publishConfig.access` to `public`. npm versions are immutable.
 
-Do these steps in order after the GitHub Release is public (not a draft):
+Do these steps in order after the GitHub Release is public:
 
 1. Work from a clean checkout of the tagged commit and confirm version alignment:
 
@@ -75,7 +148,7 @@ Do these steps in order after the GitHub Release is public (not a draft):
    python3 -I scripts/check-release-version.py
    ```
 
-2. Confirm the GitHub Release for `vX.Y.Z` is public and holds all eight binary and checksum assets. **npm must never be ahead of its release.**
+2. Confirm the GitHub Release for `vX.Y.Z` is public and holds all eight binary and checksum assets, `canon-checksums.txt`, `canon-checksums.txt.sig`, and `install.sh`. **npm must never be ahead of its release.**
 3. Run the local npm tests, offline smoke checks, and dry run (none publishes):
 
    ```sh
@@ -98,12 +171,12 @@ Do these steps in order after the GitHub Release is public (not a draft):
 
 ### Tag collisions and broken releases
 
-Do not move an existing tag; resolve a tag collision with Daniel. Fix a broken release forward with a patch release, and mark the broken draft or published release as such in its notes.
+Do not move an existing tag; resolve a tag collision with Daniel. Fix a broken release forward with a patch release, and mark the broken release as such in its notes. A draft left by an older workflow blocks the publish job for its tag; delete it by hand before re-running.
 
 ## A dry run
 
-Start Actions -> `release binaries` -> **Run workflow** — or open a pull request touching `.github/workflows/release.yml`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `crates/**`, `install.sh`, or `scripts/test-install.sh`. It builds and smoke-tests all four targets exactly as a tag does, without creating a draft release.
+Open a pull request touching `.github/workflows/release.yml`, `Cargo.toml`, `install.sh`, `scripts/test-install.sh`, `scripts/release-publish.sh`, or `release-signing.pub` for an automatic dry run. For any other change, start Actions -> `release binaries` -> **Run workflow** to request one by hand. Either way it builds and runs installer smoke tests on all four targets, as a tag does. Those tests sign fixture checksums with a throwaway key; the dry run does not use the release signing key or publish a release.
 
 ## Install
 
-See the [install reference](docs/reference/install.md): `npm install -g @orbit-tools/canon` for the npm proxy, `sh install.sh vX.Y.Z` for a release binary, or `cargo install --git https://github.com/constellation-works/canon --locked canon` from source.
+See the [install reference](docs/reference/install.md): `npm install -g @orbit-tools/canon` for the npm proxy, the verified `install.sh` for a release binary, or `cargo install --git https://github.com/constellation-works/canon --locked canon` from source.

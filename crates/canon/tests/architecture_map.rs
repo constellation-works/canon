@@ -15,10 +15,10 @@
 
 mod support;
 
-use support::CommandDeadline;
-
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use support::CommandDeadline;
 use support::script::{copy_script, isolated_path};
 
 /// A one-crate workspace whose `ARCHITECTURE.md` maps every unit, with the

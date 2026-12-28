@@ -2,6 +2,10 @@
 //! report, from the pinned version, the canon's version and whether the
 //! standard's git trees match.
 
+use crate::format::config::Adopt;
+use crate::format::frontmatter::Binds;
+use crate::format::index::State;
+
 /// How far a pin is from the canon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Distance {
@@ -70,7 +74,7 @@ struct Projection {
 
 #[derive(PartialEq, Eq)]
 struct PartBinding {
-    binds: crate::format::frontmatter::Binds,
+    binds: Binds,
     applies: Option<Vec<String>>,
     status: String,
 }
@@ -79,7 +83,7 @@ struct PartBinding {
 struct EntryBinding {
     part: String,
     changed: Option<u32>,
-    state: crate::format::index::State,
+    state: State,
 }
 
 /// The distance of a pin at `pinned` from what the canon holds, `found`.
@@ -105,7 +109,7 @@ pub(crate) fn unchanged(
     old: &crate::format::Tree,
     new: &crate::format::Tree,
     id: &str,
-    adopt: &crate::format::config::Adopt,
+    adopt: &Adopt,
     names: &[String],
 ) -> bool {
     project(old, id, adopt, names)
@@ -116,7 +120,7 @@ pub(crate) fn unchanged(
 fn project(
     tree: &crate::format::Tree,
     id: &str,
-    adopt: &crate::format::config::Adopt,
+    adopt: &Adopt,
     names: &[String],
 ) -> Option<Projection> {
     use crate::format::lint::adopter;

@@ -4,6 +4,9 @@
 //! and names where it went; the rule that takes over names where it came
 //! from.
 
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
 use super::change::{COMMON, Change, Op};
 use super::draft::{Book, Draft};
 use super::edit::{invalid, refused};
@@ -13,8 +16,6 @@ use crate::composition::Ctx;
 use crate::format::index::{Dated, Entry, Facts, Stamp, State};
 use crate::format::part::{Part, SUBGROUP_RULES};
 use crate::format::rule;
-use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 /// A live rule of a standard, found in one of its parts.
 pub(super) struct Found {
@@ -83,7 +84,14 @@ pub(super) fn next_number(draft: &Draft, book: &Book, facts: &Facts) -> u32 {
     let (_, head_dirs) = draft.canon.directories();
     let committed: Vec<Part> = head_dirs
         .get(&book.id)
-        .map(|head| crate::format::part::parts(&draft.canon.head, head, &book.main))
+        .map(|head| {
+            crate::format::part::parts(
+                // `part` is a fn defined here, so no module import
+                &draft.canon.head,
+                head,
+                &book.main,
+            )
+        })
         .unwrap_or_default();
     draft
         .parts(book)
@@ -442,6 +450,7 @@ pub(super) fn transfer(
         version: source.to_version,
         date: today.clone(),
     });
+    super::edit::clear_retired_provenance(&mut left, number);
     left.reach.entry(number).or_default().moved_to = vec![format!("{to} §R{new}")];
     let words = change.text.clone().unwrap_or(found.words);
     enter(

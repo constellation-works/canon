@@ -1,7 +1,10 @@
+//! STD-04 R23: pure glob, selector, range and summary parsing edge cases as tables.
+
+use std::collections::BTreeMap;
+
 use crate::app::resolve::rule::{Selector, as_written, glob_matches, ranges, selector, summary};
 use crate::format::cite;
 use crate::format::vendor::lock::Renumbered;
-use std::collections::BTreeMap;
 
 /// `path` relative to `/repo`, as a resolved root gives it.
 fn under_repo(path: &str) -> Option<String> {
@@ -143,6 +146,20 @@ fn a_summary_is_the_first_sentence_after_an_italic_name() {
         "Code `a. b` stays whole."
     );
     assert_eq!(summary(" *Name only.*"), "Name only.");
+}
+
+#[test]
+fn a_summary_only_skips_abbreviations_at_word_boundaries() {
+    assert_eq!(
+        summary(" Keep secrets out of envs. Next."),
+        "Keep secrets out of envs."
+    );
+    assert_eq!(summary(" Ship to devs. Next."), "Ship to devs.");
+    assert_eq!(
+        summary(" Use a tool, e.g. grep. Next."),
+        "Use a tool, e.g. grep."
+    );
+    assert_eq!(summary(" A vs. B is chosen. Next."), "A vs. B is chosen.");
 }
 
 #[test]

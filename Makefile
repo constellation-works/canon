@@ -1,4 +1,4 @@
-.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync release-version-check orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean cleanup-branches
+.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync release-version-check release-key-check release-test portable-diff-test orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean cleanup-branches
 
 CARGO ?= cargo
 # Every build uses the committed Cargo.lock as is; a stale lock fails instead
@@ -51,6 +51,9 @@ help:
 	@echo "  make plugin-check     Check the plugin's skill mirror, versions and MCP entries"
 	@echo "  make plugin-sync      Mirror skills/canon/ into plugin/skills/canon/"
 	@echo "  make release-version-check  Check Cargo.lock, npm and plugin versions match Cargo.toml"
+	@echo "  make release-key-check    Check install.sh and the npm installer trust exactly release-signing.pub"
+	@echo "  make release-test         The release publish and promotion scripts, offline"
+	@echo "  make portable-diff-test   The macOS CI portable-diff detector against fixture repositories"
 	@echo "  make orbit-plugin-check  The Orbit adapter's unit tests (python3, git, ps; no compile)"
 	@echo "  make orbit-plugin-test   The Orbit adapter's tests against the built canon"
 	@echo "  make installer-test   Run install.sh against the built canon with a fake download (no network)"
@@ -62,7 +65,7 @@ help:
 	@echo "                       skipped for a missing tool"
 	@echo "  make msrv             Check every target with the oldest supported Rust (CI's msrv job)"
 	@echo "  make build | fmt | install | clean"
-	@echo "  make cleanup-branches  List every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches; CONFIRM=1 force-removes them; do not run on a host where an Orbit drain is in progress (DESTRUCTIVE)"
+	@echo "  make cleanup-branches  List every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches; CONFIRM=1 saves uncommitted and ignored files, build output excepted, and force-removes them, keeping a worktree whose submodules hold unsaved work or that is locked, and any branch a kept worktree or an in-progress rebase or bisect holds; do not run on a host where an Orbit drain is in progress (DESTRUCTIVE)"
 
 # ---------------------------------------------------------------------------
 # Cargo targets: skipped while the workspace has no crate
@@ -177,9 +180,15 @@ orbit-plugin-test:
 
 # Source-only structure checks: the architecture map (STD-02 R43), dependency
 # direction and no import cycle (STD-02 R1-R6, R39), unit-test module reachability (STD-02 R19), terminal/stream ownership (STD-01 R17),
-# singular names (STD-12 R1) and the source style rustfmt cannot check
-# (STD-12 R12, R13, R16, R19, R21, R22, R26).
+# a recorded STD-04 R23 reason in each touched unit-test file, process creation
+# in gate scripts only through scripts/bounded_run/, singular names
+# (STD-12 R1) and the source style rustfmt cannot check
+# (STD-12 R12, R13, R16, R19, R21, R22, R26 and shell R2, R4, R5).
 structure:
+	python3 -I .github/test_ci_docs.py
+	python3 scripts/check-test-children.py
+	python3 scripts/check-unit-test-reasons.py
+	python3 -I scripts/check-script-spawns.py
 	./scripts/check-architecture-map.sh
 	./scripts/check-dependency-direction.sh
 	./scripts/check-test-modules.sh
@@ -209,9 +218,11 @@ standards-check:
 # their own target.
 docs-check:
 	python3 scripts/check-readme.py
+	python3 scripts/check-install-docs.py
 	python3 scripts/check-doc-frontmatter.py
 	python3 scripts/generate-feature-board.py --check
 	python3 scripts/check-doc-links.py
+	python3 scripts/check-doc-line-citations.py
 	python3 scripts/generate-doc-index.py --check
 
 # The skill's one source is skills/canon/; the plugin carries a byte-identical
@@ -224,23 +235,38 @@ plugin-sync:
 	python3 -I scripts/sync-plugin.py
 
 # Every shipped manifest (npm/package.json, plugin manifests, marketplace,
-# orbit-plugin/plugin.yaml) and workspace entry in Cargo.lock carries the
+# plugin/.orbit-plugin/plugin.yaml) and workspace entry in Cargo.lock carries the
 # exact [workspace.package].version from Cargo.toml (RELEASING.md).
 release-version-check:
 	python3 -I scripts/check-release-version.py
 
-# The Orbit adapter (orbit-plugin/, its README): the unit tests need python3,
+# install.sh embeds the one release signing public key committed as
+# release-signing.pub (RELEASING.md, Release signing key).
+release-key-check:
+	sh scripts/check-installer-pubkey.sh
+
+# The release publish and promotion scripts against a fake gh and scratch
+# repositories (STD-16 R3 to R10); needs bash and Git 2.38 or later.
+release-test:
+	bash scripts/test-release.sh
+
+# The macOS CI portable-diff detector (.github/workflows/ci-macos.yml), extracted
+# verbatim and run against scratch repositories; needs python3 and git.
+portable-diff-test:
+	python3 -I scripts/test-macos-portable-diff.py
+
+# The Orbit adapter (plugin/.orbit-plugin/, its README): the unit tests need python3,
 # git and a compatible system ps for the native-child fixtures (README, Tests);
 # orbit-plugin-test runs every tool against fixture repositories with
 # the built canon and a fake orbit. The conformance goldens need an installed
 # orbit, which CI does not have, so orbit-plugin-conformance stays local.
-ORBIT_PLUGIN_TESTS := python3 -I -B -m unittest discover -s orbit-plugin/tests
+ORBIT_PLUGIN_TESTS := python3 -I -B -m unittest discover -s plugin/.orbit-plugin/tests
 orbit-plugin-check:
 	$(ORBIT_PLUGIN_TESTS) -p 'test_unit.py'
 
 orbit-plugin-conformance:
-	orbit plugin validate orbit-plugin
-	PATH="$(CURDIR)/target/debug:$$PATH" orbit plugin test orbit-plugin --grant fs,orbit_tools,agent_tools
+	orbit plugin validate plugin
+	PATH="$(CURDIR)/target/debug:$$PATH" orbit plugin test plugin --grant fs,orbit_tools,agent_tools
 
 orbit-plugin-export:
 	@[ -n "$(REV)" ] && [ -n "$(OUT)" ] || { echo "usage: make orbit-plugin-export REV=<commit> OUT=<dir>" >&2; exit 2; }
@@ -252,7 +278,7 @@ feature-board:
 doc-index:
 	python3 scripts/generate-doc-index.py
 
-ci-fast: fmt-check structure standards-check docs-check plugin-check release-version-check orbit-plugin-check
+ci-fast: fmt-check structure standards-check docs-check plugin-check release-version-check release-key-check release-test portable-diff-test orbit-plugin-check
 
 ci-lint: clippy deny
 

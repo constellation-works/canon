@@ -2,6 +2,7 @@
 //! filed once as a correction, its pickup noted, and a re-run filing
 //! nothing twice; an entry the owner can still cancel deferred; and the
 //! quote an item carries being the words its text restates (design §12.2).
+//! STD-04 R23: exercises internal pickup deadline and relay undo fault injection hooks.
 
 #![expect(
     clippy::disallowed_methods,
@@ -9,18 +10,20 @@
     reason = "a test writes a fake scribe and its answers; production code may not"
 )]
 
-use crate::app::amend::Input;
-use crate::app::inbox::import::{cli_pickup, relay_unnoted};
-use crate::app::inbox::relay::Relay;
-use crate::app::inbox::{self, Command, Imported, Outcome, Scribe, Unnoted};
-use crate::script::Call;
-use crate::{Env, Origin, Runtime, State, Surface};
 use canon_store::Store;
 use cw_testkit::TempRoot;
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use crate::app::amend::Input;
+use crate::app::inbox::import::{cli_pickup, relay_unnoted};
+use crate::app::inbox::relay::Relay;
+use crate::app::inbox::{self, Command, Imported, Outcome, Scribe, Unnoted};
+use crate::redact::Redactor;
+use crate::script::{Call, DiagnosticSource, Diagnostics};
+use crate::{Env, Origin, Runtime, State, Surface};
 
 /// A scribe that logs each call and answers `entry list` from `list.json`
 /// in its root; `entry pickup` fails while `fail-pickup` exists, stalls
@@ -264,6 +267,11 @@ fn a_pickup_that_runs_past_its_deadline_is_an_unknown_outcome_not_a_failure() {
             (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),
             (OsString::from("SCRIBE_ROOT"), fake.root().into_os_string()),
         ],
+        Diagnostics::new(
+            DiagnosticSource::Scribe,
+            fake.runtime.state().store().clone(),
+            Redactor::from_env(fake.runtime.state().env()),
+        ),
     )
     .unwrap();
     std::fs::write(fake.root().join("sleep-pickup"), "").unwrap();

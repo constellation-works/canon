@@ -3,7 +3,7 @@
     "annotations": {
       "readOnlyHint": false
     },
-    "description": "Start a canon: canon.toml and the template for standards",
+    "description": "Set up Canon: canon.toml and the template for standards",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -37,7 +37,7 @@
     "annotations": {
       "readOnlyHint": true
     },
-    "description": "Check that a canon follows the format",
+    "description": "Check that a canon or adopter declaration follows the format",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -49,7 +49,7 @@
         },
         "rev": {
           "default": null,
-          "description": "Read the canon at this commit instead of the working tree: a branch,\na tag or a commit id [default: the working tree]",
+          "description": "Read the canon at this branch, tag or commit id [default: the working tree]",
           "type": [
             "string",
             "null"
@@ -62,50 +62,16 @@
   },
   {
     "annotations": {
-      "readOnlyHint": false
+      "readOnlyHint": true
     },
-    "description": "Give a canon in the old layout its canon.toml and rules.toml, once",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "default": ".",
-          "description": "The repository's root, where canon.toml goes",
-          "type": "string"
-        },
-        "name": {
-          "description": "The canon's name: lowercase letters, digits and single hyphens, 1 to\n64 characters",
-          "type": "string"
-        },
-        "path": {
-          "default": null,
-          "description": "The directory the standards live in, beneath the root [default:\ndocs/standards]",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "name"
-      ],
-      "type": "object"
-    },
-    "name": "migrate"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": false
-    },
-    "description": "Read each adopter's pins, integrity and block, and the upkeep due",
+    "description": "Read each adopter's pins, integrity and block",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "clones": {
           "default": null,
-          "description": "The directory holding the adopters' clones, each at <DIR>/<name>\n[default: none; every adopter is unread]",
+          "description": "Adopters' clones, each at <DIR>/<name> [default: none; no adopter read]",
           "type": [
             "string",
             "null"
@@ -113,7 +79,7 @@
         },
         "closed_tasks": {
           "default": [],
-          "description": "Task ids confirmed closed by the caller, for reviewing debts [default: none]",
+          "description": "A task id confirmed closed, for debt checks; repeatable [default: none]",
           "items": {
             "type": "string"
           },
@@ -126,7 +92,7 @@
         },
         "report": {
           "default": null,
-          "description": "Write standard pages and an adopter matrix to this directory\n[default: none, no files are written]",
+          "description": "No longer used and ignored; the next release refuses it [default: none]",
           "type": [
             "string",
             "null"
@@ -134,7 +100,7 @@
         },
         "rev": {
           "default": null,
-          "description": "Read the canon at this commit: a branch, a tag or a commit id\n[default: HEAD]",
+          "description": "Read the canon at this branch, tag or commit id [default: HEAD]",
           "type": [
             "string",
             "null"
@@ -147,150 +113,72 @@
   },
   {
     "annotations": {
-      "readOnlyHint": true
-    },
-    "description": "Compute an upkeep pass's candidates, keep a rule, or close the pass",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "clones": {
-          "default": null,
-          "description": "The directory holding the adopters' clones, each at <DIR>/<name>\n[default: none; the kinds that read adopters are not computed]",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "dir": {
-          "default": ".",
-          "description": "The canon repository's root",
-          "type": "string"
-        },
-        "rev": {
-          "default": null,
-          "description": "Read the canon at this commit: a branch, a tag or a commit id\n[default: HEAD]",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "name": "upkeep"
-  },
-  {
-    "annotations": {
       "readOnlyHint": false
     },
-    "description": "Record that the owner keeps a rule, so later passes skip it",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "default": ".",
-          "description": "The canon's root, which holds canon.toml and is a git checkout",
-          "type": "string"
-        },
-        "reason": {
-          "description": "Why the owner keeps it, one line [default: none; required]",
-          "type": "string"
-        },
-        "rule": {
-          "description": "The rule, as one argument: STD-nn §Rn, the § optional",
-          "type": "string"
-        }
-      },
-      "required": [
-        "rule",
-        "reason"
-      ],
-      "type": "object"
-    },
-    "name": "upkeep_keep"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": false
-    },
-    "description": "Append the line that closes the pass to UPKEEP.md",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "default": ".",
-          "description": "The canon's root, which holds canon.toml and is a git checkout",
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "name": "upkeep_close"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": true
-    },
-    "description": "Report the readings that say whether the canon is governing",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "clones": {
-          "default": null,
-          "description": "The directory holding the adopters' clones, each at <DIR>/<name>\n[default: none; the per-adopter coverage is unavailable]",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "dir": {
-          "default": ".",
-          "description": "The canon repository's root",
-          "type": "string"
-        },
-        "rev": {
-          "default": null,
-          "description": "Read the canon at this commit: a branch, a tag or a commit id\n[default: HEAD]",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "name": "health"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": false
-    },
-    "description": "Add standards to, or remove them from, this repository's declared set",
+    "description": "Add or remove declared standards, or list the canon's",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "not": {
-        "properties": {
-          "canon_url": {
-            "type": "string"
+        "anyOf": [
+          {
+            "properties": {
+              "canon_url": {
+                "type": "string"
+              },
+              "remove": {
+                "const": true
+              }
+            },
+            "required": [
+              "remove",
+              "canon_url"
+            ]
           },
-          "remove": {
-            "const": true
+          {
+            "properties": {
+              "list": {
+                "const": true
+              },
+              "remove": {
+                "const": true
+              }
+            },
+            "required": [
+              "list",
+              "remove"
+            ]
+          },
+          {
+            "properties": {
+              "ids": {
+                "minItems": 1
+              },
+              "list": {
+                "const": true
+              }
+            },
+            "required": [
+              "list",
+              "ids"
+            ]
+          },
+          {
+            "properties": {
+              "ids": {
+                "maxItems": 0
+              },
+              "list": {
+                "const": false
+              }
+            }
           }
-        },
-        "required": [
-          "remove",
-          "canon_url"
         ]
       },
       "properties": {
         "canon_url": {
           "default": null,
-          "description": "The canon's repository URL, to start [adopt] when canon.toml has none\n[default: none; required to start it]",
+          "description": "Canon repository URL, needed without an [adopt] table\n[default: none]",
           "type": [
             "string",
             "null"
@@ -302,12 +190,17 @@
           "type": "string"
         },
         "ids": {
-          "description": "The standard ids to add, or with --remove to drop, as STD-nn",
+          "default": [],
+          "description": "The standard ids to add, or with --remove to drop, as STD-nn;\nrequired without --list",
           "items": {
             "type": "string"
           },
-          "minItems": 1,
           "type": "array"
+        },
+        "list": {
+          "default": false,
+          "description": "List the standards the canon offers instead [default: false]",
+          "type": "boolean"
         },
         "remove": {
           "default": false,
@@ -315,9 +208,6 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "ids"
-      ],
       "type": "object"
     },
     "name": "adopt"
@@ -342,7 +232,7 @@
         },
         "item": {
           "default": null,
-          "description": "Write the change drafted on this inbox item instead of an input\n[default: none]",
+          "description": "Write this inbox item's drafted change, not an input [default: none]",
           "type": [
             "string",
             "null"
@@ -357,38 +247,19 @@
     "annotations": {
       "readOnlyHint": false
     },
-    "description": "Rewrite stale generated INDEX.md files; commits nothing",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "default": ".",
-          "description": "The canon's root, which holds canon.toml and is a git checkout",
-          "type": "string"
-        },
-        "standard": {
-          "default": null,
-          "description": "Only this standard; std-2 reads as STD-02 [default: every standard]",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "name": "reindex"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": false
-    },
     "description": "Clone or update the mirror of the canon this repository declares",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "canon_url": {
+          "default": null,
+          "description": "Canon repository URL, needed without an [adopt] table\n[default: none]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "dir": {
           "default": ".",
           "description": "The repository's root, where canon.toml is [default: .]",
@@ -410,7 +281,7 @@
       "properties": {
         "canon": {
           "default": null,
-          "description": "A local clone of the canon to read instead of the mirror [default:\nnone; the mirror 'canon fetch' fills]",
+          "description": "Local canon clone to read, not the mirror [default: none; the mirror]",
           "type": [
             "string",
             "null"
@@ -421,9 +292,22 @@
           "description": "The repository's root, where canon.toml is [default: .]",
           "type": "string"
         },
+        "dry_run": {
+          "default": false,
+          "description": "Print what the sync would bring, and write nothing [default: false]",
+          "type": "boolean"
+        },
+        "mirrors": {
+          "default": null,
+          "description": "Confirm the commit in DIR's mirrors, offline [default: none; ask the URL]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "to": {
           "default": null,
-          "description": "The canon commit to vendor [default: the mirror's origin/HEAD, or\nHEAD of --canon]",
+          "description": "Canon commit to vendor [default: mirror's origin/HEAD, or HEAD of --canon]",
           "type": [
             "string",
             "null"
@@ -436,43 +320,88 @@
   },
   {
     "annotations": {
-      "readOnlyHint": true
-    },
-    "description": "List the foresight questions and the canon's answer to each",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "default": ".",
-          "description": "The directory holding the canon's canon.toml",
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "name": "foresight"
-  },
-  {
-    "annotations": {
       "readOnlyHint": false
     },
-    "description": "Run the vendored check.sh and say how far each pin is from the canon",
+    "description": "Run check.sh, check the declaration, and report pin distances",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
+      "if": {
+        "properties": {
+          "standard": {
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "standard"
+        ]
+      },
+      "not": {
+        "allOf": [
+          {
+            "properties": {
+              "by_rule": {
+                "const": true
+              }
+            },
+            "required": [
+              "by_rule"
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "properties": {
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "to"
+                ]
+              },
+              {
+                "properties": {
+                  "canon": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "canon"
+                ]
+              },
+              {
+                "properties": {
+                  "base": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "base"
+                ]
+              }
+            ]
+          }
+        ]
+      },
       "properties": {
         "base": {
           "default": null,
-          "description": "A commit of this repository whose canon.baseline may not be raised\nwhile a pin is unchanged [default: none; nothing is compared]",
+          "description": "Refuse a baseline raised since REV on an unchanged pin [default: none]",
           "type": [
             "string",
             "null"
           ]
         },
+        "by_rule": {
+          "default": false,
+          "description": "Count findings per rule; findings never fail it [default: false]",
+          "type": "boolean"
+        },
         "canon": {
           "default": null,
-          "description": "A local clone of the canon to read instead of the mirror [default:\nnone; the mirror 'canon fetch' fills]",
+          "description": "Local canon clone to read, not the mirror [default: none; the mirror]",
           "type": [
             "string",
             "null"
@@ -483,14 +412,32 @@
           "description": "The repository's root, where canon.toml is [default: .]",
           "type": "string"
         },
+        "standard": {
+          "default": [],
+          "description": "With --by-rule, only these standards [default: all adopted]",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "to": {
           "default": null,
-          "description": "The canon commit to measure the pins against [default: the mirror's\norigin/HEAD, or HEAD of --canon]",
+          "description": "Measure pins at [default: the mirror's origin/HEAD, or HEAD of --canon]",
           "type": [
             "string",
             "null"
           ]
         }
+      },
+      "then": {
+        "properties": {
+          "by_rule": {
+            "const": true
+          }
+        },
+        "required": [
+          "by_rule"
+        ]
       },
       "type": "object"
     },
@@ -507,7 +454,7 @@
       "properties": {
         "as_of": {
           "default": null,
-          "description": "Read each citation as it was written on this date, YYYY-MM-DD, so a\nstandard renumbered since is found under the number it had\n[default: today]",
+          "description": "Read citations as written on this date, YYYY-MM-DD [default: today]",
           "type": [
             "string",
             "null"
@@ -520,7 +467,7 @@
         },
         "paths": {
           "default": [],
-          "description": "Paths the change touches, from the repository's root: a bare path\n(a directory when it ends in /), file:<path>, dir:<path> or\nsymbol:<path>#<name>; on the command line a comma separates them, and\nin an MCP tool's array each element is one path [default: none]",
+          "description": "Paths: a file, dir/, file:, dir: or symbol:<path>#<name> [default: none]",
           "items": {
             "type": "string"
           },
@@ -528,7 +475,7 @@
         },
         "standard": {
           "default": null,
-          "description": "Only this standard, with its whole index; std-2 reads as STD-02\n[default: every binding standard]",
+          "description": "Only this standard, in full [default: every binding standard]",
           "type": [
             "string",
             "null"
@@ -536,7 +483,7 @@
         },
         "tags": {
           "default": [],
-          "description": "The change's tags; on the command line a comma separates them, and\nin an MCP tool's array each element is one tag [default: none]",
+          "description": "The change's tags [default: none]",
           "items": {
             "type": "string"
           },
@@ -544,7 +491,7 @@
         },
         "text": {
           "default": null,
-          "description": "The change's words, read for citations such as STD-01 §R12\n[default: none]",
+          "description": "The change's words, read for rule citations [default: none]",
           "type": [
             "string",
             "null"
@@ -566,81 +513,6 @@
     "annotations": {
       "readOnlyHint": false
     },
-    "description": "Record in the ledger that a reader read files against a standard",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "by": {
-          "description": "The reader's label: a model, a crew or a person; not empty, with no\ncontrol character [default: none; required]",
-          "type": "string"
-        },
-        "dir": {
-          "default": ".",
-          "description": "The repository's root, where canon.toml is [default: .]",
-          "type": "string"
-        },
-        "open": {
-          "default": [],
-          "description": "The rules found broken and left, as Rn; on the command line a comma\nseparates them, and in an MCP tool's array each element is one rule\n[default: none; the result is clean]",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "paths": {
-          "description": "The files read, from the repository's root; all get a row or none\ndoes",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "type": "array"
-        },
-        "standard": {
-          "description": "The standard the files were read against, as STD-nn; std-2 reads as\nSTD-02 [default: none; required]",
-          "type": "string"
-        }
-      },
-      "required": [
-        "paths",
-        "standard",
-        "by"
-      ],
-      "type": "object"
-    },
-    "name": "certify"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": false
-    },
-    "description": "Count the repository's findings per rule",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "default": ".",
-          "description": "The repository's root, where canon.toml is [default: .]",
-          "type": "string"
-        },
-        "standard": {
-          "default": [],
-          "description": "Only these standards, as STD-nn; on the command line a comma\nseparates them, and in an MCP tool's array each element is one\nstandard [default: every adopted standard]",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
-      "type": "object"
-    },
-    "name": "audit"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": false
-    },
     "description": "Lower canon.baseline to current findings, or record one rule's counts",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -648,7 +520,7 @@
       "properties": {
         "admit": {
           "default": null,
-          "description": "Record the current counts of this rule, as 'STD-nn §Rn'; it needs an\n[[adopt.deviation]] in canon.toml [default: none; only lower]",
+          "description": "Record a deviated rule's counts, 'STD-nn §Rn' [default: none; only lower]",
           "type": [
             "string",
             "null"
@@ -663,55 +535,6 @@
       "type": "object"
     },
     "name": "baseline"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": true
-    },
-    "description": "List the files a reader still owes, with each standard's totals",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "default": ".",
-          "description": "The repository's root, where canon.toml is [default: .]",
-          "type": "string"
-        },
-        "limit": {
-          "default": 6,
-          "description": "The most files the batch holds [default: 6]",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "lines": {
-          "default": 1500,
-          "description": "The most lines the batch holds; a file longer than this is returned\nalone [default: 1500]",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "skip": {
-          "default": [],
-          "description": "Leave paths matching this glob out of the batch, not the totals;\nrepeat it, or in an MCP tool's array give one glob per element\n[default: none]",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "standard": {
-          "default": [],
-          "description": "Only these standards, as STD-nn; on the command line a comma\nseparates them, and in an MCP tool's array each element is one\nstandard [default: every adopted standard]",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
-      "type": "object"
-    },
-    "name": "due"
   },
   {
     "annotations": {
@@ -740,7 +563,7 @@
         },
         "correction": {
           "default": false,
-          "description": "File a correction: the owner said something that amounts to a rule\n[default: a gap]",
+          "description": "File a correction: the owner's words amount to a rule [default: a gap]",
           "type": "boolean"
         },
         "dir": {
@@ -750,7 +573,7 @@
         },
         "miss": {
           "default": false,
-          "description": "File a miss: the rule was violated and the change was not pointed at\nit [default: a gap]",
+          "description": "File a miss: a violated rule the change was not pointed at [default: a gap]",
           "type": "boolean"
         },
         "quote": {
@@ -763,14 +586,14 @@
         },
         "repo": {
           "default": null,
-          "description": "The repository it surfaced in [default: DIR's name when DIR is a git\ncheckout's root, else unset]",
+          "description": "Repository it surfaced in [default: DIR's name at a git root, else unset]",
           "type": [
             "string",
             "null"
           ]
         },
         "rule": {
-          "description": "The rule: STD-nn@version §Rn, STD-nn@version new (a rule the\nstandard lacks), or new (no standard fits) [default: none; required]",
+          "description": "STD-nn@version §Rn, STD-nn@version new, or new [default: none; required]",
           "type": "string"
         },
         "source": {
@@ -782,7 +605,7 @@
           ]
         },
         "text": {
-          "description": "What happened: the case no rule covers, or how the rule failed\n[default: none; required]",
+          "description": "What happened, or how the rule failed [default: none; required]",
           "type": "string"
         }
       },
@@ -831,7 +654,7 @@
         },
         "state": {
           "default": null,
-          "description": "Only this state: open, drafted, applied, rejected or covered\n[default: open and drafted]",
+          "description": "open, drafted, applied, rejected or covered [default: open and drafted]",
           "type": [
             "string",
             "null"
@@ -933,7 +756,7 @@
       "properties": {
         "applied": {
           "default": null,
-          "description": "The drafted change landed as this version: STD-nn@version\n[default: none; one outcome required]",
+          "description": "Applied as this STD-nn@version [default: none; one outcome required]",
           "type": [
             "string",
             "null"

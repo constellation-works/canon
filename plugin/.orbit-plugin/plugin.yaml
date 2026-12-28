@@ -1,0 +1,187 @@
+# canon's Orbit adapter (docs/design/0-canon/2_design.md, sections 12.1, 13 and 15). Python 3
+# standard library over the canon CLI, which must be on PATH: every tool shapes one or a few
+# `canon --json` calls and the Orbit callbacks the call needs. Orbit keeps dispatch and worktree
+# authority; the adapter never starts a run, picks a worktree or names another workspace.
+# See README.md for each tool, the config, the grants and how to export a revision.
+schemaVersion: 2
+kind: Plugin
+metadata:
+  name: canon
+  version: 0.2.0
+  description: >-
+    canon's engineering rules in Orbit: reports the canon and every adopter's pins, writes one rule change, re-vendors the
+    calling workspace, keeps its one sync task matched to the canon, files gaps, misses (each
+    added to its task's standards note) and corrections into a canon inbox kept as Orbit
+    frictions, and turns each open correction into a decision task and an amend task.
+spec:
+  requires:
+    orbit: ">=0.51.1 <1.0.0"
+    host_api: 1
+    platforms: [linux, macos]
+    programs: [python3, canon, git]
+
+  backend:
+    type: exec
+    command: bin/canon-orbit
+    timeout_ms: 120000
+    sandbox: default
+
+  permissions:
+    fs:
+      # The canon checkout (read at canon_ref from git objects by canon), the mirrors `canon fetch`
+      # fills on the host (canon.sync confirms there that a commit is published), the adopters' clones
+      # (canon.status and canon.drift read each at origin/<branch>), the calling workspace and the
+      # scribe store or relay spool canon.intake imports from.
+      read:
+        - "{{config.canon_root}}"
+        - "{{config.canon_mirrors}}"
+        - "{{config.clones}}"
+        - "{{workspace}}"
+        - "{{config.scribe_root}}"
+      # canon.sync writes the workspace's docs/standards/ and stages its run under plugin state;
+      # canon.amend writes one standard's directory under docs/standards/ of the canon checkout it
+      # is called in; canon.intake's import writes pickups to scribe or its relay spool. Orbit refuses a
+      # root holding the workspace's .git, so AGENTS.md is granted as a single file and written in
+      # place (README.md, Sync).
+      write: ["{{workspace}}/docs/standards", "{{plugin_state}}", "{{config.scribe_root}}"]
+      write_files: ["{{workspace}}/AGENTS.md"]
+    # The callbacks, bound to the calling workspace. canon.drift lists, files, refreshes and holds
+    # its one sync task; canon.misses lists tasks in review and reads review-report.json
+    # (action get); canon.gap with a miss reads the task and writes its standards note;
+    # canon.intake lists and files its pair of tasks; the inbox backend adds, searches and updates frictions.
+    orbit_tools:
+      - orbit.task.list
+      - orbit.task.show
+      - orbit.task.add
+      - orbit.task.update
+      - orbit.task.artifact
+      - orbit.friction
+      - orbit.search
+    network: none
+
+  config:
+    schema: schemas/config.json
+    defaults:
+      # The canon's git checkout on this host. "" means not configured: canon.status, canon.drift,
+      # canon.sync and canon.intake answer `not_configured` until it is set.
+      canon_root: ""
+      canon_ref: origin/agent-main
+      # The directory `canon fetch` fills on this host (<data dir>/canons), read only. The backend has
+      # no network, so canon.sync needs it for a canon at a remote URL. /var/tmp means unset.
+      canon_mirrors: /var/tmp
+      # The directory holding the adopters' clones, each at <clones>/<adopter name>. /var/tmp means
+      # not configured (a grant must name an existing directory); canon.drift needs it.
+      clones: /var/tmp
+      # The human crew a correction's decision task is filed on; canon.intake needs it.
+      decision_crew: ""
+      # What the owner approves before an amend task runs: the decision on its decision task, or
+      # the exact text of the change (`text` files each amend task on hold).
+      amend_approval: decision
+      # Read a local scribe store (cli) or a local relay spool (relay).
+      scribe_source: cli
+      # The store or spool canon.intake imports from. /var/tmp means unset.
+      scribe_root: /var/tmp
+      scribe_program: scribe
+      # Plugin callbacks search the calling workspace for either value. `shared` is retained
+      # for compatibility; see README.md for submitting adopter corrections to intake.
+      inbox_scope: shared
+
+  tools:
+    - name: status
+      description: >-
+        Report the canon at canon_ref and every adopter: canon's own status payload (each
+        standard's version, the canon lint, and per adopter its pins, how far each is behind, its
+        integrity and Claude block), plus any adopter report a former canon.bind sweep left in
+        plugin state (an empty list when none) and each adopter whose pin is not published.
+        Adopters are read under config.clones when set. Writes nothing.
+      execution_kind: read_only
+      mcp_scope: workspace
+      input_schema: { $ref: schemas/status.request.json }
+      output_schema: { $ref: schemas/status.response.json }
+
+    - name: amend
+      description: >-
+        Write one rule change across a standard's files in the calling canon checkout, as
+        `canon amend`: a `change` object (op, standard, expect_version and the op's fields) or an
+        inbox `item` whose drafted change to write. The checkout must be the canon; the change is
+        left uncommitted for review.
+      execution_kind: mutating
+      mcp_scope: workspace
+      input_schema: { $ref: schemas/amend.request.json }
+      output_schema: { $ref: schemas/amend.response.json }
+
+    - name: sync
+      description: >-
+        Re-vendor the calling workspace's docs/standards/ and the managed block of its AGENTS.md at
+        one canon commit (default the tip of canon_ref), then run `canon check` on the result. canon
+        writes into a staged copy under plugin state; the adapter copies back only what changed.
+        Refuses a workspace that has not adopted, or whose canon.toml names another path or
+        instruction file. A sync that would change canon.toml (a retired standard) is refused as
+        `declaration_not_granted`; the workspace owner runs `canon sync`. With `preflight` it runs
+        the same staged sync, writes nothing to the workspace and answers `ready` with the exact
+        commit read from the canon's declared source, or a hold: a code, a reason with any
+        credential removed, and the owner's route.
+      execution_kind: mutating
+      agent_callable: true
+      mcp_scope: workspace
+      input_schema: { $ref: schemas/sync.request.json }
+      output_schema: { $ref: schemas/sync.response.json }
+
+    - name: drift
+      description: >-
+        Keep the calling workspace's one sync task matched to the canon. Reads the workspace's pins
+        at its clone under config.clones through `canon status`; when a pin is behind (or
+        unreadable) it files a task tagged standards-sync requiring canon.sync, or refreshes the
+        open one that has not started; when nothing is behind it files nothing. Before filing or
+        refreshing, it runs canon.sync's preflight at the target and records its proof in the
+        task; a preflight hold files nothing, holds an unstarted task (Orbit's no-drain hold, its
+        description unchanged) and answers `held` with the route; a ready preflight releases it.
+      execution_kind: mutating
+      mcp_scope: workspace
+      input_schema: { $ref: schemas/drift.request.json }
+      output_schema: { $ref: schemas/drift.response.json }
+
+    - name: misses
+      description: >-
+        File a reviewer's not-cited findings as binding misses: reads the review-report.json of one
+        task (`task_id`) or of every task in review, and for each `STD-nn §Rn (not cited)` finding
+        files a miss into the canon inbox and adds the rule to the task's note with source
+        `review`. A retried call refiles nothing.
+      execution_kind: mutating
+      mcp_scope: workspace
+      input_schema: { $ref: schemas/misses.request.json }
+      output_schema: { $ref: schemas/misses.response.json }
+      cli:
+        positional: [task_id]
+
+    - name: gap
+      description: >-
+        File a gap (no rule covers a case, or a rule failed it) into the canon inbox through
+        `canon gap`; with `correction` the owner's words and their source make it a correction;
+        with `miss: {task_id}` a rule the task's note did not cite is filed and bound onto the note.
+      execution_kind: mutating
+      mcp_scope: workspace
+      input_schema: { $ref: schemas/gap.request.json }
+      output_schema: { $ref: schemas/gap.response.json }
+
+    - name: intake
+      description: >-
+        Turn each open correction in the canon inbox into two tasks in the calling workspace,
+        which must be the canon's own checkout (any other is refused workspace_not_canon): a
+        decision task on config.decision_crew and an amend task blocked by it that runs
+        `canon amend --item <id>` and requires no plugin tool; with config.amend_approval `text`
+        the amend task is filed on hold until the owner approves the exact text. Imports new corrections from the
+        scribe store or relay spool first when scribe_root is set.
+        Files each pair once and at most ten pairs per call.
+      execution_kind: mutating
+      mcp_scope: workspace
+      input_schema: { $ref: schemas/intake.request.json }
+      output_schema: { $ref: schemas/intake.response.json }
+
+  definitions:
+    # Jobs only. The routines under definitions/routines/ are per-workspace templates: Orbit
+    # seeds a plugin routine under one name in every workspace, and routine names are unique on a
+    # host (README.md, Routines).
+    jobs: [definitions/jobs/drift.yaml, definitions/jobs/intake.yaml]
+
+  tests: [tests/conformance/*.yaml]

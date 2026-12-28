@@ -6,15 +6,15 @@ Arguments:
   [DIR]  The canon's root, which holds canon.toml and is a git checkout [default: .]
 
 Options:
-      --input <FILE>  The change, as a JSON file, or - for standard input [default: none; required unless --item]
-      --item <ID>     Write the change drafted on this inbox item instead of an input [default: none]
+      --input <FILE>  JSON change file, or - for stdin [default: none; required unless --item]
+      --item <ID>     Write this inbox item's drafted change, not an input [default: none]
   -h, --help          Print help
   -V, --version       Print version
 
 Global options:
       --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
-      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
-      --json             Shorthand for --format json [default: false]
+      --format <FORMAT>  auto, table or json [default: $CANON_FORMAT, else auto]
+      --json             Same as --format json [default: false]
 
 Examples:
   canon amend --input change.json

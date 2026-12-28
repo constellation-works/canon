@@ -67,6 +67,8 @@ Browsers omit `Origin` on same-origin `GET`, so only a `Host` check stops a read
 
 **R21.** *Candidate S5.* ORB-12767: the plugin loader never verified `manifest_digest`. Grants recorded by name applied to whatever `plugin.yaml` was on disk, and audit rows attested a digest that did not run. ORB-12803: plugin sync installed an unverified source identity and reported a mismatched pin as satisfied. Consent given to one set of bytes has to stop applying when the bytes change. Orbit now registers a plugin with a rewritten manifest as inactive, and its diagnostic names both digests.
 
+Binding the digest to the named file alone leaves the grant open to everything else that shapes the run. A user-writable interpreter or loader can be swapped behind an approved script, and a source re-read after verification can hand over different bytes from the ones checked. Either way, consent given to one set of bytes applies to another. Covering every execution-determining input, and running only what was verified, closes both. An interpreter in a location the user cannot write is trusted by location, so a system update does not invalidate every grant.
+
 **R22.** *Candidate S5.* A name is a key only if it is unique:
 - ORB-12804: colliding plugin definition names overwrote another plugin's seeded schedules.
 - ORB-12787: a plugin's skill directory was linked into the provider's skills directory without a namespace, so a plugin with no grants replaced Orbit's own skill for every workspace on the host.
@@ -77,3 +79,15 @@ Browsers omit `Origin` on same-origin `GET`, so only a `Host` check stops a read
 **R24.** *Candidate S6.* ORB-12684: vendored copies of DOMPurify and marked in the dashboard had no dependency record, so no advisory service could see them. A dependency that nothing records is one a published advisory never reaches. Orbit added a package manifest that Dependabot watches, plus a vendor manifest whose digests CI checks against the served files.
 
 **R25.** *Candidate S6.* ORB-11065: the SSH MCP acceptance token was the random part of a temporary-file name, drawn from a non-cryptographic generator with a predictable seed. That token was the only thing between an ordinary remote command and a forged MCP identity. Temporary-name, hashing and simulation generators are built to be fast, not unguessable. *Rust:* `getrandom::fill`, or `rand::rngs::OsRng`. *Python:* the `secrets` module, never `random`.
+
+**R26.** A weekly review can miss changes that ship between reviews (ORB-37207).
+
+**R27.** A later reader can otherwise mistake an untrusted suggestion for an operator decision (ORB-37210).
+
+**R28.** A user following recovery guidance can otherwise execute unintended commands (ORB-37210).
+
+**R29.** A check after installation cannot prevent earlier code execution (ORB-37209).
+
+**R30.** A fix alone leaves the next reviewer with the same blind spot (ORB-37206).
+
+One defect can recur across tools and entry points. Mapping each finding to an enforceable rule and a demonstrated regression check preserves the lesson even when review originally found the issue.

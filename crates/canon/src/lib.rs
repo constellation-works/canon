@@ -29,14 +29,15 @@ mod error;
 mod mcp;
 mod output;
 
-pub use cli::every_command;
-pub use mcp::server as mcp_server;
-
 use canon_core::{APP, Env, Origin, Surface};
-use cli::Invocation;
 use cw_cli::{Logging, Probe};
 use std::ffi::OsString;
 use std::process::ExitCode;
+
+use cli::{Invocation, Parsed};
+
+pub use cli::every_command;
+pub use mcp::server as mcp_server;
 
 /// The Markdown table of every environment variable the CLI reads: the
 /// kit's, which the kit declares and lists (`KIT_VARS`), then the CLI's own,
@@ -58,7 +59,14 @@ pub fn run(args: &[OsString], env: &Env) -> ExitCode {
     let help_width = output::decide(env, probe, None).width();
 
     let cli = match cli::Cli::parse_args(args, help_width) {
-        Ok(cli) => cli,
+        Ok(Parsed::Cli(cli)) => *cli,
+        Ok(Parsed::Completions(matches, global)) => {
+            let mut sink = output::sink(output::decide(env, probe, global.requested_format()));
+            if let Err(err) = global.check() {
+                return output::fail(&mut sink, &err);
+            }
+            return output::completions(&matches, &cli::completion_root(), env, probe);
+        }
         Err(err) => {
             let requested = cli::raw_requested_format(args);
             return output::finish_parse_error(&err, env, probe, requested);

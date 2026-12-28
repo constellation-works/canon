@@ -1,11 +1,12 @@
 //! Reads of a working tree: a file's bytes, a directory's files, and whether
 //! a path exists or is a directory.
 
-use super::error::classify;
-use super::{Error, FILE_CAP, TREE_CAP, Worktree, join};
-use crate::format::{File, FileKind, Tree};
 use std::io::Read as _;
 use std::path::Path;
+
+use super::error::classify;
+use super::{Error, FILE_CAP, TREE_CAP, Worktree, is_skipped, join, metadata_if_present};
+use crate::format::{File, FileKind, Tree};
 
 impl Worktree {
     /// The bytes of the regular file at `path`.
@@ -124,19 +125,7 @@ impl Worktree {
     /// [`Error`] when the path leaves the root, crosses a link on the way,
     /// or the check fails.
     pub fn exists(&self, path: &str) -> Result<bool, Error> {
-        let full = match self.contained(path) {
-            Ok(full) => full,
-            Err(err @ Error::Link { .. }) => {
-                // The link is the last component when its parent holds none.
-                let parent = path.rsplit_once('/').map(|(parent, _)| parent);
-                return match parent {
-                    None => Ok(true),
-                    Some(parent) if self.contained(parent).is_ok() => Ok(true),
-                    Some(_) => Err(err),
-                };
-            }
-            Err(err) => return Err(err),
-        };
+        let full = self.located(path)?;
         self.exists_at(path, &full)
     }
 
@@ -150,35 +139,6 @@ impl Worktree {
         self.exists_at(path, &full)
     }
 
-    /// Whether `path` is a regular file, not following a link at its end;
-    /// `false` when nothing is there, a link is on the way or at its end, or
-    /// a component above it is a file.
-    ///
-    /// # Errors
-    ///
-    /// [`Error`] when the path leaves the root or the check fails.
-    pub(crate) fn is_file(&self, path: &str) -> Result<bool, Error> {
-        let full = match self.contained(path) {
-            Ok(full) => full,
-            Err(Error::Link { .. } | Error::NotFound { .. } | Error::NotDirectory { .. }) => {
-                return Ok(false);
-            }
-            Err(err) => return Err(err),
-        };
-        match std::fs::symlink_metadata(&full) {
-            Ok(meta) => Ok(meta.is_file()),
-            Err(source)
-                if matches!(
-                    source.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
-                Ok(false)
-            }
-            Err(source) => Err(classify(path, source)),
-        }
-    }
-
     /// Whether `path` is a directory, not following a link at its end;
     /// `false` when nothing is there or a component above it is a file.
     ///
@@ -188,18 +148,7 @@ impl Worktree {
     /// check fails.
     pub fn is_dir(&self, path: &str) -> Result<bool, Error> {
         let full = self.contained(path)?;
-        match std::fs::symlink_metadata(&full) {
-            Ok(meta) => Ok(meta.is_dir()),
-            Err(source)
-                if matches!(
-                    source.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
-                Ok(false)
-            }
-            Err(source) => Err(classify(path, source)),
-        }
+        Ok(metadata_if_present(path, &full)?.is_some_and(|meta| meta.is_dir()))
     }
 
     fn walk(
@@ -220,7 +169,10 @@ impl Worktree {
             } else {
                 base.join(&rel)
             };
-            let shown = join(path, &rel);
+            let shown = match join(path, &rel) {
+                empty if empty.is_empty() => ".".to_owned(),
+                shown => shown,
+            };
             let entries = std::fs::read_dir(&dir).map_err(|source| classify(&shown, source))?;
             for entry in entries {
                 let entry = entry.map_err(|source| Error::Io {
@@ -232,7 +184,7 @@ impl Worktree {
                         path: shown.clone(),
                     });
                 };
-                if name.eq_ignore_ascii_case(".git") || name == ".DS_Store" {
+                if is_skipped(&name) {
                     continue;
                 }
                 let child = join(&rel, &name);

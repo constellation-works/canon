@@ -1,23 +1,32 @@
 //! The `adopt` app: edit the standards an adopter's `[adopt]` declares in
-//! its `canon.toml`. Audited, since it writes. It vendors nothing: `sync`
-//! does that.
+//! its `canon.toml`, and list the ones its canon offers. A change is audited,
+//! since it writes: the declaration, and the canon's mirror when there is
+//! none yet. A listing only reads. Neither vendors anything: `sync` does that.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
-//! app's. The one flow is `declare.rs`; the edit itself is
-//! `format::adopt::change`, a pure function over the file's text.
+//! app's. The flows are `declare.rs` and `list.rs`; both read the canon
+//! through `canon.rs`, and `rule.rs` decides which ids it offers. The edit
+//! itself is `format::adopt::change`, a pure function over the file's text,
+//! which also refuses a change that would give the table a lint error.
 
+mod canon;
 mod declare;
+mod list;
+mod rule;
 
 #[cfg(test)]
 mod tests;
 
-use crate::composition::{Ctx, Runtime, State};
-use crate::format::adopt::Refusal;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-pub use crate::format::adopt::Change;
+use crate::app::fetch;
+use crate::app::sync::Refusal as CanonRefusal;
+use crate::composition::{Ctx, Runtime, State};
+use crate::format::adopt::Refusal;
+
+pub use crate::format::adopt::{Change, Finding};
 
 /// What the `adopt` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +43,13 @@ pub enum Command {
         /// The canon's URL, to start an `[adopt]` table when there is none.
         canon: Option<String>,
     },
+    /// List the standards of the canon the repository at `root` adopts from.
+    List {
+        /// The repository's root, where `canon.toml` is.
+        root: PathBuf,
+        /// The canon's URL, read when `root` declares no `[adopt]` table.
+        canon: Option<String>,
+    },
 }
 
 impl Command {
@@ -42,8 +58,52 @@ impl Command {
     pub(crate) fn audit(&self) -> Option<AuditMeta> {
         match self {
             Self::Declare { .. } => Some(AuditMeta::new("adopt")),
+            Self::List { .. } => None,
         }
     }
+}
+
+/// Whether added ids were looked up in the canon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Checked {
+    /// A removal looks nothing up.
+    NotNeeded,
+    /// No mirror can hold the declared canon, such as a local path, so the
+    /// ids were written unchecked.
+    NoMirror,
+    /// The canon has every id, at its default commit.
+    Offered {
+        /// The canon's URL, when this run fetched its first mirror.
+        fetched: Option<String>,
+    },
+}
+
+/// What profile detection found in the repository for a new format 2 table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Detected {
+    /// The profile keys whose `detect` globs match a file in the repository.
+    Matched(Vec<String>),
+    /// Walking the repository failed, so matching profile keys could not be
+    /// determined.
+    Unread {
+        /// Why the repository could not be walked.
+        reason: String,
+    },
+}
+
+/// One standard a canon offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offered {
+    /// `STD-nn`.
+    pub id: String,
+    /// Its version; `None` when its frontmatter has none the format reads.
+    pub version: Option<u32>,
+    /// Its title, when its frontmatter has one.
+    pub title: Option<String>,
+    /// Its status, as its frontmatter spells it, when it has one.
+    pub status: Option<String>,
+    /// Whether `[adopt] standards` lists it.
+    pub declared: bool,
 }
 
 /// What an `adopt` command produced.
@@ -61,6 +121,26 @@ pub enum Outcome {
         standards: Vec<String>,
         /// Whether this run created `canon.toml`.
         created: bool,
+        /// Whether the ids were looked up in the canon.
+        checked: Checked,
+        /// The lint warnings the change causes.
+        warnings: Vec<Finding>,
+        /// For a new format 2 table, what profile detection found in the
+        /// repository; `None` for any other change.
+        detected: Option<Detected>,
+    },
+    /// The canon's standards were listed; the repository was not written.
+    Listed {
+        /// The root, as given.
+        root: PathBuf,
+        /// The canon's URL.
+        url: String,
+        /// The canon's name.
+        name: String,
+        /// The commit read, the mirror's default.
+        commit: String,
+        /// Each standard the canon offers, in id order.
+        standards: Vec<Offered>,
     },
 }
 
@@ -76,6 +156,42 @@ pub enum Error {
         /// Why.
         refusal: Refusal,
     },
+    /// The canon lacks or retired an id to add, or cannot be read.
+    #[error(
+        "{root}: {message}{fetch}",
+        root = root.display(),
+        message = refusal.message(),
+        fetch = fetched
+            .as_ref()
+            .map(|url| format!("; this run fetched the canon {url}"))
+            .unwrap_or_default()
+    )]
+    Canon {
+        /// The root, as given.
+        root: PathBuf,
+        /// Why, as `sync` says it.
+        refusal: Box<CanonRefusal>,
+        /// The canon's URL, when this run fetched its first mirror.
+        fetched: Option<String>,
+    },
+    /// The canon has no mirror, and this command fetches none.
+    #[error(
+        "{root}: the canon {url} has no mirror yet; run {command}",
+        root = root.display(),
+        command = fetch_command(root, url)
+    )]
+    NotFetched {
+        /// The root, as given.
+        root: PathBuf,
+        /// The canon's URL.
+        url: String,
+    },
+    /// The canon's first mirror could not be fetched.
+    #[error(transparent)]
+    Fetch(#[from] fetch::Error),
+    /// The canon's URL is refused, or its mirror could not be read.
+    #[error(transparent)]
+    Git(#[from] crate::git::Error),
     /// The working tree could not be read or written.
     #[error(transparent)]
     Worktree(#[from] crate::worktree::Error),
@@ -87,6 +203,10 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Refused { refusal, .. } => refusal.code(),
+            Self::Canon { refusal, .. } => refusal.code(),
+            Self::NotFetched { .. } => "canon_not_fetched",
+            Self::Fetch(err) => err.code(),
+            Self::Git(err) => err.code(),
             Self::Worktree(err) => err.code(),
         }
     }
@@ -98,22 +218,32 @@ impl Error {
             Self::Refused { refusal, .. } => match refusal {
                 Refusal::Config(_) | Refusal::Unsupported(_) => Kind::Config,
                 Refusal::Invalid(_) | Refusal::NoIds | Refusal::CanonUrlWithRemove => Kind::Usage,
-                Refusal::NotDeclared | Refusal::Duplicate(_) | Refusal::NotAdopted(_) => {
-                    Kind::Refused
-                }
+                Refusal::NotDeclared
+                | Refusal::Duplicate(_)
+                | Refusal::NotAdopted(_)
+                | Refusal::Lint(_) => Kind::Refused,
             },
+            Self::Canon { refusal, .. } => refusal.kind(),
+            Self::NotFetched { .. } => Kind::Refused,
+            Self::Fetch(err) => err.kind(),
+            Self::Git(err) => err.kind(),
             Self::Worktree(err) => err.kind(),
         }
     }
 }
 
 /// The `adopt` app's one translator into the workspace's error type
-/// (STD-02 R12): a working-tree failure crosses as its own error.
+/// (STD-02 R12): a fetch, git or working-tree failure crosses as its own
+/// error.
 impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         match err {
+            Error::Fetch(fetch) => fetch.into(),
+            Error::Git(git) => git.into(),
             Error::Worktree(write) => write.into(),
-            Error::Refused { .. } => Self::new(err.kind(), err.code(), err),
+            Error::Refused { .. } | Error::Canon { .. } | Error::NotFetched { .. } => {
+                Self::new(err.kind(), err.code(), err)
+            }
         }
     }
 }
@@ -142,6 +272,7 @@ impl App for AdoptApp {
                 ids,
                 canon,
             } => declare::declare(ctx, root, change, ids, canon.as_deref()),
+            Command::List { root, canon } => list::list(ctx, root, canon),
         }
     }
 
@@ -155,4 +286,22 @@ impl App for AdoptApp {
 /// settled by the caller once the outcome is shown.
 pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
     cw_app::exec::<AdoptApp>(runtime, origin, command)
+}
+
+/// The command that mirrors the canon at `url` for the repository at `root`,
+/// to run where this one ran.
+fn fetch_command(root: &Path, url: &str) -> String {
+    let mut command = format!("canon fetch --canon-url {}", shell_quoted(url));
+    if root != Path::new(".") {
+        let root = root.display().to_string();
+        command.push_str(" --dir ");
+        command.push_str(&shell_quoted(&root));
+    }
+    command
+}
+
+/// `value` as one word of a shell command a reader can paste, whatever a
+/// declaration put in it.
+fn shell_quoted(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }

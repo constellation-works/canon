@@ -2,8 +2,7 @@
 //! canon at one commit and of each adopter's clone at its ref, from git
 //! objects; an adopter it cannot read is listed with the reason; a pin is
 //! current, behind or editorially behind; a changed vendored file or a
-//! missing block reads as tampered; upkeep counts the version bumps since
-//! `UPKEEP.md` last changed; and it exits 0 whatever is out of step.
+//! missing block reads as tampered; and it exits 0 whatever is out of step.
 #![cfg_attr(
     test,
     allow(
@@ -23,14 +22,19 @@ mod support;
 use cw_testkit::Goldens;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+
 use support::{Fixture, text, tree};
+
+/// The format 2 fixture canon, which retired `STD-03` into `STD-01 §R1`
+/// and `CP-1`.
+const CANON_TWO: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../canon-core/tests/fixture/canon-two"
+);
 
 /// The adopters the canon declares: three cloned in the clones directory,
 /// one not cloned.
 const ADOPTERS: &str = r#"
-[canon.upkeep]
-every = 1
-
 [[canon.adopter]]
 name = "kept"
 url = "https://example.invalid/kept"
@@ -264,31 +268,6 @@ fn a_changed_vendored_file_or_a_missing_block_reads_as_tampered() {
 }
 
 #[test]
-fn upkeep_counts_version_bumps_since_upkeep_md_last_changed() {
-    let fx = Fixture::new();
-    let (dir, clones) = canon(&fx);
-    let first = status(&fx, &dir, &clones);
-    std::fs::write(dir.join("standards/UPKEEP.md"), "- pass\n").unwrap();
-    let pass = commit(&fx, &dir, "upkeep pass");
-    let after = status(&fx, &dir, &clones);
-    let standard = dir.join("standards/STD-01-todo-comments/STD-01.md");
-    let rules = std::fs::read_to_string(&standard).unwrap();
-    std::fs::write(&standard, rules.replace("version: 1", "version: 2")).unwrap();
-    commit(&fx, &dir, "v2");
-    let bumped = status(&fx, &dir, &clones);
-
-    let upkeep = |read: &Value| {
-        let upkeep = &read["upkeep"];
-        (upkeep["changes"].as_u64(), upkeep["due"].as_bool())
-    };
-    assert_eq!(upkeep(&first), (Some(1), Some(true)));
-    assert!(first["upkeep"]["since"].is_null());
-    assert_eq!(upkeep(&after), (Some(0), Some(false)));
-    assert_eq!(after["upkeep"]["since"], pass.as_str());
-    assert_eq!(upkeep(&bumped), (Some(1), Some(true)));
-}
-
-#[test]
 fn the_table_has_a_row_per_pin_and_the_notice_counts_the_adopters() {
     let fx = Fixture::new();
     let (dir, clones) = canon(&fx);
@@ -315,7 +294,7 @@ fn the_table_has_a_row_per_pin_and_the_notice_counts_the_adopters() {
     );
     let stderr = text(&out.stderr);
     assert!(
-        stderr.contains("lint clean; 2 adopter(s) read, 2 unread; upkeep due (1/1)"),
+        stderr.contains("lint clean; 2 adopter(s) read, 2 unread; "),
         "{stderr}"
     );
     // Without --clones no adopter is read, and each says why.
@@ -508,7 +487,7 @@ fn a_name_that_is_not_one_plain_segment_names_no_clone() {
 }
 
 #[test]
-fn status_lint_counts_match_rev_lint_for_foresight_problems() {
+fn status_lint_counts_match_rev_lint() {
     let fx = Fixture::new();
     let dir = fx.canon("canon");
     fx.git(&dir, &["init", "-q"]);
@@ -516,8 +495,10 @@ fn status_lint_counts_match_rev_lint_for_foresight_problems() {
     let canon = dir.display().to_string();
 
     // A value outside a table is malformed: `lint --rev` fails it.
-    std::fs::write(dir.join("standards/foresight.toml"), "orphan = \"x\"\n").unwrap();
-    commit(&fx, &dir, "malformed foresight");
+    let index = dir.join("standards/STD-01-todo-comments/rules.toml");
+    let sound = std::fs::read_to_string(&index).unwrap();
+    std::fs::write(&index, format!("orphan = \"x\"\n{sound}")).unwrap();
+    commit(&fx, &dir, "malformed index");
 
     let lint = fx.run(&["lint", &canon, "--rev", "HEAD", "--json"]);
     assert_eq!(lint.status.code(), Some(1), "{}", text(&lint.stderr));
@@ -535,7 +516,7 @@ fn status_lint_counts_match_rev_lint_for_foresight_problems() {
         errors,
         "{linted}"
     );
-    assert_eq!(linted["problems"][0]["code"], "foresight_invalid");
+    assert_eq!(linted["problems"][0]["code"], "index_invalid");
 
     // `status` reads the same commit and reports the same lint.
     let out = fx.run(&["status", &canon, "--json"]);
@@ -544,13 +525,9 @@ fn status_lint_counts_match_rev_lint_for_foresight_problems() {
     assert_eq!(read["lint"]["ok"], false, "{read}");
     assert_eq!(read["lint"]["error_count"], errors, "{read}");
 
-    // A well-formed `foresight.toml` lints clean in both.
-    std::fs::write(
-        dir.join("standards/foresight.toml"),
-        "[Q-secrets-1]\nrule = \"STD-01 §R1\"\n\n[Q-spending-1]\nnot_applicable = \"The project spends nothing.\"\n\n[Q-publishing-4]\naccepted = \"The release check calls home until a mirror exists.\"\n",
-    )
-    .unwrap();
-    commit(&fx, &dir, "well-formed foresight");
+    // The index put back lints clean in both.
+    std::fs::write(&index, sound).unwrap();
+    commit(&fx, &dir, "sound index");
 
     let lint = fx.run(&["lint", &canon, "--rev", "HEAD", "--json"]);
     assert_eq!(lint.status.code(), Some(0), "{}", text(&lint.stderr));
@@ -562,27 +539,6 @@ fn status_lint_counts_match_rev_lint_for_foresight_problems() {
     let read: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(read["lint"]["ok"], true, "{read}");
     assert_eq!(read["lint"]["error_count"], 0, "{read}");
-}
-
-#[test]
-fn in_a_shallow_clone_of_the_canon_upkeep_is_unknown() {
-    let fx = Fixture::new();
-    let (dir, clones) = canon(&fx);
-    let shallow = fx.elsewhere("shallow");
-    let source = format!("file://{}", dir.display());
-    let parent = shallow.parent().unwrap().to_path_buf();
-    let target = shallow.display().to_string();
-    fx.git(&parent, &["clone", "-q", "--depth", "1", &source, &target]);
-
-    let read = status(&fx, &shallow, &clones);
-
-    let upkeep = &read["upkeep"];
-    assert!(
-        upkeep["changes"].is_null() && upkeep["due"].is_null(),
-        "{upkeep}"
-    );
-    assert_eq!(upkeep["unknown"], "shallow_clone");
-    assert_eq!(named(&read, "kept")["state"], "read");
 }
 
 #[test]
@@ -765,111 +721,47 @@ fn status_refuses_a_file_of_a_later_format_by_name_and_writes_nothing() {
     }
 }
 
+/// STD-01 R35: a removed flag and removed keys stay accepted for one release,
+/// each use naming the key on stderr and changing nothing else.
 #[test]
-fn reports_share_the_status_snapshot_and_refuse_standard_directories() {
+fn a_retired_flag_and_retired_keys_are_accepted_ignored_and_named() {
     let fx = Fixture::new();
-    let (dir, clones) = canon(&fx);
-    let config = dir.join("canon.toml");
-    let content = std::fs::read_to_string(&config)
-        .unwrap()
-        .replace("format = 1", "format = 2");
-    std::fs::write(config, content).unwrap();
-    let standard = dir.join("standards/STD-01-todo-comments");
-    let main = standard.join("STD-01.md");
-    let content = std::fs::read_to_string(&main)
-        .unwrap()
-        .replace("version: 1", "version: 1\nstatus: active");
-    std::fs::write(main, content).unwrap();
-    std::fs::create_dir_all(standard.join("rust")).unwrap();
+    let (dir, _) = canon(&fx);
+    let path = dir.to_str().unwrap();
+    let destination = fx.elsewhere("report");
+    let plain = fx.run(&["status", path, "--json"]);
+    let flagged = fx.run(&[
+        "status",
+        path,
+        "--report",
+        destination.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(flagged.status.code(), Some(0), "{}", text(&flagged.stderr));
+    assert_eq!(text(&flagged.stdout), text(&plain.stdout));
+    let warned = text(&flagged.stderr);
+    assert!(
+        warned.contains("WARN") && warned.contains("--report is no longer used"),
+        "{warned}"
+    );
+    assert!(!destination.exists());
+
+    let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
     std::fs::write(
-        standard.join("rust/rules.md"),
-        "---\nsubgroup: rust\ntitle: Rust\nstatus: active\n---\n\n## Rules\n",
+        dir.join("canon.toml"),
+        format!("{config}\n[canon.upkeep]\nevery = 10\n"),
     )
     .unwrap();
-    commit(&fx, &dir, "format 2");
-    for (name, decision) in [("kept", "docs/one.md"), ("second", "docs/two.md")] {
-        let file = clones.join(name).join("canon.toml");
-        let content = std::fs::read_to_string(&file)
-            .unwrap()
-            .replace("[adopt]\n", "[adopt]\nformat = 2\n");
-        // R3 is a copy from `template` in `kept` only: with `second`'s own
-        // waiver that is two decisions, so R3 is contested.
-        let copy = if name == "kept" {
-            "from = \"template\"\n"
-        } else {
-            ""
-        };
-        let records = format!(
-            "{content}\n[[adopt.deviation]]\nrule = \"STD-01@1 §R1\"\n\
-             kind = \"waiver\"\nscope = \"local only\"\ndecision = \"{decision}\"\n\n\
-             [[adopt.deviation]]\nrule = \"STD-01@1 §R3\"\nkind = \"waiver\"\n\
-             {copy}decision = \"docs/three.md\"\n\n\
-             [[adopt.declined]]\nstandard = \"STD-01\"\nsubgroup = \"rust\"\n\
-             version = 1\nreason = \"no rust here\"\ndecision = \"docs/decline.md\"\n"
+    commit(&fx, &dir, "a table Canon no longer uses");
+    for args in [vec!["status", path], vec!["lint", path]] {
+        let out = fx.run(&args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        let warned = text(&out.stderr);
+        assert!(
+            warned.contains("WARN") && warned.contains("[canon.upkeep] is no longer used"),
+            "{args:?}: {warned}"
         );
-        std::fs::write(file, records).unwrap();
-        publish(&fx, &clones.join(name), "decisions");
     }
-    let target = fx.elsewhere("report");
-    let args = [
-        "status",
-        dir.to_str().unwrap(),
-        "--clones",
-        clones.to_str().unwrap(),
-        "--report",
-        target.to_str().unwrap(),
-        "--json",
-    ];
-    let out = fx.run(&args);
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    let page = std::fs::read_to_string(target.join("STD-01.md")).unwrap();
-    let matrix = std::fs::read_to_string(target.join("matrix.md")).unwrap();
-    for expected in [
-        "Lifecycle: active",
-        "rust: active",
-        "kept",
-        "editorial",
-        "no rust here",
-        "local only",
-        "docs/one.md",
-        "### R1 — contested",
-        "### R3 — contested",
-    ] {
-        assert!(page.contains(expected), "missing {expected}: {page}");
-    }
-    assert!(matrix.contains("kept") && matrix.contains("STD-01"));
-    let again = fx.run(&args);
-    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
-    assert_eq!(
-        std::fs::read_to_string(target.join("STD-01.md")).unwrap(),
-        page
-    );
-    assert_eq!(
-        std::fs::read_to_string(target.join("matrix.md")).unwrap(),
-        matrix
-    );
-    let bad = standard.join("report");
-    let refused = fx.run(&[
-        "status",
-        dir.to_str().unwrap(),
-        "--report",
-        bad.to_str().unwrap(),
-        "--json",
-    ]);
-    assert_eq!(refused.status.code(), Some(1));
-    assert!(text(&refused.stderr).contains("report_inside_standard"));
-    assert!(!bad.exists());
-    let through_parent = standard.join("missing/../report");
-    let refused = fx.run(&[
-        "status",
-        dir.to_str().unwrap(),
-        "--report",
-        through_parent.to_str().unwrap(),
-        "--json",
-    ]);
-    assert_eq!(refused.status.code(), Some(1));
-    assert!(text(&refused.stderr).contains("report_inside_standard"));
-    assert!(!standard.join("missing").exists());
 }
 
 #[test]
@@ -1120,7 +1012,9 @@ fn fetched_is_when_the_ref_was_updated_not_when_its_commit_was_made() {
         .args(["log", "-1", "--format=%cI", &tip])
         .output()
         .unwrap();
-    assert_eq!(text(&date.stdout).trim(), "2020-01-01T00:00:00Z");
+    // Older Git writes UTC as `+00:00`, newer Git as `Z`.
+    let date = text(&date.stdout).trim().replace("+00:00", "Z");
+    assert_eq!(date, "2020-01-01T00:00:00Z");
 
     let before = tracking(&kept);
     let read = status(&fx, &dir, &clones);
@@ -1213,4 +1107,180 @@ fn fetched_is_when_the_ref_was_updated_not_when_its_commit_was_made() {
     let adopter = named(&read, "second");
     assert_eq!(adopter["commit"], newer.as_str(), "{adopter}");
     assert!(adopter["fetched"].is_null(), "{adopter}");
+}
+
+/// The `citation_forwarded` messages in `adopter`'s findings.
+fn forwarded(adopter: &Value) -> Vec<String> {
+    adopter["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|problem| problem["code"] == "citation_forwarded")
+        .map(|problem| problem["message"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn status_notes_a_citation_of_a_retired_rule_outside_the_vendored_copy() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("canon");
+    support::copy_dir(Path::new(CANON_TWO), &dir);
+    fx.git(&dir, &["init", "-q"]);
+    commit(&fx, &dir, "canon");
+    let clones = fx.elsewhere("clones");
+    let adopter = clones.join("example-app");
+    std::fs::create_dir_all(adopter.join("docs/standards/STD-01-commit-messages")).unwrap();
+    std::fs::write(
+        adopter.join("canon.toml"),
+        format!(
+            "[adopt]\nformat = 2\ncanon = \"{}\"\nstandards = [\"STD-01\"]\n",
+            dir.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(adopter.join("README.md"), "No citation here.\n").unwrap();
+    // The retired id is cited only inside the vendored copy.
+    std::fs::write(
+        adopter.join("docs/standards/STD-01-commit-messages/STD-01.md"),
+        "Once STD-03 §R1 said so.\n",
+    )
+    .unwrap();
+    fx.git(&adopter, &["init", "-q"]);
+    publish(&fx, &adopter, "adopt");
+    let clean = status(&fx, &dir, &clones);
+    let clean_adopter = named(&clean, "example-app");
+    let findings = forwarded(clean_adopter);
+    assert!(findings.is_empty(), "{findings:?}");
+    assert!(
+        clean_adopter["findings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .all(|finding| finding["code"] != "citation_scan_incomplete")
+    );
+
+    std::fs::create_dir_all(adopter.join("docs")).unwrap();
+    std::fs::write(
+        adopter.join("docs/guide.md"),
+        "Follow STD-03 §R1 and STD-01 §R1 here.\n",
+    )
+    .unwrap();
+    publish(&fx, &adopter, "cite");
+    let read = status(&fx, &dir, &clones);
+    assert_eq!(
+        forwarded(named(&read, "example-app")),
+        ["docs/guide.md: STD-03 §R1 is retired; it ends in STD-01 §R1"]
+    );
+
+    // Each accepted spelling is the only citation in its own tracked file.
+    // `§` on the next line, and a nonbreaking space before `§`, are citations
+    // the line-based section-sign search used to drop.
+    std::fs::write(adopter.join("docs/plain.md"), "STD-03 R1\n").unwrap();
+    std::fs::write(adopter.join("docs/wrapped.md"), "STD-03\n§R1\n").unwrap();
+    std::fs::write(adopter.join("docs/nbsp.md"), "STD-03\u{00a0}§R1\n").unwrap();
+    publish(&fx, &adopter, "spellings");
+    let read = status(&fx, &dir, &clones);
+    let mut notes = forwarded(named(&read, "example-app"));
+    notes.sort();
+    assert_eq!(
+        notes,
+        [
+            "docs/guide.md: STD-03 §R1 is retired; it ends in STD-01 §R1",
+            "docs/nbsp.md: STD-03 §R1 is retired; it ends in STD-01 §R1",
+            "docs/plain.md: STD-03 §R1 is retired; it ends in STD-01 §R1",
+            "docs/wrapped.md: STD-03 §R1 is retired; it ends in STD-01 §R1",
+        ]
+    );
+}
+
+#[test]
+fn status_reports_incomplete_citation_scan_for_missing_promised_blob() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("canon");
+    support::copy_dir(Path::new(CANON_TWO), &dir);
+    fx.git(&dir, &["init", "-q"]);
+    commit(&fx, &dir, "canon");
+    let source = fx.elsewhere("source");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join("canon.toml"),
+        format!(
+            "[adopt]\nformat = 2\ncanon = \"{}\"\nstandards = [\"STD-01\"]\n",
+            dir.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(source.join("guide.md"), "Follow STD-03 §R1.\n").unwrap();
+    std::fs::write(source.join("available.md"), "Also follow STD-03 §R1.\n").unwrap();
+    fx.git(&source, &["init", "-q", "-b", "main"]);
+    commit(&fx, &source, "adopt and cite");
+    fx.git(&source, &["config", "uploadpack.allowFilter", "true"]);
+    let clones = fx.elsewhere("clones");
+    std::fs::create_dir_all(&clones).unwrap();
+    let adopter = clones.join("example-app");
+    fx.git(
+        &clones,
+        &[
+            "clone",
+            "-q",
+            "--filter=blob:none",
+            "--no-checkout",
+            &format!("file://{}", source.display()),
+            &adopter.display().to_string(),
+        ],
+    );
+    // Hydrate the adoption record and one citation, then take the promisor offline.
+    fx.git(&adopter, &["cat-file", "-p", "HEAD:canon.toml"]);
+    fx.git(&adopter, &["cat-file", "-p", "HEAD:available.md"]);
+    fx.git(
+        &adopter,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "/nonexistent/canon-test-remote",
+        ],
+    );
+    let missing = fx
+        .command("git")
+        .arg("-C")
+        .arg(&adopter)
+        .args(["cat-file", "-e", "HEAD:guide.md"])
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    let out = fx.run(&[
+        "status",
+        &dir.display().to_string(),
+        "--clones",
+        &clones.display().to_string(),
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let read: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let adopter = named(&read, "example-app");
+    assert_eq!(adopter["state"], "read", "{adopter}");
+    assert!(
+        adopter["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["code"] == "citation_scan_incomplete"),
+        "{adopter}"
+    );
+    assert!(text(&out.stderr).contains("citation scan"));
+    assert_eq!(
+        forwarded(adopter),
+        ["available.md: STD-03 §R1 is retired; it ends in STD-01 §R1"]
+    );
+    let still_missing = fx
+        .command("git")
+        .arg("-C")
+        .arg(clones.join("example-app"))
+        .args(["cat-file", "-e", "HEAD:guide.md"])
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .output()
+        .unwrap();
+    assert!(!still_missing.status.success());
 }

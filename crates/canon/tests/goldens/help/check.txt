@@ -1,25 +1,30 @@
-Run the vendored check.sh and say how far each pin is from the canon
+Run check.sh, check the declaration, and report pin distances
 
 Usage: canon check [OPTIONS]
 
 Options:
-      --to <REV>     The canon commit to measure the pins against [default: the mirror's origin/HEAD, or HEAD of --canon]
-      --canon <DIR>  A local clone of the canon to read instead of the mirror [default: none; the mirror 'canon fetch' fills]
-      --base <REV>   A commit of this repository whose canon.baseline may not be raised while a pin is unchanged [default: none; nothing is compared]
-      --dir <DIR>    The repository's root, where canon.toml is [default: .]
-  -h, --help         Print help
-  -V, --version      Print version
+      --to <REV>           Measure pins at [default: the mirror's origin/HEAD, or HEAD of --canon]
+      --canon <DIR>        Local canon clone to read, not the mirror [default: none; the mirror]
+      --base <REV>         Refuse a baseline raised since REV on an unchanged pin [default: none]
+      --by-rule            Count findings per rule; findings never fail it [default: false]
+      --standard <STD-nn>  With --by-rule, only these standards [default: all adopted]
+      --dir <DIR>          The repository's root, where canon.toml is [default: .]
+  -h, --help               Print help
+  -V, --version            Print version
 
 Global options:
       --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
-      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
-      --json             Shorthand for --format json [default: false]
+      --format <FORMAT>  auto, table or json [default: $CANON_FORMAT, else auto]
+      --json             Same as --format json [default: false]
 
 Examples:
   canon check
   canon check --canon . --to HEAD
   canon check --json
   canon check --base HEAD
+  canon check --by-rule
+  canon check --by-rule --standard STD-01
+  canon check --by-rule --json
 
 It runs 'sh <path>/check.sh' from the repository's root: the file in your
 working tree, expected to be the copy 'canon sync' generated. The launcher
@@ -34,7 +39,11 @@ read) exits 1 with no payload, or 2 when it is a usage error: a --to with
 no --canon whose canon URL names no mirror. With a mirror or
 --canon it also says how far each pin is from the canon: current, behind,
 editorial, ahead, missing or unreadable. A mirror that cannot be read is
-a notice, not a failure. It never fetches.
+a notice, not a failure. It never fetches. It also reads the [adopt]
+declaration and, for format 2, the files beside it (profile, decision
+anchors, canon.baseline), reporting each lint problem as a warning
+on stderr and in --json's 'declaration' array without changing the exit
+status.
 
 With --base <rev>, a commit of this repository such as the branch a change
 merges into, it first compares canon.baseline with the one at <rev>, read
@@ -45,3 +54,14 @@ stricter script may admit what it finds, and no other change may. Lowered
 and removed entries pass. A <rev> that names no commit is refused
 (rev_unknown), and a declaration or lock there that does not parse is
 refused (base_unreadable); neither is a pass.
+
+With --by-rule, for each rule with a script or a finding it prints the
+findings the scripts printed for it, the files they are in, and the total
+canon.baseline tolerates for it, over every path. --standard names the rows
+to print; the scripts still run whole. With --json it also lists the
+findings, by rule, path and line, at most 200, and says when the list is
+cut; 'total' counts every finding. It omits the 'declaration' array.
+Findings never fail it: it exits 0
+whatever the scripts found, and 1 or 2 only when they could not run. It
+cannot be combined with --to, --canon or --base, and --standard needs it.
+It writes and stores nothing and is not in the audit log.

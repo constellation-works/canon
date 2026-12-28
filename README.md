@@ -2,7 +2,7 @@
   <a href="https://canon.constellation-works.com"><img src="docs/assets/logo.svg" alt="canon" width="96" height="96"></a>
   <h1>canon</h1>
   <p>Versioned engineering rules for the repositories agents work in.</p>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.1.0-blue" alt="Version"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.2.0-blue" alt="Version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence"></a>
 </div>
 
@@ -12,22 +12,27 @@ Canon keeps your engineering standards in one git repository and gives each adop
 
 ## Quick start
 
-Prerequisites: macOS, or Linux with glibc (not musl), on arm64 or x86_64, with `curl` and `sha256sum` or `shasum`.
+Prerequisites: macOS, or Linux with glibc (not musl), on arm64 or x86_64, with Node.js 18 or newer for npm.
 
 ```sh
-curl --fail --show-error --location --output install.sh https://github.com/constellation-works/canon/releases/download/vX.Y.Z/install.sh
-sh install.sh vX.Y.Z
+npm install -g @orbit-tools/canon
 canon setup
 ```
 
-1. Replace `vX.Y.Z` with a release tag. `install.sh` verifies the SHA-256 checksum and installs `canon` in `~/.local/bin` (or `CANON_INSTALL_DIR`).
-2. `canon setup` installs the canon skill for Claude Code, Codex, and Antigravity. For Claude Code and Codex it prints the command to register the Model Context Protocol (MCP) server and a restart; for Antigravity it writes the plugin, MCP configuration included, to `~/.gemini/config/plugins/canon/` and prints only a restart.
+1. `npm install -g @orbit-tools/canon` downloads the release binary for your platform, checks its SHA-256 and puts `canon` on `PATH` ([npm package](npm/README.md)).
+2. `canon setup` installs the canon skill for Claude Code, Codex, and Antigravity. For Claude Code and Codex it prints the command to register the Model Context Protocol (MCP) server and a restart; for Antigravity it writes the plugin, including its MCP configuration, to `~/.gemini/config/plugins/canon/` and prints a restart.
 3. Open a new chat and ask an agent to adopt a standard in your repository, or create a canon of your own to get a first result:
 
 ```sh
 canon init my-rules our-canon
 canon lint our-canon
 ```
+
+<details>
+<summary>Install without npm</summary>
+
+Follow [Install from a release](docs/reference/install.md#install-from-a-release), then run `canon setup`. Its commands download `install.sh`, verify it with the release signing key, and only then run it. `install.sh` verifies the binary the same way and installs `canon` in `~/.local/bin` (or `CANON_INSTALL_DIR`).
+</details>
 
 <details>
 <summary>Build from source</summary>
@@ -47,7 +52,7 @@ When an agent finds a rule missing or wrong, it files a gap. A standard you stat
 - [Guide](docs/usage.md): what to ask your agents for, the commands worth running yourself, and where decisions come back to you.
 - [Command reference](docs/reference/README.md): every command, flag, output field, refusal code, and [configuration](docs/reference/settings.md#configuration) variable.
 - [Format](docs/format.md): how a canon and an adopting repository lay out their files.
-- [Orbit adapter](orbit-plugin/README.md): canon's intake and inbox in an Orbit workspace.
+- [Orbit adapter](plugin/.orbit-plugin/README.md): canon's intake and inbox in an Orbit workspace.
 - [Documentation index](docs/INDEX.md), [architecture](ARCHITECTURE.md), and the [feature board](docs/design/FEATURES.md).
 - [Changelog](CHANGELOG.md): release history.
 

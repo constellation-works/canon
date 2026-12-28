@@ -3,8 +3,9 @@
 //! retired ones with the principles that took them over, and what a `CP-n`
 //! or `CP-n@v` citation resolves to.
 
-use super::{cite, frontmatter, rule};
 use std::collections::{BTreeMap, BTreeSet};
+
+use super::{cite, frontmatter, rule};
 
 /// The directory at the canon root.
 pub const DIRECTORY: &str = "principles";

@@ -3,29 +3,43 @@
 //! writes. It reads the canon from git objects, never a working tree, and
 //! runs nothing from it. Before it writes, it asks the canon's declared URL
 //! whether that commit is on it, and refuses one that is not, or a URL it
-//! cannot read, so no lock pins a commit only a local clone has.
+//! cannot read, so no lock pins a commit only a local clone has. Given a
+//! directory of mirrors, it asks the URL's mirror there instead, as of its last
+//! fetch, for a caller that has no network.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The one flow is `vendor.rs`; what it writes is
-//! `format::vendor`, pure functions over the commit's files.
+//! `format::vendor`, pure functions over the commit's files. A preview
+//! ([`Effect::Preview`]) is the same flow stopped before its first write.
 
 mod vendor;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) use vendor::{Failure, Head, Located, generation, head, locate};
+use cw_app::{App, AuditMeta, Finished, Origin};
+use cw_base::Kind;
+use std::path::PathBuf;
 
 use crate::app::fetch::Refusal as Declaration;
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::config;
+use crate::format::config::LATEST;
 use crate::format::vendor::Refusal as VendorRefusal;
+use crate::format::vendor::incoming::Incoming;
 use crate::format::vendor::lock::Unreadable;
 use crate::format::vendor::report::{Changed, Entry, Script};
-use crate::worktree::Worktree;
-use cw_app::{App, AuditMeta, Finished, Origin};
-use cw_base::Kind;
-use std::path::{Path, PathBuf};
+
+pub(crate) use vendor::{Failure, Head, Located, generation, head, locate};
+
+/// What a sync does with what it computed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Write it.
+    Write,
+    /// Report it and write nothing.
+    Preview,
+}
 
 /// What the `sync` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,15 +53,28 @@ pub enum Command {
         to: Option<String>,
         /// A local clone of the canon to read instead of the mirror.
         canon: Option<PathBuf>,
+        /// A directory of mirrors `fetch` filled, one of which says whether
+        /// the canon's URL has the commit; `None` to ask the URL.
+        mirrors: Option<PathBuf>,
+        /// Whether to write what was computed, or only report it.
+        effect: Effect,
     },
 }
 
 impl Command {
-    /// What the audit log records: the command, never its arguments.
+    /// What the audit log records: the command, never its arguments. A
+    /// preview only reports, so it records nothing (STD-01 R31).
     /// Exhaustive, so a new command decides (STD-02 R27).
     pub(crate) fn audit(&self) -> Option<AuditMeta> {
         match self {
-            Self::Vendor { .. } => Some(AuditMeta::new("sync")),
+            Self::Vendor {
+                effect: Effect::Write,
+                ..
+            } => Some(AuditMeta::new("sync")),
+            Self::Vendor {
+                effect: Effect::Preview,
+                ..
+            } => None,
         }
     }
 }
@@ -63,11 +90,24 @@ pub struct Pinned {
     pub from: Option<u32>,
 }
 
+/// A declared standard that the canon retired.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Retirement {
+    /// The id that leaves `[adopt] standards`.
+    pub id: String,
+    /// Each of its rules as cited, with where it went: the ids and places
+    /// that took it over, or `deleted`.
+    pub rules: Vec<(String, String)>,
+}
+
 /// What a `sync` command produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// The vendored directory equals the declaration at `commit`.
+    /// The vendored directory equals the declaration at `commit`, or, for a
+    /// preview, would after a sync at that commit.
     Synced {
+        /// Whether the sync wrote what follows, or only reports it.
+        effect: Effect,
         /// The root, as given.
         root: PathBuf,
         /// The canon's URL.
@@ -76,24 +116,31 @@ pub enum Outcome {
         name: String,
         /// The commit vendored.
         commit: String,
+        /// When the mirror that confirmed the commit was last fetched, in
+        /// RFC 3339; `None` when the canon's URL was asked.
+        fetched: Option<String>,
         /// The vendored directory, relative to the root.
         path: String,
         /// The file the managed block is in, links followed.
         instruction_file: String,
         /// Each vendored standard.
         standards: Vec<Pinned>,
-        /// Removed retired ids and the destinations of their rules.
-        retirements: Vec<String>,
+        /// Each retired standard removed from the declaration.
+        retirements: Vec<Retirement>,
         /// Each file and directory removed, relative to the root.
         removed: Vec<String>,
-        /// How many files were written.
-        written: usize,
+        /// Each file written under the vendored directory, relative to the
+        /// root.
+        written: Vec<String>,
         /// The changelog entries between the old pins and the new.
         changelog: Vec<Entry>,
         /// The check scripts added, changed or removed.
         scripts: Vec<Script>,
         /// The deviations whose rule changed since they were decided.
         deviations: Vec<Changed>,
+        /// The rules that are new, changed, newly binding, reworded or
+        /// retired, by standard and number.
+        rules: Vec<Incoming>,
     },
 }
 
@@ -136,15 +183,47 @@ pub enum Refusal {
         /// The commit.
         commit: String,
     },
+    /// The directory of mirrors has none of the canon that says when it was
+    /// fetched, so nothing there shows what the source has.
+    MirrorMissing {
+        /// The declared source.
+        url: String,
+        /// The directory of mirrors, as given.
+        mirrors: String,
+    },
+    /// No branch or tag of the source reached the commit at the mirror's last
+    /// fetch: it is not published, or was published since.
+    CommitNotFetched {
+        /// The declared source.
+        url: String,
+        /// The commit.
+        commit: String,
+        /// When the mirror was last fetched, in RFC 3339.
+        fetched: String,
+    },
     /// The source was read, but the canon repository is a shallow clone and
     /// none of the source's branches or tags reaches the commit in the
     /// history it holds: a graft can cut off the ancestry that would, so
-    /// whether the commit is on the source is unknown.
+    /// whether the commit is on the source is unknown. Without `--mirrors`,
+    /// that repository is the `--canon` clone, or the mirror when there is
+    /// none.
     Shallow {
         /// The declared source.
         url: String,
         /// The commit.
         commit: String,
+    },
+    /// The source was read through the mirror `--mirrors` names, and that
+    /// mirror is a shallow clone none of whose source branches or tags
+    /// reaches the commit: the same undecided answer as [`Self::Shallow`],
+    /// about the mirror, which is the only repository read for the check.
+    MirrorShallow {
+        /// The declared source.
+        url: String,
+        /// The commit.
+        commit: String,
+        /// The mirror's directory, as it is read.
+        mirror: String,
     },
     /// The canon's declared source could not be read to confirm the commit
     /// is on it.
@@ -167,7 +246,7 @@ impl Refusal {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Declaration(refusal) => refusal.code(),
-            Self::NotFetched { .. } => "canon_not_fetched",
+            Self::NotFetched { .. } | Self::MirrorMissing { .. } => "canon_not_fetched",
             Self::Canon(_) => "canon_invalid",
             Self::Format(refusal) => match refusal {
                 config::Refusal::FormatUnsupported(_)
@@ -179,7 +258,8 @@ impl Refusal {
             Self::Block { .. } => "block_malformed",
             Self::Link { .. } => "vendored_link",
             Self::Unpublished { .. } => "canon_commit_unpublished",
-            Self::Shallow { .. } => "shallow_clone",
+            Self::CommitNotFetched { .. } => "canon_commit_not_fetched",
+            Self::Shallow { .. } | Self::MirrorShallow { .. } => "shallow_clone",
             Self::SourceUnreadable { .. } => "canon_source_unreadable",
             Self::Busy { .. } => "concurrent_edit",
         }
@@ -194,10 +274,7 @@ impl Refusal {
                 format!("the canon {url} has no mirror yet; run canon fetch, or pass --canon <dir>")
             }
             Self::Canon(reason) => format!("the canon: {reason}"),
-            Self::Format(refusal) => format!(
-                "the canon's {}",
-                refusal.message_for(crate::format::config::LATEST)
-            ),
+            Self::Format(refusal) => format!("the canon's {}", refusal.message_for(LATEST)),
             Self::LockFormat(found) => Unreadable::FormatUnsupported(*found).message(),
             Self::Vendor(refusal) => refusal.message(),
             Self::Block { file } => format!(
@@ -214,11 +291,38 @@ impl Refusal {
                  to this repository, though the check may have fetched the source's objects \
                  into the canon clone"
             ),
+            Self::MirrorMissing { url, mirrors } => format!(
+                "{mirrors} has no mirror of the canon {url} that says when it was fetched; run \
+                 canon fetch on the host that keeps it, then run canon sync again; nothing was \
+                 written to this repository"
+            ),
+            Self::CommitNotFetched {
+                url,
+                commit,
+                fetched,
+            } => format!(
+                "commit {commit} was on no branch or tag of the canon's source {url} at the last \
+                 canon fetch, {fetched}, so no lock may pin it; if it was published since, run \
+                 canon fetch on the host that keeps the mirror, then run canon sync again; \
+                 nothing was written to this repository"
+            ),
             Self::Shallow { url, commit } => format!(
                 "the canon clone is shallow, so no branch or tag of the canon's source {url} \
                  can be shown to reach commit {commit}, nor shown not to; fetch the clone's \
                  whole history (git fetch --unshallow), then run canon sync again; nothing \
                  was written to this repository"
+            ),
+            Self::MirrorShallow {
+                url,
+                commit,
+                mirror,
+            } => format!(
+                "the mirror {mirror} of the canon's source {url} is a shallow clone, so no \
+                 branch or tag of that source can be shown to reach commit {commit}, nor shown \
+                 not to; the refs of the --canon clone are not used for this; if the source is \
+                 itself shallow, fetch its whole history there first (git fetch --unshallow); \
+                 then remove that directory, run canon fetch on the host that keeps the \
+                 mirrors, and run canon sync again; nothing was written to this repository"
             ),
             Self::SourceUnreadable { url, reason } => format!(
                 "the canon's source {url} could not be read to confirm the commit is on it \
@@ -240,7 +344,7 @@ impl Refusal {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Declaration(refusal) => refusal.kind(),
-            Self::NotFetched { .. } => Kind::NotFound,
+            Self::NotFetched { .. } | Self::MirrorMissing { .. } => Kind::NotFound,
             Self::Canon(_)
             | Self::Format(_)
             | Self::LockFormat(_)
@@ -248,7 +352,9 @@ impl Refusal {
             | Self::Block { .. }
             | Self::Link { .. }
             | Self::Unpublished { .. }
-            | Self::Shallow { .. } => Kind::Refused,
+            | Self::CommitNotFetched { .. }
+            | Self::Shallow { .. }
+            | Self::MirrorShallow { .. } => Kind::Refused,
             Self::SourceUnreadable { .. } => Kind::Io,
             Self::Busy { .. } => Kind::Busy,
         }
@@ -334,28 +440,26 @@ impl App for SyncApp {
     /// chokepoint's.
     fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
         match command {
-            Command::Vendor { root, to, canon } => {
-                vendor::vendor(ctx, &root, to.as_deref(), canon.as_deref())
-            }
+            Command::Vendor {
+                root,
+                to,
+                canon,
+                mirrors,
+                effect,
+            } => vendor::vendor(
+                ctx,
+                &root,
+                to.as_deref(),
+                canon.as_deref(),
+                mirrors.as_deref(),
+                effect,
+            ),
         }
     }
 
     fn target(_outcome: &Outcome) -> Option<String> {
         None
     }
-}
-
-/// The legacy data-directory lock name for an adopter in `dir`.
-/// Sync now locks the adopter directory itself, independently of this name.
-///
-/// # Errors
-///
-/// The working tree's error when `dir` cannot be resolved.
-pub fn lock_name(dir: &Path) -> Result<String, crate::worktree::Error> {
-    Ok(format!(
-        "sync-{}",
-        Worktree::new(dir.to_path_buf()).lock_key()?
-    ))
 }
 
 /// Run one `sync` command through the kit's chokepoint, for the client

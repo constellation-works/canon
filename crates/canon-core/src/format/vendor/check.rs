@@ -12,7 +12,7 @@
 //! Only when that holds does it run the selected portable scripts
 //! from the repository root: a `.sh` script with `sh`, a `.py` script as
 //! `python3 -I -B`, each under a cleared environment (a missing `python3` is
-//! "cannot run", exit 2). The scripts keep their own dependencies: one may
+//! "cannot run"). The scripts keep their own dependencies: one may
 //! call `git` (as a vendored STD-11 script does when it is available) or
 //! reach a network, and the wrapper neither provides nor blocks that, so the
 //! whole run is offline and git-free only when the selected scripts are.
@@ -20,17 +20,23 @@
 //! never runs; one changed together with its entry runs, because the manifest
 //! is local and unauthenticated, so the caller must trust the checkout and
 //! its manifest for provenance. It exits 0 (intact and clean), 1 (tampered,
-//! or a check found something) or 2 (cannot run: no SHA-256 tool, or a check
-//! that could not run and none that found something).
+//! or a check found something that fails the run) or 2 (cannot run: no
+//! SHA-256 tool, or a check that could not run and no finding that fails
+//! the run).
 //!
 //! With a `canon.baseline` beside `canon.toml` it also counts the findings the
 //! scripts print by rule and path and compares them with the file's entries,
 //! in `sh` and `awk`, so CI needs no canon binary: more than an entry, or a
 //! finding with no entry, fails and is printed; fewer is a notice. A script
-//! that exits 1 and prints no finding line fails and gets a "cannot run"
-//! diagnostic, even if another script printed findings; a `canon.baseline`
-//! it cannot open or read, or a line it cannot parse, is "cannot run". With no
-//! `canon.baseline`, any finding fails.
+//! that exits 1 and prints no finding line is "cannot run" (exit 2 unless
+//! another script's findings fail the run, which keeps exit 1: findings
+//! within a `canon.baseline` entry do not fail the run, so they leave
+//! exit 2); a `canon.baseline` it cannot open or read, or a line it
+//! cannot parse, is "cannot run" and keeps exit 2 even alongside findings.
+//! With no `canon.baseline`, any finding fails.
+
+use crate::format::config::Adopt;
+use crate::format::lint::adopter;
 
 /// The script, with its settings in `@…@` placeholders.
 const TEMPLATE: &str = r#"#!/bin/sh
@@ -191,13 +197,14 @@ $out"
   case $code in
     0) ;;
     1)
-      # With a baseline the comparison below decides; a script that exits 1
-      # without one finding line gives it nothing to count, so that fails.
+      # With a baseline the comparison below decides. A script that exits 1
+      # without one finding line found nothing it can name: it cannot run.
       if [ "$lines" -eq 0 ]; then
         printf 'canon check: cannot run %s (exit 1 without a finding line)\n' "$vendored/$script" >&2
         broken=1
+      elif [ "$have_baseline" -eq 0 ]; then
+        findings=1
       fi
-      if [ "$have_baseline" -eq 0 ] || [ "$lines" -eq 0 ]; then findings=1; fi
       ;;
     *)
       printf 'canon check: cannot run %s (exit %s)\n' "$vendored/$script" "$code" >&2
@@ -284,7 +291,7 @@ pub fn script(path: &str, instruction_file: &str, block: &str, lock: &str) -> St
 
 /// Generate a checker with a deterministic list of portable scripts.
 pub(super) fn selected(
-    adopt: &crate::format::config::Adopt,
+    adopt: &Adopt,
     block: &str,
     lock: &str,
     scripts: &std::collections::BTreeSet<String>,
@@ -295,7 +302,7 @@ pub(super) fn selected(
         .map(|path| quote(path))
         .collect::<Vec<_>>()
         .join(" ");
-    let record = crate::format::lint::adopter::check_record(adopt).join("\n");
+    let record = adopter::check_record(adopt).join("\n");
     let record = format!("{record}\n{}\n", effective_record(profile));
     render(
         &adopt.path,

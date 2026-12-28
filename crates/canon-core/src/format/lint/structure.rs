@@ -2,18 +2,19 @@
 //! the principles at its root, each standard's parts and the facts that
 //! place and forward its rules, and the forwarding across the canon.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::{
-    Findings, PROSE_FILES, Report, Standard, entry_problems, lint_budget, lint_changelog,
-    lint_frontmatter, lint_rule_gaps, merge_chain,
+    Findings, PROSE_FILES, Report, RuleEntryContext, Standard, lint_budget, lint_changelog,
+    lint_frontmatter, lint_rule_entry, lint_rule_gaps, stamp_problems,
 };
 use crate::format::adopt::{self, Citation};
-use crate::format::config::Canon;
+use crate::format::config::{Canon, Retired};
 use crate::format::index::{self, Facts, PrincipleEntry, Stamp, State};
 use crate::format::part::{self, Part, STANDARD_STATUSES, SUBGROUP_FILES, SUBGROUP_STATUSES};
 use crate::format::principle::{self, Principles};
 use crate::format::vocabulary::{self, Vocabulary};
 use crate::format::{FileKind, Tree, date, frontmatter, listing, rule};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// The name problems of the canon root are reported under.
 const ROOT: &str = "canon";
@@ -158,7 +159,7 @@ impl<'canon> Context<'canon> {
             return false;
         };
         let key = format!("R{rule}");
-        let gone = |entry: &&crate::format::config::Retired| {
+        let gone = |entry: &&Retired| {
             entry.id == id
                 && match (version, entry.until) {
                     // A version names the standard that held the number then.
@@ -456,64 +457,32 @@ impl<'canon> Context<'canon> {
         }
         let mut named: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for (number, entry) in &facts.rules {
-            let Some((part, bullet)) = rules.get(number) else {
-                findings.error(
-                    "index_extra",
-                    format!("{id}: rules.toml has [R{number}], which no rule bullet defines"),
-                );
-                continue;
-            };
+            let rule = rules.get(number);
             let reach = facts.reach.get(number).cloned().unwrap_or_default();
-            for reason in entry_problems(entry, version) {
-                findings.error(
-                    "index_invalid",
-                    format!("{id}: rules.toml [R{number}]: {reason}"),
-                );
-            }
-            let state_matches = (entry.state == State::Retired) == bullet.retired;
-            if !state_matches || entry.cluster != bullet.cluster || reach.subgroup != part.key {
-                findings.error(
-                    "index_mismatch",
-                    format!(
-                        "{id}: rules.toml [R{number}] disagrees with its bullet on state, cluster or subgroup"
-                    ),
-                );
-            }
-            if entry.state == State::Live && entry.merged_into.is_some() {
-                findings.error(
-                    "merge_invalid",
-                    format!("{id}: R{number} is live, so it cannot be merged into another rule"),
-                );
-            } else if let Some(target) = &entry.merged_into
-                && let Err(reason) = merge_chain(&facts.rules, *number, target)
-            {
-                findings.error(
-                    "merge_invalid",
-                    format!("{id}: R{number} merged_into {target}: {reason}"),
-                );
-            }
+            lint_rule_entry(
+                findings,
+                &RuleEntryContext {
+                    id,
+                    parsed: &facts.rules,
+                    version,
+                    scripts,
+                },
+                *number,
+                entry,
+                rule.map(|(_, bullet)| *bullet),
+                (
+                    rule.is_some_and(|(part, _)| reach.subgroup != part.key),
+                    "state, cluster or subgroup",
+                ),
+                rule.and_then(|(part, _)| part.why.get(number))
+                    .map_or("", String::as_str),
+            );
+            let Some((part, _)) = rule else { continue };
             if let Some(script) = &entry.script {
                 named
                     .entry(script.as_str())
                     .or_default()
                     .insert(part.name());
-                if !scripts.contains(script) {
-                    findings.error(
-                        "script_missing",
-                        format!("{id}: R{number} names {script}, which does not exist"),
-                    );
-                }
-            }
-            let entry_text = part.why.get(number).map_or("", String::as_str);
-            for reference in entry
-                .refs
-                .iter()
-                .filter(|reference| !entry_text.contains(reference.as_str()))
-            {
-                findings.error(
-                    "ref_unstated",
-                    format!("{id}: R{number} ref {reference:?} is not in its why.md entry"),
-                );
             }
             reach_lint(findings, id, *number, entry.state, &reach, facts, part);
         }
@@ -600,7 +569,7 @@ impl<'canon> Context<'canon> {
         };
         for subgroup in parts
             .iter()
-            .filter(|part| part.key.is_some() && !part.is_draft())
+            .filter(|part| part.key.is_some() && !part.is_draft() && !part.is_retired())
         {
             let live = subgroup
                 .rules
@@ -664,7 +633,7 @@ impl<'canon> Context<'canon> {
                         findings.error(
                             "index_stale",
                             format!(
-                                "{id}: INDEX.md differs from a fresh generation at {}; run 'canon reindex' to rewrite it",
+                                "{id}: INDEX.md differs from a fresh generation at {}; run an editorial 'canon amend --input <FILE>' on {id} (restating an existing field such as binds) to rewrite it",
                                 difference.describe()
                             ),
                         );
@@ -682,7 +651,7 @@ impl<'canon> Context<'canon> {
                     findings.error(
                         "index_stale",
                         format!(
-                            "{id}: INDEX.md does not open with the generator line canon writes; differs at {difference}; run 'canon reindex' to rewrite it"
+                            "{id}: INDEX.md does not open with the generator line canon writes; differs at {difference}; run an editorial 'canon amend --input <FILE>' on {id} (restating an existing field such as binds) to rewrite it"
                         ),
                     );
                 }
@@ -909,10 +878,7 @@ pub fn view(canon: &Canon, tree: &Tree) -> View {
 /// added, changed or retired.
 fn latest(facts: &Facts, key: Option<&str>) -> u32 {
     let stamps = |added: &Stamp, changed: Option<u32>, retired: Option<u32>| {
-        let added = match added {
-            Stamp::Known(dated) => dated.version,
-            Stamp::Unknown(_) => 0,
-        };
+        let added = added.version().unwrap_or(0);
         added.max(changed.unwrap_or(0)).max(retired.unwrap_or(0))
     };
     let rules = facts
@@ -986,7 +952,7 @@ fn renumbering_problems(canon: &Canon) -> Vec<String> {
 /// The name a retired standard's ids go by: `STD-nn`, or `STD-nn@<until>`
 /// once the renumbering gave its number to another standard, so the two
 /// are told apart.
-fn gone_name(entry: &crate::format::config::Retired) -> String {
+fn gone_name(entry: &Retired) -> String {
     match entry.until {
         Some(until) => format!("{}@{until}", entry.id),
         None => entry.id.clone(),
@@ -1309,10 +1275,7 @@ fn reach_lint(
                 continue;
             };
             let own = facts.rules.get(&number).map_or(0, |entry| {
-                let added = match &entry.added {
-                    Stamp::Known(dated) => dated.version,
-                    Stamp::Unknown(_) => 0,
-                };
+                let added = entry.added.version().unwrap_or(0);
                 added.max(entry.changed.as_ref().map_or(0, |dated| dated.version))
             });
             if let Some(changed) = realized
@@ -1389,32 +1352,12 @@ fn reach_lint(
 
 /// What is wrong with one principle's table on its own.
 fn principle_problems(entry: &PrincipleEntry, version: Option<u32>) -> Vec<String> {
-    let mut problems = Vec::new();
-    let mut dated = Vec::new();
-    if let Stamp::Known(added) = &entry.added {
-        dated.push(("added", added));
-    }
-    dated.extend(entry.changed.iter().map(|changed| ("changed", changed)));
-    dated.extend(entry.retired.iter().map(|retired| ("retired", retired)));
-    for (name, stamp) in dated {
-        if !date::is_date(&stamp.date) {
-            problems.push(format!("{name}.date {:?} is not YYYY-MM-DD", stamp.date));
-        }
-        if version.is_some_and(|current| stamp.version > current || stamp.version == 0) {
-            problems.push(format!(
-                "{name}.version {} is not between 1 and the standard's version",
-                stamp.version
-            ));
-        }
-    }
-    match entry.state {
-        State::Live if entry.retired.is_some() => {
-            problems.push("a live principle has no retired date".to_owned())
-        }
-        State::Retired if entry.retired.is_none() => {
-            problems.push("a retired principle needs retired".to_owned())
-        }
-        State::Live | State::Retired => {}
-    }
-    problems
+    stamp_problems(
+        &entry.added,
+        entry.changed.as_ref(),
+        entry.retired.as_ref(),
+        entry.state,
+        version,
+        "principle",
+    )
 }

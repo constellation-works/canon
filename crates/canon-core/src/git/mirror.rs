@@ -10,8 +10,6 @@
 //! operator's profile and an allow-listed environment, so their credential
 //! helpers, ssh agent and proxies apply.
 
-use super::{Error, Repository, origin, translate};
-use crate::worktree::{Mode, Worktree};
 use cw_git::{Call, Git};
 use sha2::{Digest as _, Sha256};
 use std::ffi::OsString;
@@ -19,15 +17,36 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+use super::{Error, Repository, origin, translate};
+use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 
 /// The ref a mirror's default commit is read from.
-pub const DEFAULT_REV: &str = "refs/remotes/origin/HEAD";
+pub(crate) const DEFAULT_REV: &str = "refs/remotes/origin/HEAD";
+
+/// The file in a mirror's root that says when its last completed fetch began,
+/// in RFC 3339. A mirror without it was last fetched by a canon that kept tags
+/// the source had dropped, so it proves nothing about the source.
+const FETCHED: &str = ".canon-fetched";
 
 /// The deadline of a clone or a fetch, which crosses the network.
 const DEADLINE: Duration = Duration::from_secs(300);
 
+/// What an update makes equal to the source, forced and pruned: its branches,
+/// as `origin`'s, and its tags. A name left behind would still be readable as
+/// `sync --to <name>`.
+const REFSPECS: [&str; 2] = [
+    "+refs/heads/*:refs/remotes/origin/*",
+    "+refs/tags/*:refs/tags/*",
+];
+
 /// The most `ls-remote` output read: a remote may hold many branches.
 const LISTING: usize = 16 << 20;
+
+/// Placeholder for URL fields in public errors.
+const REDACTED: &str = "[redacted]";
 
 /// Marks a first clone whose default has not yet been settled.
 const UNSETTLED: &str = ".canon-unsettled";
@@ -37,7 +56,7 @@ static STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// A canon's mirror.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mirror {
+pub(crate) struct Mirror {
     url: String,
     canons: PathBuf,
     key: String,
@@ -51,23 +70,18 @@ impl Mirror {
     /// # Errors
     ///
     /// [`Error::UrlInvalid`] when the URL is empty, starts with `-`, holds
-    /// a control character, or leaves no name for its directory;
+    /// a control character, embeds credentials, or leaves no name for its directory;
     /// [`Error::UrlUnsupported`] when it is not `https://`, `ssh://`,
     /// `git://` or the ssh form `[user@]host:path`, so a local path, `file://`
     /// or a remote helper (`<helper>::`) is never fetched.
-    pub fn new(url: &str, canons: PathBuf, vars: Vec<(OsString, OsString)>) -> Result<Self, Error> {
-        let invalid = || Error::UrlInvalid {
-            url: url.to_owned(),
-        };
-        if url.is_empty() || url.starts_with('-') || url.chars().any(char::is_control) {
-            return Err(invalid());
-        }
-        let key = key(url).ok_or_else(invalid)?;
-        if !supported(url) {
-            return Err(Error::UrlUnsupported {
-                url: url.to_owned(),
-            });
-        }
+    pub(crate) fn new(
+        url: &str,
+        canons: PathBuf,
+        vars: Vec<(OsString, OsString)>,
+    ) -> Result<Self, Error> {
+        validate_url(url)?;
+        let key = key(url).ok_or_else(invalid_url)?;
+        validate_fetch(url)?;
         Ok(Self {
             url: url.to_owned(),
             canons,
@@ -78,13 +92,13 @@ impl Mirror {
 
     /// The mirror's directory.
     #[must_use]
-    pub fn path(&self) -> PathBuf {
+    pub(crate) fn path(&self) -> PathBuf {
         self.canons.join(&self.key)
     }
 
     /// Whether the mirror has been fetched.
     #[must_use]
-    pub fn exists(&self) -> bool {
+    pub(crate) fn exists(&self) -> bool {
         let mirror = Worktree::new(self.path());
         mirror.holds_git() && matches!(mirror.exists(UNSETTLED), Ok(false))
     }
@@ -96,30 +110,67 @@ impl Mirror {
     ///
     /// [`Error::MirrorMismatch`] when the mirror was cloned from another
     /// URL; [`Error`] when `git` fails.
-    pub fn repository(&self, search_path: Option<OsString>) -> Result<Repository, Error> {
+    pub(crate) fn repository(&self, search_path: Option<OsString>) -> Result<Repository, Error> {
         let repository = Repository::new(self.path(), search_path);
         self.verify(repository.origin()?)?;
         Ok(repository)
     }
 
-    /// Clone the mirror, or bring an existing one up to date.
+    /// Whether the source had `commit` on a branch or tag at this mirror's last
+    /// fetch, finding `git` on `search_path`. It reads the mirror and asks the
+    /// source nothing. `None` when there is no mirror, or none that says when
+    /// it was fetched.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::MirrorMismatch`] when the mirror was cloned from another URL;
+    /// [`Error`] when the mirror cannot be read or `git` fails.
+    pub(crate) fn confirm(
+        &self,
+        commit: &str,
+        search_path: Option<OsString>,
+    ) -> Result<Option<Confirmed>, Error> {
+        if !self.exists() {
+            return Ok(None);
+        }
+        // Read before the refs: a fetch in between only makes them newer.
+        let stamp = match Worktree::new(self.path()).read(FETCHED) {
+            Ok(bytes) => String::from_utf8(bytes).unwrap_or_default(),
+            Err(WorktreeError::NotFound { .. }) => return Ok(None),
+            Err(err) => return Err(failed("fetch", &err)),
+        };
+        let fetched = stamp.trim_end();
+        if OffsetDateTime::parse(fetched, &Rfc3339).is_err() {
+            return Ok(None);
+        }
+        let on_source = self.repository(search_path)?.on_branch_or_tag(commit)?;
+        Ok(Some(Confirmed {
+            fetched: fetched.to_owned(),
+            on_source,
+        }))
+    }
+
+    /// Clone the mirror, or bring an existing one up to date, and record
+    /// `now`, when this fetch began.
     ///
     /// # Errors
     ///
     /// [`Error`] when the canons directory cannot be made or `git` fails.
-    pub fn fetch(&self) -> Result<Fetched, Error> {
+    pub(crate) fn fetch(&self, now: OffsetDateTime) -> Result<Fetched, Error> {
         if self.exists() {
             let root = resolved(&Worktree::new(self.path()), "fetch")?;
             let git = self.git(root);
             self.verify(origin(&git)?)?;
-            run(
-                &git,
-                &Call::new("fetch")
-                    .flag("--quiet")
-                    .flag("--prune")
-                    .flag("origin"),
-            )?;
-            settle_head(&git)?;
+            let mut call = Call::new("fetch")
+                .flag("--quiet")
+                .flag("--prune")
+                .flag("origin");
+            for refspec in REFSPECS {
+                call = call.flag(refspec);
+            }
+            run(&git, &call)?;
+            settle(&git)?;
+            self.stamp(now)?;
             return Ok(Fetched::Updated);
         }
         let canons = Worktree::new(self.canons.clone());
@@ -173,7 +224,8 @@ impl Mirror {
         // Clone installs whatever default Git picks for an ambiguous detached
         // `HEAD`; apply the policy an update does.
         let settled = resolved(&Worktree::new(self.path()), "clone")
-            .and_then(|root| settle_head(&self.git(root)));
+            .and_then(|root| settle(&self.git(root)))
+            .and_then(|()| self.stamp(now));
         if let Err(err) = settled {
             return Err(withdrawn(&canons, &self.key, &staging, err));
         }
@@ -192,6 +244,18 @@ impl Mirror {
         Ok(Fetched::Cloned)
     }
 
+    /// Record that the fetch which began at `now` completed.
+    fn stamp(&self, now: OffsetDateTime) -> Result<(), Error> {
+        let at = now
+            .replace_nanosecond(0)
+            .unwrap_or(now)
+            .format(&Rfc3339)
+            .map_err(|err| failed("fetch", &err))?;
+        Worktree::new(self.path())
+            .write(FETCHED, format!("{at}\n").as_bytes(), Mode::Plain)
+            .map_err(|err| failed("fetch", &err))
+    }
+
     /// Refuse a mirror whose `remote.origin.url` is not the declared URL:
     /// two URLs folded to one name, or a directory put there by hand.
     fn verify(&self, origin: Option<String>) -> Result<(), Error> {
@@ -199,8 +263,8 @@ impl Mirror {
             Some(found) if found == self.url => Ok(()),
             found => Err(Error::MirrorMismatch {
                 mirror: self.path().display().to_string(),
-                url: self.url.clone(),
-                origin: found.unwrap_or_else(|| "none".to_owned()),
+                url: REDACTED.to_owned(),
+                origin: if found.is_some() { REDACTED } else { "none" }.to_owned(),
             }),
         }
     }
@@ -211,9 +275,18 @@ impl Mirror {
     }
 }
 
+/// What a mirror says of a commit, as of its last fetch.
+pub(crate) struct Confirmed {
+    /// When that fetch began, in RFC 3339.
+    pub(crate) fetched: String,
+    /// Whether one of the source's branches or tags reached the commit;
+    /// `None` when the mirror is shallow and shows none that does.
+    pub(crate) on_source: Option<bool>,
+}
+
 /// What a fetch did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fetched {
+pub(crate) enum Fetched {
     /// The mirror was cloned.
     Cloned,
     /// An existing mirror was updated.
@@ -296,23 +369,15 @@ impl WithdrawalFailure {
 /// # Errors
 ///
 /// [`Error::UrlInvalid`] when the URL is empty, starts with `-`, holds a
-/// control character or names a remote helper; [`Error`] when the remote
+/// control character, embeds credentials or names a remote helper; [`Error`] when the remote
 /// cannot be listed or fetched from, or `git` fails.
-pub fn published(
+pub(crate) fn published(
     repository: &Repository,
     url: &str,
     commit: &str,
     vars: Vec<(OsString, OsString)>,
 ) -> Result<Option<bool>, Error> {
-    if url.is_empty()
-        || url.starts_with('-')
-        || url.chars().any(char::is_control)
-        || remote_helper(url)
-    {
-        return Err(Error::UrlInvalid {
-            url: url.to_owned(),
-        });
-    }
+    validate_publication(url)?;
     let git = Git::operator(repository.root("ls-remote")?, vars).deadline(DEADLINE);
     let listed = git
         .run(
@@ -375,6 +440,73 @@ pub fn published(
         .filter(|tip| types.get(tip).is_some_and(|kind| kind == "commit"))
         .collect();
     super::settles(&git, commit, &tips)
+}
+
+/// The commit `rev` names in the mirror `repository`, whose branches are only
+/// `origin`'s. `HEAD` and its alias `@` are the remote's default and
+/// `origin/<name>` always the remote's branch, though Git would take a tag
+/// of that name first. Any other name is read as Git reads it, then as a
+/// branch of the remote.
+///
+/// # Errors
+///
+/// [`Error::RevUnknown`] when nothing in the mirror has the name; [`Error`]
+/// when `rev` is not one `git` can be given or `git` fails.
+pub(crate) fn commit(repository: &Repository, rev: &str) -> Result<String, Error> {
+    if let Some(suffix) = rev.strip_prefix("HEAD")
+        && (suffix.is_empty() || suffix.starts_with(['~', '^', ':']) || suffix.starts_with("@{"))
+    {
+        return repository.commit(&format!("{DEFAULT_REV}{suffix}"));
+    }
+    // Git's `@` is its alias for `HEAD`, and the mirror's own `HEAD` is
+    // unborn. It is the alias alone or before a revision operator: `~`, `^`
+    // and `:` never occur in a ref name, nor does `@{`. Any other name that
+    // starts with `@` (a branch or tag such as `@topic`, `@+topic` or `@@`)
+    // is read as a ref.
+    if let Some(suffix) = rev.strip_prefix('@')
+        && (suffix.is_empty() || suffix.starts_with(['~', '^', ':', '{']))
+    {
+        return repository.commit(&format!("{DEFAULT_REV}{suffix}"));
+    }
+    if rev.starts_with("origin/") {
+        return repository.commit(&format!("refs/remotes/{rev}"));
+    }
+    let found = repository.commit(rev);
+    if !matches!(found, Err(Error::RevUnknown { .. })) || rev.starts_with("refs/") {
+        return found;
+    }
+    // Unknown there too, the refusal names what was asked for.
+    match repository.commit(&format!("refs/remotes/origin/{rev}")) {
+        Err(Error::RevUnknown { .. }) => found,
+        branch => branch,
+    }
+}
+
+/// Bring a mirror just cloned or updated to the one state both leave: no
+/// branch of its own, and the remote's default.
+fn settle(git: &Git) -> Result<(), Error> {
+    // A clone makes a local branch, which no fetch would move.
+    let listed = git
+        .run(
+            &Call::new("for-each-ref")
+                .flag("--format=%(refname)")
+                .flag("refs/heads/")
+                .stdout_cap(LISTING),
+        )
+        .map_err(|err| translate(err, ""))?;
+    let listed = String::from_utf8(listed.stdout).map_err(|_| Error::Unreadable {
+        call: "for-each-ref",
+    })?;
+    for name in listed.lines() {
+        run(
+            git,
+            &Call::new("update-ref")
+                .flag("--no-deref")
+                .flag("-d")
+                .path(name),
+        )?;
+    }
+    settle_head(git)
 }
 
 /// Make `origin/HEAD` match the remote's default: set it when Git can infer
@@ -660,7 +792,7 @@ fn resolved(worktree: &Worktree, call: &'static str) -> Result<PathBuf, Error> {
 /// `-` and the first 8 hex digits of the SHA-256 of the whole URL, so two
 /// URLs that fold to one name keep two mirrors.
 #[must_use]
-pub fn key(url: &str) -> Option<String> {
+pub(crate) fn key(url: &str) -> Option<String> {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let rest = rest
         .split_once('@')
@@ -685,6 +817,96 @@ pub fn key(url: &str) -> Option<String> {
         let _infallible = write!(key, "{byte:02x}");
     }
     Some(key)
+}
+
+/// Keep the public error fields safe even in debug output.
+fn invalid_url() -> Error {
+    Error::UrlInvalid {
+        url: REDACTED.to_owned(),
+    }
+}
+
+/// Reject secrets before deriving a mirror path, reporting a URL or calling Git.
+/// Only SSH accepts a login. Keep authorities literal so decoding cannot
+/// introduce a password separator or an extra userinfo delimiter.
+pub(crate) fn validate_url(url: &str) -> Result<(), Error> {
+    if url.is_empty() || url.starts_with('-') || url.chars().any(char::is_control) {
+        return Err(invalid_url());
+    }
+    let (authority, ssh) = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let host = rest.split('/').next().unwrap_or_default();
+            if host.is_empty() && scheme != "file" {
+                return Err(invalid_url());
+            }
+            (host, scheme == "ssh")
+        }
+        None => {
+            // In user:password@host:path the first colon looks like an
+            // scp path separator. Inspect the login before splitting there.
+            // An escaped `@` (`user:password%40host:path`) is the same
+            // login shape once decoded; a `%40` in an ssh path
+            // (`git@host:repo%40name.git`, `host:repo%40name.git`) is not.
+            // Nor is one after a bracketed IPv6 host, whose `]:` already
+            // marks where the path starts.
+            let first = url.split('/').next().unwrap_or_default();
+            let decoded = first.replace("%40", "@");
+            let scp = scp_split(url);
+            let ipv6 = scp.is_some_and(|(host, _)| {
+                host.strip_prefix('[')
+                    .and_then(|rest| rest.strip_suffix(']'))
+                    .is_some_and(|address| address.parse::<core::net::Ipv6Addr>().is_ok())
+            });
+            if first
+                .split_once('@')
+                .is_some_and(|(login, _)| login.contains(':'))
+                || (!ipv6
+                    && !first.contains('@')
+                    && decoded
+                        .split_once('@')
+                        .is_some_and(|(login, rest)| login.contains(':') && rest.contains(':')))
+            {
+                return Err(invalid_url());
+            }
+            let Some((host, _)) = scp else {
+                return Ok(());
+            };
+            if host.contains('/') {
+                return Ok(());
+            }
+            (host, true)
+        }
+    };
+    if authority.contains('%')
+        || authority.split_once('@').is_some_and(|(login, host)| {
+            !ssh || login.is_empty() || login.contains(':') || host.is_empty() || host.contains('@')
+        })
+    {
+        return Err(invalid_url());
+    }
+    Ok(())
+}
+
+/// Refuse a URL no mirror is fetched from, before a mirror is looked for:
+/// [`Error::UrlInvalid`] as [`validate_url`], [`Error::UrlUnsupported`] for a
+/// local path, `file://`, a remote helper or any other transport.
+pub(crate) fn validate_fetch(url: &str) -> Result<(), Error> {
+    validate_url(url)?;
+    if !supported(url) {
+        return Err(Error::UrlUnsupported {
+            url: REDACTED.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// Publication may read a local path, but never invoke a remote helper.
+pub(crate) fn validate_publication(url: &str) -> Result<(), Error> {
+    validate_url(url)?;
+    if remote_helper(url) {
+        return Err(invalid_url());
+    }
+    Ok(())
 }
 
 /// Whether `url` is in a transport a fetch uses: `https://`, `ssh://`,

@@ -11,13 +11,16 @@
 //! types, so a row a contract refuses becomes a [`BadRecord`] beside the
 //! valid items instead of failing the read (STD-02 R32).
 
-use crate::contract::{Draft, Item, ItemId, Kind, Line, RuleRef, Said, State, StateName, Text};
-use crate::error::{BadRecord, BadRecordReason, Error, RecordLocator, Result};
 use cw_sqlite::rusqlite::types::ValueRef;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension as _, Row, params};
 use std::path::Path;
 use time::format_description::well_known::Rfc3339;
 use time::{OffsetDateTime, UtcOffset};
+
+use crate::contract::{
+    Draft, Item, ItemId, Kind, Line, RuleRef, Said, State, StateName, Text, parse_item_time,
+};
+use crate::error::{BadRecord, BadRecordReason, Error, RecordLocator, Result};
 
 /// Every column of an item, in the order [`StoredRow::read`] reads them.
 const COLUMNS: &str =
@@ -404,9 +407,9 @@ fn timestamp(
     field: &'static str,
     text: &str,
 ) -> std::result::Result<OffsetDateTime, BadRecordReason> {
-    OffsetDateTime::parse(text, &Rfc3339).map_err(|err| BadRecordReason::InvalidField {
+    parse_item_time(text).ok_or_else(|| BadRecordReason::InvalidField {
         field,
-        detail: err.to_string(),
+        detail: format!("{text:?} is not an RFC 3339 time whose UTC year is 0 to 9999"),
     })
 }
 

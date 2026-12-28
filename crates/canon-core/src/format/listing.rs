@@ -3,11 +3,12 @@
 //! every retired number and where it went. The tool writes it; `lint`
 //! regenerates it and reports a copy that differs (`index_stale`).
 
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
 use super::index::Facts;
 use super::part::Part;
 use super::rule::{self, Bullet};
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 /// The file in a standard's directory.
 pub const FILE: &str = "INDEX.md";
@@ -20,7 +21,9 @@ pub const FILE: &str = "INDEX.md";
 /// Generator 2 keeps a literal `*` inside a code span in a summary, which
 /// generator 1 dropped. Generator 3 keeps a whole code span that holds a
 /// sentence stop or a `**`, and reads a backslash-escaped backtick as text.
-pub const GENERATOR: u32 = 3;
+/// Generator 4 ends a sentence after a word that only shares an
+/// abbreviation's ending, such as `envs.` or `devs.`.
+pub const GENERATOR: u32 = 4;
 
 /// What the first line opens with, before the generator's number.
 const HEAD: &str = "<!-- canon index generator ";

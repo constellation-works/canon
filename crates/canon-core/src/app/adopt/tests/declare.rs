@@ -1,24 +1,26 @@
 //! Two cooperating declaration writers at the compare-to-rename boundary.
+//!
+//! STD-04 R23: the compare-to-rename race needs an in-process hook unavailable via CLI.
 #![expect(
     clippy::disallowed_methods,
     reason = "the test sets up the declaration and checks its resulting bytes"
 )]
 
-use crate::app::adopt::{self, Change, Command, Outcome};
-use crate::worktree::install_after_compare;
-use crate::{Error, Origin, Runtime, State, Surface};
 use canon_store::Store;
 use cw_testkit::TempRoot;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-const BEFORE: &str = "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = []\n";
+use crate::app::adopt::{self, Change, Command, Outcome};
+use crate::worktree::install_after_compare;
+use crate::{Error, Origin, Runtime, State, Surface};
 
-const WINNER: &str =
-    "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n";
+/// Its canon is a local path, so neither writer looks an id up.
+const BEFORE: &str = "[adopt]\ncanon = \"../canon\"\nstandards = []\n";
 
-const BOTH: &str =
-    "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\", \"STD-02\"]\n";
+const WINNER: &str = "[adopt]\ncanon = \"../canon\"\nstandards = [\"STD-01\"]\n";
+
+const BOTH: &str = "[adopt]\ncanon = \"../canon\"\nstandards = [\"STD-01\", \"STD-02\"]\n";
 
 fn add(data: &Path, repo: PathBuf, id: &str) -> Result<Outcome, Error> {
     let runtime = Runtime::new(data, State::new(Store::open(data)));

@@ -38,7 +38,7 @@ Run every command from the root of the canon's git checkout, the directory holdi
    | Retire a standard, recording where each rule and principle went | `retire-standard` |
    | Give standards new numbers, once in a canon's life | `renumber` |
 
-3. For `add`, set `origin` to where the rule came from and `kind` to how it is checked: `portable` only with a check script the canon ships, `local` when each adopter's CI enforces it, else `review`. A rule written to answer a foresight question has origin `foresight`.
+3. For `add`, set `origin` to where the rule came from and `kind` to how it is checked: `portable` only with a check script the canon ships, `local` when each adopter's CI enforces it, else `review`. A rule that guards against a failure that has not happened in this project yet has origin `foresight`, even when it happened elsewhere.
 4. Write `text` as one imperative rule, and `why` as the reason in one or two sentences, in the canon's own words. Never quote the owner or name a person: the approver is "the owner".
 5. Run `canon amend --input change.json` (`-` reads standard input; the MCP tool takes the object as `change`).
 6. Run `canon lint`, show the owner `git diff`, and commit only when they approve. Two normative changes before a commit share one version bump (`pending: true` in the result).
@@ -51,7 +51,7 @@ Run every command from the root of the canon's git checkout, the directory holdi
 
 ## A stale index
 
-In a format 2 canon, `canon lint` reports `index_stale` when a standard's generated `INDEX.md` differs from a fresh generation, naming the first differing line. Do not edit the file by hand and do not `amend` for it: run `canon reindex` (`--standard STD-nn` for one standard). It bumps no version and writes no changelog entry. Show the owner `git diff` and commit only when they approve.
+In a format 2 canon, `canon lint` reports `index_stale` when a standard's generated `INDEX.md` differs from a fresh generation, naming the first differing line. Do not edit it by hand: run an `editorial` `canon amend --input change.json` on that standard, restating an existing field such as `binds` (or a rule's `text`, `why`, `check` or `exemplar`). It bumps no version and adds an editorial changelog entry. Run `canon lint`, show the owner `git diff`, and commit only when approved.
 
 ## Refusals
 

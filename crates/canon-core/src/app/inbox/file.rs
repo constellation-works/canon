@@ -1,7 +1,10 @@
 //! `canon gap`: file an item under the next id, and the canon a directory
 //! names, which filing and listing both read.
 
-use super::backend::{self, Inbox};
+use canon_store::contract::{Item, ItemId};
+use std::path::Path;
+
+use super::backend::{self, Access, Inbox};
 use super::redact::Redactor;
 use super::rule::{self, Named, NewItem};
 use super::{Error, Outcome};
@@ -12,8 +15,6 @@ use crate::format::vendor::LOCK;
 use crate::format::vendor::lock::{Lock, Unreadable};
 use crate::git::Repository;
 use crate::worktree::{Error as WorktreeError, Worktree};
-use canon_store::contract::{Item, ItemId};
-use std::path::Path;
 
 /// Check the item and resolve its canon before any side effect, then
 /// assign the next id and store it in one write. `--repo` defaults to DIR's
@@ -29,7 +30,7 @@ pub(super) fn file(ctx: &Ctx<'_>, new: NewItem) -> Result<Outcome, Error> {
     if new.repo.is_none() {
         new.repo = repo_of(ctx, &new.dir);
     }
-    let inbox = Inbox::open(ctx.state())?;
+    let inbox = Inbox::open(ctx.state(), Access::Write)?;
     let item = filed(ctx, &inbox, new, &canon)?;
     Ok(Outcome::Changed {
         item,
@@ -48,8 +49,7 @@ pub(super) fn filed(
     new: NewItem,
     canon: &str,
 ) -> Result<Item, Error> {
-    let now = ctx.now();
-    let now = now.replace_nanosecond(0).unwrap_or(now);
+    let now = super::stamp(ctx);
     let store = ctx.state().store();
     let redactor = Redactor::from_env(ctx.state().env());
     // The id here is a placeholder, assigned again below.

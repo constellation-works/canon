@@ -6,15 +6,16 @@
 //! from these doc comments, so they are user-facing text: placeholders like
 //! `<id>`, never real ids or tracker numbers (STD-01 R23).
 
-use crate::command::Command;
-use crate::error;
 use canon_core::env::{FORMAT, ROOT};
 use canon_core::{APP, Error};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
-use cw_cli::Format;
 use cw_cli::help::{self, Group};
+use cw_cli::{Format, completion};
 use std::ffi::OsString;
 use std::path::PathBuf;
+
+use crate::command::Command;
+use crate::error;
 
 /// Help heading for the flags every command accepts.
 const GLOBAL: &str = "Global options";
@@ -32,24 +33,20 @@ const ROOT_EXAMPLES: &str = concat!(
 /// under its heading with its one-line summary.
 const GROUPS: &[Group<'_>] = &[
     Group {
-        heading: "Canon",
-        commands: &[
-            "init",
-            "lint",
-            "status",
-            "migrate",
-            "amend",
-            "reindex",
-            "foresight",
-            "upkeep",
-            "health",
-        ],
+        heading: "Setup",
+        commands: &["init", "setup", "completions", "help"],
     },
     Group {
-        heading: "Adopter",
-        commands: &[
-            "adopt", "fetch", "sync", "check", "audit", "baseline", "resolve", "certify", "due",
-        ],
+        heading: "Canon",
+        commands: &["lint", "status", "amend"],
+    },
+    Group {
+        heading: "Vendor",
+        commands: &["adopt", "fetch", "sync", "check"],
+    },
+    Group {
+        heading: "Review",
+        commands: &["baseline", "resolve"],
     },
     Group {
         heading: "Inbox",
@@ -57,22 +54,31 @@ const GROUPS: &[Group<'_>] = &[
     },
     Group {
         heading: "Agents",
-        commands: &["setup", "mcp"],
-    },
-    Group {
-        heading: "Help",
-        commands: &["help"],
+        commands: &["mcp"],
     },
 ];
+
+/// The kit's completions subcommand's name.
+const COMPLETIONS: &str = "completions";
+
+const COMPLETIONS_EXAMPLES: &str = "\
+Examples:
+  canon completions zsh
+  canon completions fish
+
+The script goes to stdout as is, whatever the output format. Save it where
+your shell loads completions, such as a directory on zsh's fpath as _canon.";
 
 const MCP_EXAMPLES: &str = "\
 Examples:
   canon mcp
   canon --root ~/data mcp
 
-Point an MCP client at the command. It serves until its input closes.";
+Point an MCP client at the command. It serves until its input closes.
+`setup`, `completions` and `mcp` are not served as tools.";
 
-/// A command-line tool with a private local store.
+/// Keep versioned engineering rules, vendor pinned copies into adopting
+/// repositories, and report whether each rule is checked, used and worth keeping.
 #[derive(Debug, Parser)]
 #[command(
     name = "canon",
@@ -96,10 +102,26 @@ impl Cli {
     pub(crate) fn parse_args(
         args: &[OsString],
         help_width: Option<usize>,
-    ) -> Result<Self, clap::Error> {
+    ) -> Result<Parsed, clap::Error> {
         let matches = root(help_width).try_get_matches_from(args)?;
-        Self::from_arg_matches(&matches)
+        if matches.subcommand_name() == Some(COMPLETIONS) {
+            let global = GlobalArgs::from_arg_matches(&matches)?;
+            return Ok(Parsed::Completions(matches, global));
+        }
+        Self::from_arg_matches(&matches).map(|cli| Parsed::Cli(Box::new(cli)))
     }
+}
+
+/// What a command line parsed to: a command, or the kit's `completions`
+/// subcommand, which needs no data directory and is answered before the
+/// runtime starts.
+#[derive(Debug)]
+pub(crate) enum Parsed {
+    /// A command and its global flags.
+    Cli(Box<Cli>),
+    /// `completions <shell>`, with the matches the kit reads it from and
+    /// the global flags, whose check still applies to it.
+    Completions(clap::ArgMatches, GlobalArgs),
 }
 
 /// Arguments to `mcp`: none of its own; `--root` picks the data directory
@@ -107,14 +129,14 @@ impl Cli {
 #[derive(Debug, Args)]
 pub(crate) struct McpArgs {}
 
-/// What an invocation does: run one command, or serve every command as a
-/// tool.
+/// What an invocation does: run one command, or serve most commands as
+/// tools.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Invocation {
     /// One command.
     #[command(flatten)]
     Run(Command),
-    /// Serve every command as an MCP tool on stdin and stdout
+    /// Serve most commands as MCP tools on stdin and stdout
     #[command(after_help = MCP_EXAMPLES)]
     Mcp(McpArgs),
 }
@@ -133,18 +155,20 @@ pub(crate) struct GlobalArgs {
     )]
     pub(crate) root: Option<PathBuf>,
 
-    // The output format; its help is derived the same way.
+    // The output format; its help is derived the same way. Its allowed values
+    // are named in that help, so clap's own list is hidden.
     #[arg(
         long,
         global = true,
         value_enum,
         value_name = "FORMAT",
+        hide_possible_values = true,
         help = format_help(),
         help_heading = GLOBAL
     )]
     pub(crate) format: Option<Format>,
 
-    /// Shorthand for --format json [default: false]
+    /// Same as --format json [default: false]
     #[arg(long, global = true, help_heading = GLOBAL)]
     pub(crate) json: bool,
 }
@@ -213,19 +237,32 @@ fn root_help() -> String {
     )
 }
 
-/// `--format`'s help, its variable named from `canon_core::env::FORMAT`.
+/// `--format`'s help: its allowed values, and its default with the variable
+/// named from `canon_core::env::FORMAT`. What each value prints is in
+/// `docs/usage.md`.
 fn format_help() -> String {
     format!(
-        "Output format; auto is a table on a terminal, tab-separated lines otherwise, \
-         and json is one JSON document [default: ${}, else auto]",
+        "auto, table or json [default: ${}, else auto]",
         FORMAT.name_for(APP)
     )
 }
 
-/// The command tree with its root help grouped by the kit, wrapped to
-/// `help_width` (`None` keeps one line per command).
+/// The command tree with the kit's `completions <shell>` mounted and its
+/// root help grouped by the kit, wrapped to `help_width` (`None` keeps one
+/// line per command).
 fn root(help_width: Option<usize>) -> clap::Command {
-    help::grouped(Cli::command(), GROUPS, help_width)
+    let completions = completion::command()
+        .mut_arg("shell", |arg| {
+            arg.help("The shell to print completions for")
+        })
+        .after_help(COMPLETIONS_EXAMPLES);
+    help::grouped(Cli::command().subcommand(completions), GROUPS, help_width)
+}
+
+/// The command tree a completion script is generated from: [`root`] without
+/// `--version`, which the kit's copy of the visible tree cannot carry.
+pub(crate) fn completion_root() -> clap::Command {
+    root(None).disable_version_flag(true)
 }
 
 /// The format a command line that failed to parse asked for, so the usage

@@ -8,6 +8,9 @@
 //! uncommitted, a further normative op joins the pending version and its
 //! changelog entry. `editorial` never bumps.
 
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
 use super::canon::{self, Canon};
 use super::change::{Change, Op};
 use super::text::{self, Clusters, changelog, check, exemplar, standard, why};
@@ -17,19 +20,9 @@ use crate::format::index::{self, Check, Dated, Entry, Facts, Index, Stamp, State
 use crate::format::lint::{self, Problem, Severity};
 use crate::format::part::{self, SUBGROUP_FILES, SUBGROUP_RULES};
 use crate::format::{Tree, config, frontmatter, listing, principle, rule};
-use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 /// A standard's files, by name, as lines.
 type Files = BTreeMap<String, Vec<String>>;
-
-#[cfg(test)]
-type WriteProbe = std::cell::Cell<Option<Box<dyn FnOnce()>>>;
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static BEFORE_WRITE: WriteProbe = const { std::cell::Cell::new(None) };
-}
 
 /// The standard a change names, as read.
 struct Standard {
@@ -113,36 +106,16 @@ pub(super) fn edit(
                 .to_owned(),
         ));
     }
-    let expect = change.expect_version.unwrap_or_default();
-    if expect != read.head_version {
-        return Err(refused(
-            "version_conflict",
-            format!(
-                "{} is at version {} at HEAD, not {expect}; re-read the standard and retry with expect_version {}",
-                read.id, read.head_version, read.head_version
-            ),
-        ));
-    }
+    expect_head(
+        &read.id,
+        read.head_version,
+        change.expect_version.or(Some(0)),
+    )?;
     let main_before = read.before.get(&read.main).map_or("", String::as_str);
-    let tree_version = version(main_before);
-    let pending = if tree_version == Some(read.head_version) {
-        false
-    } else if tree_version == Some(read.head_version + 1) {
-        true
-    } else {
-        return Err(refused(
-            "pending_version_invalid",
-            format!(
-                "{}'s working tree is at version {} over {} at HEAD; a working tree holds the committed version or one uncommitted bump",
-                read.id,
-                tree_version.map_or_else(|| "none".to_owned(), |found| found.to_string()),
-                read.head_version
-            ),
-        ));
-    };
+    let pending = pending_version(&read.id, read.head_version, main_before)?;
     let bumped = op.normative() || pending;
     let to_version = if bumped {
-        read.head_version + 1
+        next_version(&read.id, read.head_version)?
     } else {
         read.head_version
     };
@@ -230,6 +203,12 @@ pub(super) fn edit(
             )
             .map_err(|reason| invalid(&read.id, &reason))?;
         }
+        if op == Op::Retire {
+            clear_retired_provenance(&mut facts, number);
+        }
+        for retired in &absorbed {
+            clear_retired_provenance(&mut facts, *retired);
+        }
         if read.parts && op == Op::Add {
             let reach = facts.reach.entry(number).or_default();
             reach.subgroup.clone_from(&read.part.key);
@@ -285,12 +264,6 @@ pub(super) fn edit(
     }
     let verbatim = change.text.as_deref().filter(|_| op != Op::Editorial);
     let live = check_lint(&canon, &read, &after, verbatim)?;
-    #[cfg(test)]
-    BEFORE_WRITE.with(|slot| {
-        if let Some(probe) = slot.take() {
-            probe();
-        }
-    });
     let changed: Vec<canon::Write> = after
         .iter()
         .filter(|(name, content)| read.before.get(*name) != Some(*content))
@@ -302,7 +275,6 @@ pub(super) fn edit(
             )
         })
         .collect();
-    canon.check_answers()?;
     canon.write(&changed)?;
     let directory = canon.at(&read.directory);
     let mut follow_up = Vec::new();
@@ -534,6 +506,48 @@ fn standard(canon: &Canon, id: &str) -> Result<Standard, Error> {
 /// The frontmatter version of `STD-nn.md`, when it is a positive integer.
 pub(super) fn version(text: &str) -> Option<u32> {
     frontmatter::version(&frontmatter::fields(text))
+}
+
+/// Refuse when `expect` is `Some` and differs from `head_version`.
+pub(super) fn expect_head(id: &str, head_version: u32, expect: Option<u32>) -> Result<(), Error> {
+    if let Some(expect) = expect.filter(|expect| *expect != head_version) {
+        return Err(refused(
+            "version_conflict",
+            format!(
+                "{id} is at version {head_version} at HEAD, not {expect}; re-read the standard and retry with expect_version {head_version}"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The next standard version, or a refusal when the version space is exhausted.
+pub(super) fn next_version(id: &str, head_version: u32) -> Result<u32, Error> {
+    head_version.checked_add(1).ok_or_else(|| {
+        refused(
+            "version_exhausted",
+            format!("{id} is at the maximum version {head_version}; it cannot be bumped"),
+        )
+    })
+}
+
+/// Whether `main_text` holds an uncommitted bump over `head_version`,
+/// refusing any other working-tree version.
+pub(super) fn pending_version(id: &str, head_version: u32, main_text: &str) -> Result<bool, Error> {
+    let tree_version = version(main_text);
+    if tree_version == Some(head_version) {
+        Ok(false)
+    } else if tree_version.is_some() && tree_version == head_version.checked_add(1) {
+        Ok(true)
+    } else {
+        Err(refused(
+            "pending_version_invalid",
+            format!(
+                "{id}'s working tree is at version {} over {head_version} at HEAD; a working tree holds the committed version or one uncommitted bump",
+                tree_version.map_or_else(|| "none".to_owned(), |found| found.to_string()),
+            ),
+        ))
+    }
 }
 
 /// The rule a change targets: for `add`, the number to take (the next free
@@ -841,6 +855,19 @@ fn absorb(
     Ok(())
 }
 
+/// Remove live-only provenance when a rule leaves the live set.
+pub(super) fn clear_retired_provenance(facts: &mut Facts, number: u32) {
+    let retired = format!("R{number}");
+    for (rule, reach) in &mut facts.reach {
+        if *rule == number {
+            reach.split_from.clear();
+            reach.moved_from.clear();
+        } else {
+            reach.split_from.retain(|source| source != &retired);
+        }
+    }
+}
+
 /// The `merge_invalid` refusal.
 fn merge_invalid(message: String) -> Error {
     refused("merge_invalid", message)
@@ -961,9 +988,6 @@ fn check_lint(
         .filter(|problem| problem.severity == Severity::Error)
         .filter(|problem| problem.standard == read.id || (read.parts && !held.contains(problem)))
         .collect();
-    // A live foresight answer that cites a rule this change retires or
-    // merges away would leave the canon unlintable.
-    problems.extend(canon.broken_answers(&tree, &read.id));
     let main = after.get(&read.part.rules).map_or("", String::as_str);
     let defined: Vec<standard::Rule> = part_names(read)
         .iter()

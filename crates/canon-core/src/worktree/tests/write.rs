@@ -1,6 +1,8 @@
 //! `create` and `replace_unchanged`: a replacement during failed-create
 //! rollback survives and the failure is still reported, and a file changed
 //! after the read is refused. The probe is the interleaving seam (STD-04 R23).
+//!
+//! STD-04 R23: failed-create rollback and peer replacement need the in-process interleaving probe.
 
 #![expect(
     clippy::disallowed_methods,
@@ -8,10 +10,12 @@
     reason = "a test sets up fixture files; production code may not"
 )]
 
-use crate::worktree::{Mode, Worktree};
 use cw_testkit::TempRoot;
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
+
+use crate::worktree::{Error, Mode, Worktree};
 
 /// Clears the thread-local probe, including when the test panics.
 struct ClearAfterLink;
@@ -33,10 +37,6 @@ fn replace_with_sentinel(full: &Path) {
 }
 
 #[test]
-#[expect(
-    clippy::print_stderr,
-    reason = "a skipped test names the missing capability (STD-04 R8)"
-)]
 fn a_replacement_survives_failed_create_cleanup_and_the_failure_is_reported() {
     let temp = TempRoot::new("CANON").unwrap();
     let root = temp.path().join("repo");
@@ -47,10 +47,12 @@ fn a_replacement_survives_failed_create_cleanup_and_the_failure_is_reported() {
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o300)).unwrap();
     if std::fs::File::open(&directory).is_ok() {
         std::fs::set_permissions(&directory, original).unwrap();
-        eprintln!(
-            "skip: directory sync cannot be forced to fail on this host, \
-             so the replacement check did not run"
+        let reason = concat!(
+            "skip: this caller can bypass directory read permissions; the rollback ",
+            "assertions did not run (needs a caller without DAC read/search privilege)",
         );
+        assert!(std::env::var_os("CI").is_none(), "{reason}");
+        writeln!(std::io::stderr().lock(), "{reason}").unwrap();
         return;
     }
 
@@ -66,7 +68,7 @@ fn a_replacement_survives_failed_create_cleanup_and_the_failure_is_reported() {
         "create_undo_failed",
         "failed create and failed cleanup must both be reported"
     );
-    let crate::worktree::Error::Undo {
+    let Error::Undo {
         cause,
         cleanup,
         remaining,
@@ -74,7 +76,7 @@ fn a_replacement_survives_failed_create_cleanup_and_the_failure_is_reported() {
     else {
         panic!("a failed undo must keep the create failure and the cleanup failure");
     };
-    let crate::worktree::Error::Io { path, source } = cause.as_ref() else {
+    let Error::Io { path, source } = cause.as_ref() else {
         panic!("the create failure must name the destination, got {cause:?}");
     };
     assert_eq!(path, "docs/rules.toml");
@@ -82,7 +84,7 @@ fn a_replacement_survives_failed_create_cleanup_and_the_failure_is_reported() {
     assert!(
         cleanup.iter().any(|error| matches!(
             error,
-            crate::worktree::Error::Io { path, source }
+            Error::Io { path, source }
                 if path == "docs" && source.kind() == std::io::ErrorKind::PermissionDenied
         )),
         "directory sync cleanup must be named by the directory, got {cleanup:?}"
@@ -119,7 +121,7 @@ fn a_post_link_failure_whose_undo_succeeds_reports_only_that_failure() {
         .create("docs/rules.toml", b"created\n", Mode::Plain)
         .unwrap_err();
     assert_eq!(error.code(), "io_failed");
-    let crate::worktree::Error::Io { path, source } = error else {
+    let Error::Io { path, source } = error else {
         panic!("successful undo must keep only the post-link failure, got {error:?}");
     };
     assert_eq!(path, "docs/rules.toml");

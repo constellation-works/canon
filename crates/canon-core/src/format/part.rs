@@ -3,9 +3,10 @@
 //! its status, its rule and principle bullets, and the numbers its `why.md`
 //! and `checks.md` name.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::rule::{self, Bullet};
 use super::{Tree, frontmatter};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// The files a subgroup directory holds, exactly.
 pub const SUBGROUP_FILES: [&str; 4] = ["rules.md", "why.md", "checks.md", "exemplars.md"];
@@ -56,6 +57,12 @@ impl Part {
     #[must_use]
     pub fn is_draft(&self) -> bool {
         self.status.as_deref() == Some("draft")
+    }
+
+    /// Whether the part is retired, which the charter minimums skip.
+    #[must_use]
+    pub fn is_retired(&self) -> bool {
+        self.status.as_deref() == Some("retired")
     }
 }
 

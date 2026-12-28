@@ -4,19 +4,29 @@
 //! refuse if the stamp changed, and write: the vendored files that changed,
 //! the removal of what sync owns and no longer vendors, and the managed
 //! block. Unchanged files are left alone, so a second run changes nothing.
+//! A preview takes the lock shared, refuses on the same comparison, and
+//! stops there.
 
-use super::{Error, Outcome, Pinned, Refusal};
-use crate::app::fetch::declared;
-use crate::composition::{Ctx, State};
-use crate::format::vendor::{
-    self, INSTRUCTIONS, LEGACY_ROOT_FILES, SUMS, Selected, Source, Vendored, block, report,
-};
-use crate::format::{FileKind, Tree, config, standard_id};
-use crate::git::mirror::{DEFAULT_REV, Mirror};
-use crate::git::{Error as GitError, Repository};
-use crate::worktree::{Error as WorktreeError, Mode, Stamp, Worktree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+use super::{Effect, Error, Outcome, Pinned, Refusal, Retirement};
+use crate::app::fetch;
+use crate::app::fetch::declared;
+use crate::composition::{Ctx, State};
+use crate::format::adopt::code::CONFIG_INVALID;
+use crate::format::lint::adopter;
+use crate::format::vendor::lock::Lock;
+use crate::format::vendor::lock::Pin;
+use crate::format::vendor::{
+    self, INSTRUCTIONS, LEGACY_ROOT_FILES, SUMS, Selected, Source, Vendored, block, incoming,
+    report,
+};
+use crate::format::vocabulary::FILE;
+use crate::format::{FileKind, Tree, adopt, config, lint, principle, standard_id, vocabulary};
+use crate::git::mirror::{DEFAULT_REV, Mirror};
+use crate::git::{Error as GitError, Repository, mirror};
+use crate::worktree::{Error as WorktreeError, Mode, Stamp, Worktree};
 
 #[cfg(test)]
 thread_local! {
@@ -55,10 +65,7 @@ pub(crate) struct Head {
 impl Head {
     /// Read the recorded commit without fetching. An absent object or an
     /// older canon without parts cannot establish inapplicable drift.
-    pub(crate) fn pinned(
-        repository: &Repository,
-        lock: &crate::format::vendor::lock::Lock,
-    ) -> Option<Self> {
+    pub(crate) fn pinned(repository: &Repository, lock: &Lock) -> Option<Self> {
         let commit = &lock.canon.commit;
         if lock.format != 2
             || !matches!(commit.len(), 40 | 64)
@@ -74,7 +81,7 @@ impl Head {
     pub(crate) fn same_binding(
         &self,
         repository: &Repository,
-        pin: &crate::format::vendor::lock::Pin,
+        pin: &Pin,
         current: &Tree,
         adopt: &config::Adopt,
         names: &[String],
@@ -95,8 +102,8 @@ impl Head {
 
 /// Where a canon is read from.
 pub(crate) enum Located {
-    /// A repository, and the revision read when none is given.
-    Found(Repository, &'static str),
+    /// A repository, and the revision to read there.
+    Found(Repository, String),
     /// The canon has no mirror yet.
     NotFetched,
     /// No data directory holds mirrors.
@@ -128,13 +135,41 @@ enum Published {
     Unknown(String),
 }
 
+/// What a sync writes, computed before it holds the lock.
+struct Writes<'sync> {
+    /// The vendored directory, relative to the root.
+    path: &'sync str,
+    /// Its files before.
+    old: &'sync Tree,
+    /// Its files after.
+    vendored: &'sync Vendored,
+    /// Each path under it to remove, and whether it is a directory.
+    stale: &'sync [(String, bool)],
+    /// Each path under it to write, in order.
+    differing: &'sync [String],
+    /// The instruction file, links followed.
+    instruction: &'sync str,
+    /// Its text before; `None` when it is absent.
+    current: Option<&'sync str>,
+    /// Its text after.
+    spliced: &'sync str,
+    /// The bytes of `canon.toml` as read.
+    declared: &'sync [u8],
+    /// `canon.toml` without the retired standards, when it lists any.
+    updated_config: Option<&'sync str>,
+}
+
 /// Vendor what `canon.toml` at `root` declares, at `to` or the default
-/// commit, from the local clone `canon` or the mirror.
+/// commit, from the local clone `canon` or the mirror, or with
+/// [`Effect::Preview`] only say what that would write. The commit is
+/// confirmed at the canon's URL, or in the directory of mirrors `mirrors`.
 pub(super) fn vendor(
     ctx: &Ctx<'_>,
     root: &Path,
     to: Option<&str>,
     canon: Option<&Path>,
+    mirrors: Option<&Path>,
+    effect: Effect,
 ) -> Result<Outcome, Error> {
     let refused = |refusal| Error::Refused {
         root: root.to_path_buf(),
@@ -149,9 +184,7 @@ pub(super) fn vendor(
         probe();
     }
     if !exists {
-        return Err(refused(Refusal::Declaration(
-            crate::app::fetch::Refusal::NotDeclared,
-        )));
+        return Err(refused(Refusal::Declaration(fetch::Refusal::NotDeclared)));
     }
     // Everything up to the lock runs without it (STD-03 R1): the sealed git
     // reads of the canon and the publication probe are slow work. What a
@@ -162,17 +195,15 @@ pub(super) fn vendor(
         declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
     let adopt = &declared.adopt;
     let observed = generation(&worktree, adopt)?;
-    let (repository, default) = match locate(ctx.state(), &adopt.canon, canon)? {
-        Located::Found(repository, default) => (repository, default),
+    let (repository, rev) = match locate(ctx.state(), &adopt.canon, canon, to)? {
+        Located::Found(repository, rev) => (repository, rev),
         Located::NotFetched => {
             return Err(refused(Refusal::NotFetched {
                 url: adopt.canon.clone(),
             }));
         }
         Located::NoDataDir => {
-            return Err(refused(Refusal::Declaration(
-                crate::app::fetch::Refusal::NoDataDir,
-            )));
+            return Err(refused(Refusal::Declaration(fetch::Refusal::NoDataDir)));
         }
     };
     let old = match worktree.tree(&adopt.path) {
@@ -181,50 +212,40 @@ pub(super) fn vendor(
         Err(err) => return Err(err.into()),
     };
     let before = report::pins(&old).map_err(|found| refused(Refusal::LockFormat(found)))?;
-    let read = read(
-        &repository,
-        to.unwrap_or(default),
-        &adopt.standards,
-        &before,
-    )
-    .map_err(|failure| match failure {
-        Failure::Refused(refusal) => refused(refusal),
-        Failure::Git(err) => Error::Git(err),
-    })?;
+    let read =
+        read(&repository, &rev, &adopt.standards, &before).map_err(|failure| match failure {
+            Failure::Refused(refusal) => refused(refusal),
+            Failure::Git(err) => Error::Git(err),
+        })?;
     let source = Source {
         url: &adopt.canon,
         name: &read.canon.name,
         commit: &read.commit,
         tree: &read.tree,
     };
+    let mut names = Vec::new();
     let structure = if read.canon.format == 2 {
         let vocabulary = read
             .tree
-            .text(crate::format::vocabulary::FILE)
+            .text(FILE)
             .ok_or_else(|| refused(Refusal::Canon("vocabulary.toml is missing".into())))?;
-        let (vocabulary, problems) = crate::format::vocabulary::parse(&vocabulary);
+        let (vocabulary, problems) = vocabulary::parse(&vocabulary);
         if let Some(message) = problems.first() {
             return Err(refused(Refusal::Canon(message.clone())));
         }
-        if let Some(problem) =
-            crate::format::lint::adopter::profile_keys(adopt, &vocabulary).first()
-        {
-            return Err(refused(Refusal::Declaration(
-                crate::app::fetch::Refusal::Declaration {
-                    code: problem.code,
-                    message: problem.message.clone(),
-                },
-            )));
+        if let Some(problem) = adopter::profile_keys(adopt, &vocabulary).first() {
+            return Err(refused(Refusal::Declaration(fetch::Refusal::Declaration {
+                code: problem.code,
+                message: problem.message.clone(),
+            })));
         }
-        let names = if adopt.profile.is_some() {
-            worktree.file_names()?
-        } else {
-            Vec::new()
-        };
+        if adopt.profile.is_some() {
+            names = worktree.file_names()?;
+        }
         Some(vendor::Structure {
             canon: &read.canon,
             binding: adopt.canonical_parts(&vocabulary),
-            profile: crate::format::lint::adopter::profile_in_effect(adopt, &vocabulary, &names),
+            profile: adopter::profile_in_effect(adopt, &vocabulary, &names),
         })
     } else {
         None
@@ -235,7 +256,7 @@ pub(super) fn vendor(
         let source = std::str::from_utf8(&declared.bytes)
             .map_err(|_| refused(Refusal::Canon("invalid declaration encoding".into())))?;
         Some(
-            crate::format::adopt::remove_retired(source, &adopt.standards, &read.removed_ids)
+            adopt::remove_retired(source, &adopt.standards, &read.removed_ids)
                 .map_err(|reason| refused(Refusal::Canon(reason.message())))?,
         )
     };
@@ -266,12 +287,10 @@ pub(super) fn vendor(
                 adopt.instruction_file, instruction, overlap, adopt.path
             )
         };
-        return Err(refused(Refusal::Declaration(
-            crate::app::fetch::Refusal::Declaration {
-                code: crate::format::adopt::code::CONFIG_INVALID,
-                message,
-            },
-        )));
+        return Err(refused(Refusal::Declaration(fetch::Refusal::Declaration {
+            code: CONFIG_INVALID,
+            message,
+        })));
     }
     let current = match worktree.read(&instruction) {
         Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| {
@@ -290,6 +309,8 @@ pub(super) fn vendor(
     let changelog = report::changelog(&before, &vendored.standards, &vendored.files);
     let scripts = report::scripts(&old, &vendored.files);
     let deviations = report::deviations(&adopt.deviation, &vendored.standards, &vendored.files);
+    let rules = incoming::incoming(&old, &before, &vendored, adopt, structure.as_ref(), &names);
+    let retirements = retirements(&read, &before);
     if let Some(path) = linked(&old, &vendored) {
         return Err(refused(Refusal::Link {
             path: format!("{}/{path}", adopt.path),
@@ -306,11 +327,24 @@ pub(super) fn vendor(
         }
     }
     let stale = stale(&old, &vendored, &read.selected, &shadowing, &on_disk);
+    let differing = differing(&old, &vendored);
     // The last check before the lock: a lock never pins a commit its
     // declared source does not have, such as one made in a local clone and
     // never pushed. The source is asked with the operator's credentials,
-    // over the network, and a source that cannot be asked refuses too.
-    published(ctx.state(), &repository, &adopt.canon, &read.commit).map_err(|err| match err {
+    // over the network, and a source that cannot be asked refuses too. A
+    // caller without a network names the mirrors a fetch filled instead.
+    let fetched = match mirrors {
+        Some(mirrors) => {
+            Some(confirmed(ctx.state(), &adopt.canon, &read.commit, mirrors)?.map_err(refused)?)
+        }
+        None => None,
+    };
+    let asked = if fetched.is_some() {
+        Ok(())
+    } else {
+        published(ctx.state(), &repository, &adopt.canon, &read.commit)
+    };
+    asked.map_err(|err| match err {
         Published::No => refused(Refusal::Unpublished {
             url: adopt.canon.clone(),
             commit: read.commit.clone(),
@@ -327,8 +361,14 @@ pub(super) fn vendor(
 
     // Held until this function returns: the comparison and every write
     // happen under it, so a second sync of the same repository never sees
-    // or replaces half of this one's, and a check never stamps half of it.
-    let _hold = worktree.hold_root().map_err(|err| {
+    // or replaces half of this one's, and a check never stamps half of it. A
+    // preview writes nothing, so it takes the readers' lock (STD-01 R31),
+    // which a writer's still refuses.
+    let hold = match effect {
+        Effect::Write => worktree.hold_root(),
+        Effect::Preview => worktree.hold_root_shared(),
+    };
+    let _hold = hold.map_err(|err| {
         if let WorktreeError::Busy { holder, .. } = &err {
             refused(Refusal::Busy { holder: *holder })
         } else {
@@ -347,63 +387,27 @@ pub(super) fn vendor(
     if let Some(path) = generation(&worktree, adopt)?.changed_since(&observed) {
         return Err(WorktreeError::Changed { path }.into());
     }
-    // Removed first, so a path that turned from a file into a directory,
-    // or back, is free before the new files are written.
-    let mut removed = Vec::with_capacity(stale.len());
-    for (path, directory) in stale {
-        let full = format!("{}/{path}", adopt.path);
-        if directory {
-            worktree.remove_dir(&full)?;
-        } else {
-            worktree.remove_file(&full)?;
-        }
-        prune(&worktree, &adopt.path, &full)?;
-        removed.push(full);
+    match effect {
+        Effect::Write => write(
+            &worktree,
+            &Writes {
+                path: &adopt.path,
+                old: &old,
+                vendored: &vendored,
+                stale: &stale,
+                differing: &differing,
+                instruction: &instruction,
+                current: current.as_deref(),
+                spliced: &spliced,
+                declared: &declared.bytes,
+                updated_config: updated_config.as_deref(),
+            },
+        )?,
+        Effect::Preview => {}
     }
-    let written = write(&worktree, &adopt.path, &old, &vendored)?;
-    match &current {
-        None => worktree
-            .create(&instruction, spliced.as_bytes(), Mode::Plain)
-            .map_err(|err| {
-                if let WorktreeError::Exists { path } = err {
-                    WorktreeError::Changed { path }
-                } else {
-                    err
-                }
-            })?,
-        Some(text) if *text == spliced => {}
-        Some(text) => {
-            worktree.replace_unchanged(&instruction, text.as_bytes(), spliced.as_bytes())?;
-        }
-    }
-    let mut retirements = Vec::new();
-    if let Some(updated) = updated_config {
-        let view = crate::format::lint::view(&read.canon, &read.tree);
-        for id in &read.removed_ids {
-            retirements.push(format!("removed retired {id} from [adopt] standards"));
-            let forwarded_id = read
-                .canon
-                .retired_for(id, before.get(id).copied())
-                .and_then(|entry| entry.until)
-                .map_or_else(|| id.clone(), |until| format!("{id}@{until}"));
-            for (citation, successors) in &view.forward {
-                if citation
-                    .split_once(" §")
-                    .is_some_and(|(standard, _)| standard == forwarded_id)
-                {
-                    let mut ends = successors.clone();
-                    ends.extend(view.relocated.get(citation).into_iter().flatten().cloned());
-                    let went = if ends.is_empty() {
-                        "deleted".to_owned()
-                    } else {
-                        ends.join(", ")
-                    };
-                    retirements.push(format!("{citation}: {went}"));
-                }
-            }
-        }
-        worktree.replace_unchanged(config::FILE, &declared.bytes, updated.as_bytes())?;
-    }
+    let full = |path: &String| format!("{}/{path}", adopt.path);
+    let removed = stale.iter().map(|(path, _)| full(path)).collect();
+    let written = differing.iter().map(full).collect();
     let standards = vendored
         .standards
         .iter()
@@ -414,11 +418,13 @@ pub(super) fn vendor(
         })
         .collect();
     Ok(Outcome::Synced {
+        effect,
         root: root.to_path_buf(),
         url: adopt.canon.clone(),
         name: read.canon.name,
         retirements,
         commit: read.commit,
+        fetched,
         path: adopt.path.clone(),
         instruction_file: instruction,
         standards,
@@ -427,7 +433,50 @@ pub(super) fn vendor(
         changelog,
         scripts,
         deviations,
+        rules,
     })
+}
+
+/// Each declared standard the canon of `read` retired, against the pins
+/// `before`, with where each of its rules went.
+fn retirements(read: &Read, before: &BTreeMap<String, u32>) -> Vec<Retirement> {
+    if read.removed_ids.is_empty() {
+        return Vec::new();
+    }
+    let view = lint::view(&read.canon, &read.tree);
+    let went = |citation: &String, successors: &[String]| {
+        let mut ends = successors.to_vec();
+        ends.extend(view.relocated.get(citation).into_iter().flatten().cloned());
+        if ends.is_empty() {
+            "deleted".to_owned()
+        } else {
+            ends.join(", ")
+        }
+    };
+    read.removed_ids
+        .iter()
+        .map(|id| {
+            let forwarded_id = read
+                .canon
+                .retired_for(id, before.get(id).copied())
+                .and_then(|entry| entry.until)
+                .map_or_else(|| id.clone(), |until| format!("{id}@{until}"));
+            let rules = view
+                .forward
+                .iter()
+                .filter(|(citation, _)| {
+                    citation
+                        .split_once(" §")
+                        .is_some_and(|(standard, _)| standard == forwarded_id)
+                })
+                .map(|(citation, successors)| (citation.clone(), went(citation, successors)))
+                .collect();
+            Retirement {
+                id: id.clone(),
+                rules,
+            }
+        })
+        .collect()
 }
 
 /// The stamp of what a sync writes in the adopter at `worktree`:
@@ -471,12 +520,43 @@ fn published(
     url: &str,
     commit: &str,
 ) -> Result<(), Published> {
-    match crate::git::mirror::published(repository, url, commit, state.fetch_vars().to_vec()) {
+    match mirror::published(repository, url, commit, state.fetch_vars().to_vec()) {
         Ok(Some(true)) => Ok(()),
         Ok(Some(false)) => Err(Published::No),
         Ok(None) => Err(Published::Shallow),
         Err(err) => Err(Published::Unknown(err.to_string())),
     }
+}
+
+/// When the mirror of `url` under `mirrors` was last fetched, once it shows
+/// that `commit` was on the source then; the refusal when it does not.
+fn confirmed(
+    state: &State,
+    url: &str,
+    commit: &str,
+    mirrors: &Path,
+) -> Result<Result<String, Refusal>, GitError> {
+    let mirror = Mirror::new(url, mirrors.to_path_buf(), Vec::new())?;
+    let (url, commit) = (url.to_owned(), commit.to_owned());
+    let Some(found) = mirror.confirm(&commit, state.search_path().cloned())? else {
+        return Ok(Err(Refusal::MirrorMissing {
+            url,
+            mirrors: mirrors.display().to_string(),
+        }));
+    };
+    Ok(match found.on_source {
+        Some(true) => Ok(found.fetched),
+        Some(false) => Err(Refusal::CommitNotFetched {
+            url,
+            commit,
+            fetched: found.fetched,
+        }),
+        None => Err(Refusal::MirrorShallow {
+            url,
+            commit,
+            mirror: mirror.path().display().to_string(),
+        }),
+    })
 }
 
 /// Read the canon at `rev`: its commit, its `[canon]` table, the files
@@ -492,6 +572,9 @@ fn read(
         canon,
         tree,
     } = head(repository, rev)?;
+    for problem in lint::retired_keys(&canon, &tree) {
+        tracing::warn!("the canon at {commit}: {}", problem.message);
+    }
     let (removed_ids, retained): (Vec<_>, Vec<_>) = ids.iter().cloned().partition(|id| {
         canon.format == 2 && canon.retired_for(id, pins.get(id).copied()).is_some()
     });
@@ -519,7 +602,7 @@ fn read(
             repository.standard_tree_id(&commit, &directory, canon.format)?,
         );
     }
-    if canon.format == 2 && tree.text(crate::format::principle::FILE).is_some() {
+    if canon.format == 2 && tree.text(principle::FILE).is_some() {
         trees.insert(
             "principles".into(),
             repository.tree_id(&commit, &format!("{}/principles", canon.path))?,
@@ -536,27 +619,41 @@ fn read(
 }
 
 /// Where the canon an adopter declares at `url` is read from, with `state`:
-/// the local clone `canon` at `HEAD`, or the mirror at its `origin/HEAD`.
+/// the local clone `canon` or the mirror, at the revision `to`; without one,
+/// at the clone's `HEAD` or the mirror's `origin/HEAD`.
 ///
 /// # Errors
 ///
-/// [`GitError::UrlInvalid`] when no mirror can be made from `url`.
-pub(crate) fn locate(state: &State, url: &str, canon: Option<&Path>) -> Result<Located, GitError> {
+/// [`GitError::UrlInvalid`] when no mirror can be made from `url`;
+/// [`GitError`] when the mirror has no `to`.
+pub(crate) fn locate(
+    state: &State,
+    url: &str,
+    canon: Option<&Path>,
+    to: Option<&str>,
+) -> Result<Located, GitError> {
     let search_path = state.search_path().cloned();
     if let Some(dir) = canon {
+        mirror::validate_publication(url)?;
         return Ok(Located::Found(
             Repository::new(dir.to_path_buf(), search_path),
-            "HEAD",
+            to.unwrap_or("HEAD").to_owned(),
         ));
     }
     let Some(canons) = state.canons().cloned() else {
+        mirror::validate_url(url)?;
         return Ok(Located::NoDataDir);
     };
     let mirror = Mirror::new(url, canons, Vec::new())?;
     if !mirror.exists() {
         return Ok(Located::NotFetched);
     }
-    Ok(Located::Found(mirror.repository(search_path)?, DEFAULT_REV))
+    let repository = mirror.repository(search_path)?;
+    let rev = match to {
+        Some(to) => mirror::commit(&repository, to)?,
+        None => DEFAULT_REV.to_owned(),
+    };
+    Ok(Located::Found(repository, rev))
 }
 
 /// The canon at `rev`: its commit, its `[canon]` table's name and path,
@@ -666,34 +763,82 @@ fn stale(
     stale
 }
 
-/// Write each vendored file whose bytes differ from `old`'s, creating its
-/// directories, with `SHA256SUMS` last. Returns how many were written.
-fn write(
-    worktree: &Worktree,
-    path: &str,
-    old: &Tree,
-    vendored: &Vendored,
-) -> Result<usize, WorktreeError> {
-    worktree.create_dir(path)?;
-    let mut ordered: Vec<_> = vendored
+/// Each vendored file whose bytes or mode differ from `old`'s, with
+/// `SHA256SUMS` last: what a sync writes, in order.
+fn differing(old: &Tree, vendored: &Vendored) -> Vec<String> {
+    let mut found: Vec<String> = vendored
         .files
         .files
         .iter()
-        .filter(|(rel, _)| rel.as_str() != SUMS)
+        .filter(|(rel, file)| {
+            old.files
+                .get(*rel)
+                .is_none_or(|before| before.bytes != file.bytes || before.kind != file.kind)
+        })
+        .map(|(rel, _)| rel.clone())
         .collect();
-    ordered.extend(vendored.files.files.get_key_value(SUMS));
-    let mut written = 0;
-    for (rel, file) in ordered {
+    found.sort_by_key(|rel| rel == SUMS);
+    found
+}
+
+/// Write `writes` to the repository at `worktree`, whose lock the caller
+/// holds.
+fn write(worktree: &Worktree, writes: &Writes<'_>) -> Result<(), WorktreeError> {
+    // Removed first, so a path that turned from a file into a directory,
+    // or back, is free before the new files are written.
+    for (path, directory) in writes.stale {
+        let full = format!("{}/{path}", writes.path);
+        if *directory {
+            worktree.remove_dir(&full)?;
+        } else {
+            worktree.remove_file(&full)?;
+        }
+        prune(worktree, writes.path, &full)?;
+    }
+    write_files(worktree, writes)?;
+    match writes.current {
+        None => worktree
+            .create(writes.instruction, writes.spliced.as_bytes(), Mode::Plain)
+            .map_err(|err| {
+                if let WorktreeError::Exists { path } = err {
+                    WorktreeError::Changed { path }
+                } else {
+                    err
+                }
+            })?,
+        Some(text) if text == writes.spliced => {}
+        Some(text) => {
+            worktree.replace_unchanged(
+                writes.instruction,
+                text.as_bytes(),
+                writes.spliced.as_bytes(),
+            )?;
+        }
+    }
+    if let Some(updated) = writes.updated_config {
+        worktree.replace_unchanged(config::FILE, writes.declared, updated.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// Write each differing vendored file, creating its directories.
+fn write_files(worktree: &Worktree, writes: &Writes<'_>) -> Result<(), WorktreeError> {
+    let path = writes.path;
+    worktree.create_dir(path)?;
+    for rel in writes.differing {
+        let Some(file) = writes.vendored.files.files.get(rel) else {
+            continue;
+        };
         let full = format!("{path}/{rel}");
-        if let Some(before) = old.files.get(rel) {
-            if before.bytes == file.bytes && before.kind == file.kind {
-                continue;
-            }
-            // A replaced file keeps its mode, so one whose mode changes is
-            // removed first and written new.
-            if before.kind != file.kind {
-                worktree.remove_file(&full)?;
-            }
+        // A replaced file keeps its mode, so one whose mode changes is
+        // removed first and written new.
+        if writes
+            .old
+            .files
+            .get(rel)
+            .is_some_and(|before| before.kind != file.kind)
+        {
+            worktree.remove_file(&full)?;
         }
         if let Some((parent, _)) = full.rsplit_once('/') {
             worktree.create_dir(parent)?;
@@ -704,9 +849,8 @@ fn write(
             Mode::Plain
         };
         worktree.write(&full, &file.bytes, mode)?;
-        written += 1;
     }
-    Ok(written)
+    Ok(())
 }
 
 /// The vendored file the instruction file overlaps, when it does: the

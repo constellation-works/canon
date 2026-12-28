@@ -27,9 +27,6 @@ source = "docs/reference/lint.md"
 source = "docs/reference/amend.md"
 
 [[page]]
-source = "docs/reference/upkeep.md"
-
-[[page]]
 source = "docs/reference/adopt.md"
 
 [[page]]
@@ -40,9 +37,6 @@ source = "docs/reference/status.md"
 
 [[page]]
 source = "docs/reference/resolve.md"
-
-[[page]]
-source = "docs/reference/ledger.md"
 
 [[page]]
 source = "docs/reference/inbox.md"

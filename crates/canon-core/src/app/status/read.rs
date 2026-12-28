@@ -1,29 +1,29 @@
 //! `status`: read the canon at one commit from git objects, lint it, take
-//! each standard's tree id and the changes since the last upkeep pass, then
-//! read each declared adopter's clone at its ref, from git objects too, so
-//! a run in that checkout neither changes the reading nor is changed by
-//! it. An optional report writes the resulting snapshot; nothing is run.
+//! each standard's tree id, then read each declared adopter's clone at its
+//! ref, from git objects too, so a run in that checkout neither changes the
+//! reading nor is changed by it; nothing is written or run.
 
-use super::rule::{self, Recorded};
-use super::{Adopter, Error, Outcome, Reading, Standard, Unread, Upkeep, Vendored};
-use crate::app::lint::{answers, missing};
-use crate::composition::Ctx;
-use crate::format::Tree;
-use crate::format::baseline;
-use crate::format::config::{self, Adopt, Canon, Refusal};
-use crate::format::lint::{self, Report};
-use crate::format::vendor::integrity::{self, Integrity, State};
-use crate::format::vendor::lock::{Lock, PrinciplesPin, Unreadable};
-use crate::format::vendor::{CHECK, LOCK, block, report};
-use crate::git::{Error as GitError, Repository};
-use crate::worktree::Worktree;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// The file whose last change marks the last upkeep pass, under the
-/// canon's `path`.
-pub(crate) const UPKEEP: &str = "UPKEEP.md";
+use super::rule::{self, Recorded};
+use super::{Adopter, Error, Outcome, Reading, Standard, Unread, Vendored};
+use crate::app::inbox;
+use crate::app::lint::missing;
+use crate::app::sync::Head;
+use crate::composition::Ctx;
+use crate::format::baseline;
+use crate::format::config::{self, Adopt, Canon, Refusal};
+use crate::format::lint::{self, KEY_RETIRED, Report};
+use crate::format::principle::FILE;
+use crate::format::principle::Principles;
+use crate::format::vendor::integrity::{self, Integrity, State};
+use crate::format::vendor::lock::{Lock, PrinciplesPin, Unreadable};
+use crate::format::vendor::{CHECK, LOCK, block, report};
+use crate::format::{Tree, principle, vocabulary};
+use crate::git::{Error as GitError, Repository};
+use crate::worktree::Worktree;
 
 /// The code of an adopter whose name is not one plain path segment.
 const NAME_INVALID: &str = "adopter_name_invalid";
@@ -38,8 +38,8 @@ pub(crate) struct Located {
     /// The commit at the ref, once found.
     pub(crate) commit: Option<String>,
     /// When the clone last fetched the ref, in seconds since the Unix
-    /// epoch: its newest reflog entry; `None` when unknown. `status` and
-    /// `upkeep` fetch nothing, so the commit is as of this time.
+    /// epoch: its newest reflog entry; `None` when unknown. `status`
+    /// fetches nothing, so the commit is as of this time.
     pub(crate) fetched: Option<i64>,
     /// The clone and its `[adopt]` at the commit, or why it is unread.
     pub(crate) found: Result<(Repository, Adopt), Unread>,
@@ -53,6 +53,9 @@ struct Comparison<'a> {
     current: Option<&'a Tree>,
     view: Option<lint::View>,
     principles: Option<PrinciplesPin>,
+    /// The canon's principles, which an adopter's citation of a retired one
+    /// is resolved against.
+    principle_set: Option<Principles>,
     today: String,
     closed_tasks: std::collections::BTreeSet<String>,
 }
@@ -65,7 +68,6 @@ pub(super) fn read(
     rev: Option<&str>,
     clones: Option<&Path>,
     closed_tasks: std::collections::BTreeSet<String>,
-    destination: Option<&Path>,
 ) -> Result<Outcome, Error> {
     let search_path = ctx.state().search_path().cloned();
     let repository = Repository::new(dir.clone(), search_path.clone());
@@ -74,6 +76,11 @@ pub(super) fn read(
         return Err(Error::NoCanon { dir, commit });
     };
     let (report, tree) = lint_tree(&repository, &commit, &text, &canon.path)?;
+    for problem in &report.problems {
+        if problem.code == KEY_RETIRED {
+            tracing::warn!("{}", problem.message);
+        }
+    }
     let mut standards = Vec::with_capacity(report.standards.len());
     for standard in &report.standards {
         let path = format!("{}/{}", canon.path, standard.directory);
@@ -84,9 +91,11 @@ pub(super) fn read(
         });
     }
     let current = (canon.format == 2).then_some(&tree);
-    let active_version = current
-        .and_then(|tree| tree.text(crate::format::principle::FILE))
-        .map(|text| crate::format::principle::parse(&text).0)
+    let principle_set = current
+        .and_then(|tree| tree.text(FILE))
+        .map(|text| principle::parse(&text).0);
+    let active_version = principle_set
+        .as_ref()
         .filter(|item| item.status.as_deref() == Some("active"))
         .and_then(|item| item.version);
     let principles = match active_version {
@@ -102,10 +111,10 @@ pub(super) fn read(
         current,
         view: current.map(|tree| lint::view(&canon, tree)),
         principles,
+        principle_set,
         today: ctx.now().date().to_string(),
         closed_tasks,
     };
-    let upkeep = upkeep(&repository, &commit, &canon, &report)?;
     let mut adopters = Vec::with_capacity(canon.adopter.len());
     for declared in &canon.adopter {
         adopters.push(adopter(
@@ -119,25 +128,13 @@ pub(super) fn read(
     // Fail open: the inbox is a side channel of a reading of git objects,
     // so a store that cannot be read is reported by its code, and the rest
     // of the reading stands (STD-02 R31).
-    let inbox = crate::app::inbox::unresolved(ctx.state(), &canon.name).map_err(|err| err.code());
-    if let Some(destination) = destination {
-        super::report::write(
-            destination,
-            &dir,
-            &canon,
-            (&tree, &report),
-            &standards,
-            &adopters,
-            &commit,
-        )?;
-    }
+    let inbox = inbox::unresolved(ctx.state(), &canon.name).map_err(|err| err.code());
     Ok(Outcome::Read {
         dir,
         commit,
         report,
         standards,
         adopters,
-        upkeep,
         inbox,
     })
 }
@@ -162,16 +159,7 @@ pub(crate) fn declaration(
 }
 
 /// The lint of the canon declared by `text` at `commit`, as `canon lint
-/// --rev` reports it.
-pub(crate) fn lint_at(
-    repository: &Repository,
-    commit: &str,
-    text: &str,
-    path: &str,
-) -> Result<Report, Error> {
-    lint_tree(repository, commit, text, path).map(|(report, _)| report)
-}
-
+/// --rev` reports it, and the standards it read.
 fn lint_tree(
     repository: &Repository,
     commit: &str,
@@ -180,8 +168,7 @@ fn lint_tree(
 ) -> Result<(Report, Tree), Error> {
     match repository.tree(commit, path) {
         Ok(tree) => {
-            let mut report = lint::canon(text, &tree);
-            report.problems.extend(answers(text, &tree));
+            let report = lint::canon(text, &tree);
             Ok((report, tree))
         }
         // A name inside the directory that is not plain is that file's
@@ -203,69 +190,9 @@ fn lint_tree(
     }
 }
 
-/// The changes since the last commit at or before `commit` that changed
-/// `UPKEEP.md`, counted against the versions at that commit (design §8.2).
-/// A commit that deletes `UPKEEP.md` changes it, so it counts as a pass. In
-/// a shallow clone the walk stops at the graft, so the count is unknown.
-pub(crate) fn upkeep(
-    repository: &Repository,
-    commit: &str,
-    canon: &Canon,
-    report: &Report,
-) -> Result<Upkeep, Error> {
-    let every = canon.upkeep.map(|upkeep| upkeep.every);
-    if repository.is_shallow()? {
-        return Ok(Upkeep {
-            every,
-            changes: None,
-            since: None,
-            unknown: Some("shallow_clone"),
-        });
-    }
-    let since = repository.last_change(commit, &format!("{}/{UPKEEP}", canon.path))?;
-    let now: BTreeMap<String, u32> = report
-        .standards
-        .iter()
-        .filter_map(|standard| Some((standard.id.clone(), standard.version?)))
-        .collect();
-    let then = match &since {
-        None => BTreeMap::new(),
-        Some(pass) => versions_at(repository, pass, &canon.path)?,
-    };
-    Ok(Upkeep {
-        every,
-        changes: Some(rule::changes(&now, &then)),
-        since,
-        unknown: None,
-    })
-}
-
-/// Each standard's version at `commit`, under the `path` its declaration
-/// then named, or `current` when it named none the format reads.
-fn versions_at(
-    repository: &Repository,
-    commit: &str,
-    current: &str,
-) -> Result<BTreeMap<String, u32>, Error> {
-    let path = match declaration(repository, commit, config::LATEST) {
-        Ok(Some((_, canon))) => canon.path,
-        Ok(None) | Err(Error::Refused(..)) => current.to_owned(),
-        Err(err) => return Err(err),
-    };
-    match repository.tree(commit, &path) {
-        Ok(tree) => Ok(report::versions(&tree)),
-        Err(
-            GitError::OutsideRoot { .. }
-            | GitError::NotFound { .. }
-            | GitError::NotDirectory { .. },
-        ) => Ok(BTreeMap::new()),
-        Err(err) => Err(err.into()),
-    }
-}
-
 /// Find the adopter `declared` in its clone `<clones>/<name>`, at
 /// `origin/<branch>` or, with no branch, `origin/HEAD`, and read its
-/// `[adopt]` there. Shared by `status` and `upkeep`.
+/// `[adopt]` there.
 pub(crate) fn locate(
     clones: Option<&Path>,
     search_path: Option<OsString>,
@@ -461,8 +388,8 @@ fn vendored(
             Vec::new()
         };
         let vocabulary = current
-            .text(crate::format::vocabulary::FILE)
-            .map(|text| crate::format::vocabulary::parse(&text).0)
+            .text(vocabulary::FILE)
+            .map(|text| vocabulary::parse(&text).0)
             .unwrap_or_default();
         let profile = lint::adopter::profile_in_effect(adopt, &vocabulary, &names);
         findings.extend(lint::adopter::undeclared(adopt, &vocabulary, &names));
@@ -476,6 +403,13 @@ fn vendored(
             &comparison.today,
             &comparison.closed_tasks,
         ));
+        findings.extend(citations(
+            repository,
+            commit,
+            &adopt.path,
+            view,
+            comparison.principle_set.as_ref(),
+        )?);
         if let Some(lock) = &lock {
             let pinned = std::cell::OnceCell::new();
             for pin in &mut pins {
@@ -483,7 +417,7 @@ fn vendored(
                 if pin.distance == Distance::Behind
                     && let Some(record) = lock.standard.iter().find(|record| record.id == pin.id)
                     && pinned
-                        .get_or_init(|| crate::app::sync::Head::pinned(comparison.repository, lock))
+                        .get_or_init(|| Head::pinned(comparison.repository, lock))
                         .as_ref()
                         .is_some_and(|old| {
                             old.same_binding(comparison.repository, record, current, adopt, &names)
@@ -513,6 +447,51 @@ fn vendored(
         scripts,
         baseline: baseline_at(repository, commit),
     })
+}
+
+/// The `citation_forwarded` notes for the adopter's tracked text files at
+/// `commit`: the tree at the ref, without the vendored copy under `path`
+/// and without `canon.toml`, whose deviations have their own findings
+/// (design §8.2). A file that cannot be read whole (past the size cap, or
+/// with a name that is not plain) is skipped: it is no tamper of the copy.
+fn citations(
+    repository: &Repository,
+    commit: &str,
+    path: &str,
+    view: &lint::View,
+    principles: Option<&Principles>,
+) -> Result<Vec<lint::Problem>, GitError> {
+    let vendored = format!("{path}/");
+    let mut notes = Vec::new();
+    let candidates = repository.citing_paths(commit)?;
+    if candidates.incomplete {
+        notes.push(lint::Problem {
+            standard: "adopt".to_owned(),
+            code: "citation_scan_incomplete",
+            severity: lint::Severity::Warning,
+            message: "citation scan incomplete: tracked blobs are unavailable locally".to_owned(),
+        });
+    }
+    for file in candidates.paths {
+        if file.starts_with(&vendored) || file == config::FILE {
+            continue;
+        }
+        let bytes = match repository.read(commit, &file) {
+            Ok(bytes) => bytes,
+            Err(
+                GitError::NotFound { .. }
+                | GitError::NotRegular { .. }
+                | GitError::TooLarge { .. }
+                | GitError::OutsideRoot { .. }
+                | GitError::NameInvalid { .. },
+            ) => continue,
+            Err(err) => return Err(err),
+        };
+        if let Ok(text) = String::from_utf8(bytes) {
+            notes.extend(lint::adopter::citations(&file, &text, view, principles));
+        }
+    }
+    Ok(notes)
 }
 
 /// The total `canon.baseline` at `commit` records for each rule, from git

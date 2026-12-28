@@ -15,8 +15,9 @@ pub use inbox::{
     Cite, Draft, InboxError, Item, ItemId, Kind, Line, Pin, RuleRef, Said, State, StateName, StdId,
     Text,
 };
-pub use setup::Installed;
-pub use wire::WireItem;
+pub use setup::{Installed, PendingSetup};
+pub(crate) use wire::parse_item_time;
+pub use wire::{WireItem, item_time};
 
 #[cfg(test)]
 mod tests;

@@ -7,14 +7,15 @@
 pub mod adopter;
 mod structure;
 
-pub use structure::{Gone, PartSummary, Summary, View, view};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::format::adopt;
-use crate::format::config::{self, Canon};
-use crate::format::index::{self, Check, Entry, Index, Stamp, State};
+use crate::format::config::{self, Adopt, Canon, Config};
+use crate::format::index::{self, Check, Dated, Entry, Index, Stamp, State};
 use crate::format::rule::{self, Bullet};
 use crate::format::{FileKind, Tree, date, frontmatter, wrap};
-use std::collections::{BTreeMap, BTreeSet};
+
+pub use structure::{Gone, PartSummary, Summary, View, view};
 
 /// The prose files every standard holds, the rules file aside.
 pub(crate) const PROSE_FILES: [&str; 4] = ["why.md", "checks.md", "exemplars.md", "CHANGELOG.md"];
@@ -30,6 +31,9 @@ const REQUIRED_FIELDS: [&str; 8] = [
     "updated_date",
     "last_validated",
 ];
+
+/// The code of a key Canon accepts for one more release and does not use.
+pub(crate) const KEY_RETIRED: &str = "key_retired";
 
 /// Whether a problem fails the lint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +102,14 @@ pub struct Standard {
     pub live: usize,
 }
 
+/// Inputs shared by the per-rule checks.
+struct RuleEntryContext<'a> {
+    id: &'a str,
+    parsed: &'a Index,
+    version: Option<u32>,
+    scripts: &'a BTreeSet<String>,
+}
+
 /// The problems of one standard, collected under its id.
 struct Findings<'report> {
     standard: String,
@@ -138,13 +150,24 @@ impl Findings<'_> {
 /// read in format 1 or 2 ([`config::read`]).
 #[must_use]
 pub fn canon(config: &str, tree: &Tree) -> Report {
+    let (mut report, parsed) = canon_without_adopt(config, tree);
+    if let Some(adopt) = parsed.as_ref().and_then(|parsed| parsed.adopt.as_ref()) {
+        report.problems.extend(adopt_problems(adopt));
+    }
+    report
+}
+
+/// Lint `canon.toml` and any `[canon]` standards in `tree`, returning the
+/// parsed configuration so the caller can lint `[adopt]` together with the
+/// files beside it.
+pub(crate) fn canon_without_adopt(config: &str, tree: &Tree) -> (Report, Option<Config>) {
     let mut report = Report::default();
     let parsed = match config::read(config) {
         Ok(parsed) => parsed,
         Err(refusal) => {
             let message = refusal.message_for(config::LATEST);
             report.findings("canon").error(refusal.code(), message);
-            return report;
+            return (report, None);
         }
     };
     if parsed.canon.is_none() && parsed.adopt.is_none() {
@@ -156,22 +179,75 @@ pub fn canon(config: &str, tree: &Tree) -> Report {
     if let Some(canon) = &parsed.canon {
         lint_canon(canon, tree, &mut report);
     }
-    if let Some(adopt) = &parsed.adopt {
-        let mut findings = report.findings("adopt");
-        for finding in adopt::lint(adopt) {
-            let severity = if finding.warning {
+    (report, Some(parsed))
+}
+
+/// The problems of an `[adopt]` table alone, under `adopt`.
+#[must_use]
+pub(crate) fn adopt_problems(adopt: &Adopt) -> Vec<Problem> {
+    adopt::lint(adopt)
+        .into_iter()
+        .map(|finding| Problem {
+            standard: "adopt".to_owned(),
+            code: finding.code,
+            severity: if finding.warning {
                 Severity::Warning
             } else {
                 Severity::Error
-            };
-            findings.push(finding.code, severity, finding.message);
+            },
+            message: finding.message,
+        })
+        .collect()
+}
+
+/// Each key `canon` and the `rules.toml` files in `tree` hold that Canon no
+/// longer uses, as a warning that names it. Such a key is accepted for one
+/// release and otherwise ignored (STD-01 R35).
+#[must_use]
+pub(crate) fn retired_keys(canon: &Canon, tree: &Tree) -> Vec<Problem> {
+    let mut report = Report::default();
+    if canon.upkeep.is_some() {
+        report.findings("canon").warning(
+            KEY_RETIRED,
+            "canon.toml: [canon.upkeep] is no longer used and is ignored; delete it, because the next \
+             release refuses it"
+                .to_owned(),
+        );
+    }
+    for path in tree.files.keys() {
+        let Some((directory, index::FILE)) = path.split_once('/') else {
+            continue;
+        };
+        let (Some(id), Some(text)) = (super::standard_id(directory), tree.text(path)) else {
+            continue;
+        };
+        let parsed = if canon.format >= 2 {
+            index::parse_facts(&text).map(|facts| facts.rules)
+        } else {
+            index::parse(&text)
+        };
+        let kept: Vec<String> = parsed
+            .unwrap_or_default()
+            .iter()
+            .filter(|(_, entry)| entry.kept.is_some())
+            .map(|(number, _)| format!("R{number}"))
+            .collect();
+        if !kept.is_empty() {
+            report.findings(&id).warning(
+                KEY_RETIRED,
+                format!(
+                    "{id}: rules.toml: `kept` on {} is no longer used and is ignored; delete it, because the next release refuses it",
+                    kept.join(", ")
+                ),
+            );
         }
     }
-    report
+    report.problems
 }
 
 /// Lint the canon `[canon]` declares and the standards in `tree`.
 fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
+    report.problems.extend(retired_keys(canon, tree));
     let mut format_two = (canon.format >= 2).then(|| structure::Context::new(canon, tree, report));
     let retired: BTreeSet<&str> = canon
         .retired
@@ -357,7 +433,7 @@ fn lint_layout(
         findings.error("layout_missing", format!("{directory} has no {missing}"));
     }
     for (rel, kind) in &entries {
-        let is_script = index::is_script_path(rel);
+        let is_script = index::is_script_path(rel) && !index::is_hidden_script(rel);
         if *kind == FileKind::Other {
             findings.error(
                 "layout_extra",
@@ -579,60 +655,37 @@ fn lint_index(
     }
     let mut named_scripts = BTreeSet::new();
     for (number, entry) in parsed {
-        let Some(bullet) = by_number.get(number) else {
-            findings.error(
-                "index_extra",
-                format!("{id}: rules.toml has [R{number}], which no rule bullet defines"),
-            );
-            continue;
-        };
-        for reason in entry_problems(entry, version) {
+        let bullet = by_number.get(number).copied();
+        if let Some(script) = entry
+            .script
+            .as_ref()
+            .filter(|script| index::is_hidden_script(script))
+        {
             findings.error(
                 "index_invalid",
-                format!("{id}: rules.toml [R{number}]: {reason}"),
-            );
-        }
-        let state_matches = (entry.state == State::Retired) == bullet.retired;
-        if !state_matches || entry.cluster != bullet.cluster {
-            findings.error(
-                "index_mismatch",
                 format!(
-                    "{id}: rules.toml [R{number}] disagrees with its bullet on state or cluster"
+                    "{id}: rules.toml [R{number}]: script {script:?} starts with a dot, so format 1's check.sh never runs it"
                 ),
             );
         }
-        if entry.state == State::Live && entry.merged_into.is_some() {
-            findings.error(
-                "merge_invalid",
-                format!("{id}: R{number} is live, so it cannot be merged into another rule"),
-            );
-        } else if let Some(target) = &entry.merged_into
-            && let Err(reason) = merge_chain(parsed, *number, target)
+        lint_rule_entry(
+            findings,
+            &RuleEntryContext {
+                id,
+                parsed,
+                version,
+                scripts,
+            },
+            *number,
+            entry,
+            bullet,
+            (false, "state or cluster"),
+            why.get(number).map_or("", String::as_str),
+        );
+        if bullet.is_some()
+            && let Some(script) = &entry.script
         {
-            findings.error(
-                "merge_invalid",
-                format!("{id}: R{number} merged_into {target}: {reason}"),
-            );
-        }
-        if let Some(script) = &entry.script {
             named_scripts.insert(script.clone());
-            if !scripts.contains(script) {
-                findings.error(
-                    "script_missing",
-                    format!("{id}: R{number} names {script}, which does not exist"),
-                );
-            }
-        }
-        let entry_text = why.get(number).map_or("", String::as_str);
-        for reference in entry
-            .refs
-            .iter()
-            .filter(|reference| !entry_text.contains(reference.as_str()))
-        {
-            findings.error(
-                "ref_unstated",
-                format!("{id}: R{number} ref {reference:?} is not in its why.md entry"),
-            );
         }
     }
     for script in scripts.difference(&named_scripts) {
@@ -643,15 +696,94 @@ fn lint_index(
     }
 }
 
-/// What is wrong with one index entry on its own.
-fn entry_problems(entry: &Entry, version: Option<u32>) -> Vec<String> {
+/// Check the facts shared by both formats, leaving script ownership to the caller.
+fn lint_rule_entry(
+    findings: &mut Findings<'_>,
+    context: &RuleEntryContext<'_>,
+    number: u32,
+    entry: &Entry,
+    bullet: Option<&Bullet>,
+    mismatch: (bool, &str),
+    entry_text: &str,
+) {
+    let RuleEntryContext {
+        id,
+        parsed,
+        version,
+        scripts,
+    } = context;
+    let Some(bullet) = bullet else {
+        findings.error(
+            "index_extra",
+            format!("{id}: rules.toml has [R{number}], which no rule bullet defines"),
+        );
+        return;
+    };
+    for reason in entry_problems(entry, *version) {
+        findings.error(
+            "index_invalid",
+            format!("{id}: rules.toml [R{number}]: {reason}"),
+        );
+    }
+    let state_matches = (entry.state == State::Retired) == bullet.retired;
+    if !state_matches || entry.cluster != bullet.cluster || mismatch.0 {
+        findings.error(
+            "index_mismatch",
+            format!(
+                "{id}: rules.toml [R{number}] disagrees with its bullet on {}",
+                mismatch.1
+            ),
+        );
+    }
+    if entry.state == State::Live && entry.merged_into.is_some() {
+        findings.error(
+            "merge_invalid",
+            format!("{id}: R{number} is live, so it cannot be merged into another rule"),
+        );
+    } else if let Some(target) = &entry.merged_into
+        && let Err(reason) = merge_chain(parsed, number, target)
+    {
+        findings.error(
+            "merge_invalid",
+            format!("{id}: R{number} merged_into {target}: {reason}"),
+        );
+    }
+    if let Some(script) = &entry.script
+        && !scripts.contains(script)
+    {
+        findings.error(
+            "script_missing",
+            format!("{id}: R{number} names {script}, which does not exist"),
+        );
+    }
+    for reference in entry
+        .refs
+        .iter()
+        .filter(|reference| !entry_text.contains(reference.as_str()))
+    {
+        findings.error(
+            "ref_unstated",
+            format!("{id}: R{number} ref {reference:?} is not in its why.md entry"),
+        );
+    }
+}
+
+/// Check dates, versions and retirement state for either kind of entry.
+fn stamp_problems(
+    added: &Stamp,
+    changed: Option<&Dated>,
+    retired: Option<&Dated>,
+    state: State,
+    version: Option<u32>,
+    noun: &str,
+) -> Vec<String> {
     let mut problems = Vec::new();
     let mut dated = Vec::new();
-    if let Stamp::Known(added) = &entry.added {
+    if let Stamp::Known(added) = added {
         dated.push(("added", added));
     }
-    dated.extend(entry.changed.iter().map(|changed| ("changed", changed)));
-    dated.extend(entry.retired.iter().map(|retired| ("retired", retired)));
+    dated.extend(changed.map(|changed| ("changed", changed)));
+    dated.extend(retired.map(|retired| ("retired", retired)));
     for (name, stamp) in dated {
         if !date::is_date(&stamp.date) {
             problems.push(format!("{name}.date {:?} is not YYYY-MM-DD", stamp.date));
@@ -663,15 +795,28 @@ fn entry_problems(entry: &Entry, version: Option<u32>) -> Vec<String> {
             ));
         }
     }
-    match entry.state {
-        State::Live if entry.retired.is_some() => {
-            problems.push("a live rule has no retired date".to_owned());
+    match state {
+        State::Live if retired.is_some() => {
+            problems.push(format!("a live {noun} has no retired date"))
         }
-        State::Retired if entry.retired.is_none() => {
-            problems.push("a retired rule needs retired".to_owned())
+        State::Retired if retired.is_none() => {
+            problems.push(format!("a retired {noun} needs retired"))
         }
         State::Live | State::Retired => {}
     }
+    problems
+}
+
+/// What is wrong with one index entry on its own.
+fn entry_problems(entry: &Entry, version: Option<u32>) -> Vec<String> {
+    let mut problems = stamp_problems(
+        &entry.added,
+        entry.changed.as_ref(),
+        entry.retired.as_ref(),
+        entry.state,
+        version,
+        "rule",
+    );
     match entry.check {
         Check::Portable if entry.script.is_none() => {
             problems.push("a portable rule needs script".to_owned())
@@ -692,13 +837,6 @@ fn entry_problems(entry: &Entry, version: Option<u32>) -> Vec<String> {
         problems.push(format!(
             "script {script:?} is not checks/<name>.sh or checks/<name>.py"
         ));
-    }
-    if let Some(kept) = entry
-        .kept
-        .as_ref()
-        .filter(|kept| !date::is_date(&kept.date))
-    {
-        problems.push(format!("kept.date {:?} is not YYYY-MM-DD", kept.date));
     }
     problems
 }

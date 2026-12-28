@@ -19,8 +19,9 @@
 
 mod support;
 
-use support::CommandDeadline;
+use std::collections::BTreeSet;
 
+use support::CommandDeadline;
 use support::Fixture;
 
 fn json(bytes: &[u8]) -> serde_json::Value {
@@ -88,9 +89,100 @@ fn piped_root_help_groups_commands_and_ignores_terminal_settings() {
     assert_eq!(wide.stdout, fx.ok(&["help"]).stdout);
     assert!(wide.stderr.is_empty() && narrow.stderr.is_empty());
     let rendered = support::text(&wide.stdout);
-    assert!(rendered.contains("Canon:\n  init "), "{rendered}");
-    assert!(rendered.contains("Help:\n  help "), "{rendered}");
+    assert!(rendered.contains("Setup:\n  init "), "{rendered}");
+    assert!(rendered.contains("Canon:\n  lint "), "{rendered}");
+    assert!(
+        rendered.contains("  completions  Print shell completions"),
+        "{rendered}"
+    );
     assert!(rendered.contains(" Print this message"), "{rendered}");
+}
+
+/// A help page's headings in order, each with its `(name, description)` rows,
+/// read from a piped page, where every row is one line.
+fn help_groups(page: &str) -> Vec<(&str, Vec<(&str, &str)>)> {
+    let mut groups: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
+    let after_usage = page
+        .lines()
+        .skip_while(|line| !line.starts_with("Usage:"))
+        .skip(1);
+    for line in after_usage.take_while(|line| *line != "Options:") {
+        if let Some(row) = line.strip_prefix("  ") {
+            let (name, about) = row.split_once("  ").expect("a command and its description");
+            let (_, rows) = groups.last_mut().expect("a heading above the command");
+            rows.push((name, about.trim_start()));
+        } else if let Some(heading) = line.strip_suffix(':') {
+            groups.push((heading, Vec::new()));
+        }
+    }
+    groups
+}
+
+#[test]
+fn a_page_with_more_than_seven_commands_groups_each_of_them() {
+    // STD-01 R41, at every level of the tree. `Setup` holds what R42 fixes,
+    // so it is exempt from the limit, and the generated `help` is not counted.
+    let fx = Fixture::new();
+    let mut long_pages = 0;
+    for (path, command) in canon::every_command() {
+        let visible: BTreeSet<&str> = command
+            .get_subcommands()
+            .filter(|sub| !sub.is_hide_set())
+            .map(clap::Command::get_name)
+            .filter(|name| *name != "help")
+            .collect();
+        if visible.len() <= 7 {
+            continue;
+        }
+        long_pages += 1;
+        let mut args: Vec<&str> = path.split(' ').skip(1).collect();
+        args.push("--help");
+        let page = support::text(&fx.ok(&args).stdout);
+        let mut listed = BTreeSet::new();
+        for (heading, rows) in help_groups(&page) {
+            assert_ne!(heading, "Commands", "`{path}` lists its commands flat");
+            let names: Vec<&str> = rows
+                .iter()
+                .map(|(name, _)| *name)
+                .filter(|name| *name != "help")
+                .collect();
+            assert!(
+                heading == "Setup" || names.len() <= 7,
+                "`{path}` holds more than seven commands under {heading}: {names:?}"
+            );
+            listed.extend(names);
+        }
+        assert_eq!(listed, visible, "`{path}` must list every visible command");
+    }
+    assert!(long_pages > 0, "the root page has more than seven commands");
+}
+
+#[test]
+fn the_setup_group_comes_first_with_the_shared_descriptions() {
+    // STD-01 R42. `setup` is canon's own command, so its words are canon's.
+    let fx = Fixture::new();
+    let page = support::text(&fx.ok(&["--help"]).stdout);
+    assert_eq!(
+        help_groups(&page).first(),
+        Some(&(
+            "Setup",
+            vec![
+                (
+                    "init",
+                    "Set up Canon: canon.toml and the template for standards"
+                ),
+                (
+                    "setup",
+                    "Install the canon skill for an agent harness, or remove it"
+                ),
+                ("completions", "Print shell completions"),
+                (
+                    "help",
+                    "Print this message or the help of the given subcommand(s)"
+                ),
+            ]
+        ))
+    );
 }
 
 #[test]
@@ -241,6 +333,49 @@ fn a_usage_error_the_surface_raises_itself_exits_two() {
 }
 
 #[test]
+fn completions_reject_conflicting_format_flags_on_either_side_of_the_subcommand() {
+    // The completions branch runs before the runtime, but the global
+    // --json/--format check still applies to it, wherever the flags sit.
+    let fx = Fixture::new();
+    for args in [
+        &["--json", "completions", "bash", "--format", "table"][..],
+        &["--json", "--format", "table", "completions", "bash"][..],
+        &["--format", "table", "completions", "bash", "--json"][..],
+        &["completions", "bash", "--json", "--format", "table"][..],
+        &["completions", "--json", "bash", "--format", "auto"][..],
+    ] {
+        let out = fx.run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?} wrote to stdout");
+        let err = json(&out.stderr);
+        assert_eq!(err["code"], "usage_error", "{args:?}");
+        assert_eq!(
+            err["error"], "--json cannot be used with a --format other than json",
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn valid_completions_write_the_script_verbatim() {
+    // A non-conflicting format flag does not wrap or alter the script.
+    let fx = Fixture::new();
+    let plain = fx.ok(&["completions", "bash"]);
+    assert!(support::text(&plain.stdout).contains("_canon()"));
+    assert!(plain.stderr.is_empty());
+    for args in [
+        &["--json", "completions", "bash"][..],
+        &["--format", "table", "completions", "bash"][..],
+        &["--json", "--format", "json", "completions", "bash"][..],
+        &["completions", "bash", "--json", "--format", "json"][..],
+    ] {
+        let out = fx.ok(args);
+        assert_eq!(out.stdout, plain.stdout, "{args:?}");
+        assert!(out.stderr.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
 fn a_usage_error_is_reported_in_the_format_its_command_line_asked_for() {
     // STD-01 R19: the command line does not parse, so the format is read
     // from its raw words: the last --format wins, an unknown name is auto,
@@ -367,9 +502,22 @@ fn logs_go_to_stderr_and_leave_stdout_as_pure_payload() {
 #[test]
 fn every_command_and_flag_has_help_text_and_every_flag_its_default() {
     // STD-01 R22.
+    let fx = Fixture::new();
     for (path, cmd) in canon::every_command() {
         if path != "canon" {
             assert!(cmd.get_about().is_some(), "`{path}` has no help text");
+        }
+        // The page as it ships: the parser picks its layout when it runs.
+        let mut args: Vec<&str> = path.split(' ').skip(1).collect();
+        args.push("--help");
+        let out = fx.ok(&args);
+        let page = support::text(&out.stdout);
+        for line in page.lines().filter(|line| is_option_line(line)) {
+            let width = line.chars().count();
+            assert!(
+                width <= 100,
+                "`{path}` option line is {width} columns: {line:?}"
+            );
         }
         for arg in cmd.get_arguments() {
             let builtin = matches!(arg.get_id().as_str(), "help" | "version");
@@ -385,9 +533,34 @@ fn every_command_and_flag_has_help_text_and_every_flag_its_default() {
                     "`{path}` flag `--{}` help states no default: {help:?}",
                     arg.get_long().unwrap_or(arg.get_id().as_str())
                 );
+                // The text shares the flag's line: clap moves every option's
+                // text below its flag when one argument needs the long layout.
+                let flag = format!("--{}", arg.get_long().unwrap_or_default());
+                assert!(
+                    page.lines().any(|line| is_option_line(line)
+                        && line.split_whitespace().any(|word| word == flag)
+                        && line.contains("[default:")),
+                    "`{path}` flag `{flag}` and its help are not on one line:\n{page}"
+                );
+                // A list the parser does not print is in the words.
+                if arg.is_hide_possible_values_set() {
+                    for value in arg.get_possible_values() {
+                        assert!(
+                            help.contains(value.get_name()),
+                            "`{path}` flag `{flag}` hides the value `{}`",
+                            value.get_name()
+                        );
+                    }
+                }
             }
         }
     }
+}
+
+/// Whether a line of `--help` declares an option: indented, then `-x, --long`
+/// or `--long`.
+fn is_option_line(line: &str) -> bool {
+    line.starts_with("  ") && line.trim_start().starts_with('-')
 }
 
 /// The first word in `text` shaped like a tracker id: `ABC-123` or
@@ -464,6 +637,16 @@ fn documented_examples_run_through_the_binary() {
     // The lint examples read a canon: the fixture's, committed, as the
     // working directory, and a copy beside it at `../my-canon`.
     let work = fx.canon("work");
+    // The adopt examples add standards the canon must offer: copies of its
+    // first one.
+    let first = work.join("standards/STD-01-todo-comments");
+    for id in ["STD-03", "STD-04", "STD-05"] {
+        let copy = work.join(format!("standards/{id}-todo-comments"));
+        support::copy_dir(&first, &copy);
+        let rules = std::fs::read_to_string(copy.join("STD-01.md")).unwrap();
+        std::fs::remove_file(copy.join("STD-01.md")).unwrap();
+        std::fs::write(copy.join(format!("{id}.md")), rules.replace("STD-01", id)).unwrap();
+    }
     let mine = fx.canon("my-canon");
     // The amend examples read their change from the working directory and
     // write to a committed canon: an editorial change to it, which any
@@ -491,21 +674,6 @@ fn documented_examples_run_through_the_binary() {
     fx.git(&mine, &["init", "-q"]);
     fx.git(&mine, &["add", "-A"]);
     fx.git(&mine, &["commit", "-q", "-m", "canon"]);
-    // The migrate examples each turn a copy of the legacy canon.
-    for legacy in [
-        "work/old-canon",
-        "work/legacy-three",
-        "other-legacy",
-        "work/legacy-canon",
-    ] {
-        fx.legacy(legacy);
-    }
-    // The certify examples read source files STD-01 binds (`src/**`),
-    // tracked in the working directory once the adopt and sync examples
-    // have made it an adopter.
-    std::fs::create_dir_all(work.join("src")).unwrap();
-    std::fs::write(work.join("src/main.rs"), "fn main() {}\n").unwrap();
-    std::fs::write(work.join("src/cli.rs"), "pub fn run() {}\n").unwrap();
     fx.git(&work, &["init", "-q"]);
     fx.git(&work, &["add", "-A"]);
     fx.git(&work, &["commit", "-q", "-m", "canon"]);
@@ -575,7 +743,7 @@ fn documented_examples_run_through_the_binary() {
         .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
         .collect();
     // Run pages whose examples prepare the fixture (adopt, fetch, sync) before
-    // pages that read that state (check, resolve, ledger, inbox), with any
+    // pages that read that state (check, resolve, inbox), with any
     // newly added page after them in sorted order.
     const REFERENCE_ORDER: &[&str] = &[
         "README.md",
@@ -584,11 +752,9 @@ fn documented_examples_run_through_the_binary() {
         "lint.md",
         "status.md",
         "amend.md",
-        "upkeep.md",
         "adopt.md",
         "check.md",
         "resolve.md",
-        "ledger.md",
         "inbox.md",
         "plugins.md",
         "mcp.md",

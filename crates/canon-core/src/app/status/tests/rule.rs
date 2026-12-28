@@ -1,25 +1,10 @@
-//! Pin distance and the upkeep count, on fixed inputs.
+//! Pin distance, on fixed inputs.
+//!
+//! STD-04 R23: pure pin-distance combinations impractical as clone fixtures.
 
 use crate::app::status::Standard;
-use crate::app::status::rule::{Recorded, changes, pins};
+use crate::app::status::rule::{Recorded, pins};
 use crate::format::vendor::distance::Distance;
-use std::collections::BTreeMap;
-
-fn versions(pairs: &[(&str, u32)]) -> BTreeMap<String, u32> {
-    pairs
-        .iter()
-        .map(|(id, version)| ((*id).to_owned(), *version))
-        .collect()
-}
-
-#[test]
-fn changes_sum_bumps_count_additions_and_ignore_removals() {
-    let then = versions(&[("STD-01", 2), ("STD-02", 5), ("STD-03", 1)]);
-    let now = versions(&[("STD-01", 4), ("STD-02", 5), ("STD-04", 3)]);
-    assert_eq!(changes(&now, &then), 2 + 3);
-    assert_eq!(changes(&now, &BTreeMap::new()), 4 + 5 + 3);
-    assert_eq!(changes(&then, &now), 1);
-}
 
 #[test]
 fn a_pin_compares_its_tree_only_when_it_records_one() {

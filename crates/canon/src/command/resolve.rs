@@ -3,16 +3,17 @@
 //! `Command`, calls `app::resolve::exec`, and turns the `Outcome` into a
 //! payload (STD-02 R2).
 
-use crate::output::{
-    Output, Payload, ResolveBound, ResolveCitation, ResolveCluster, ResolveError, ResolveHeading,
-    ResolveIndex, ResolvePayload, ResolveReason, ResolveRule, ResolveStandard,
-};
 use canon_core::app::resolve::{self, Citation, Index, Outcome, Problem, Reason, Resolved};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use crate::output::{
+    Output, Payload, ResolveBound, ResolveCitation, ResolveCluster, ResolveError, ResolveHeading,
+    ResolveIndex, ResolvePayload, ResolveReason, ResolveRule, ResolveStandard,
+};
 
 pub(super) const RESOLVE_EXAMPLES: &str = "\
 Examples:
@@ -32,34 +33,26 @@ prints text in the table and auto modes, and JSON with --json.";
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct ResolveArgs {
-    /// Paths the change touches, from the repository's root: a bare path
-    /// (a directory when it ends in /), file:<path>, dir:<path> or
-    /// symbol:<path>#<name>; on the command line a comma separates them, and
-    /// in an MCP tool's array each element is one path [default: none]
+    /// Paths: a file, dir/, file:, dir: or symbol:<path>#<name> [default: none]
     #[arg(long, value_name = "PATHS", value_delimiter = ',', num_args = 1..)]
     #[serde(default)]
     pub(crate) paths: Vec<String>,
-    /// The change's tags; on the command line a comma separates them, and
-    /// in an MCP tool's array each element is one tag [default: none]
+    /// The change's tags [default: none]
     #[arg(long, value_name = "TAGS", value_delimiter = ',', num_args = 1..)]
     #[serde(default)]
     pub(crate) tags: Vec<String>,
-    /// The change's words, read for citations such as STD-01 §R12
-    /// [default: none]
+    /// The change's words, read for rule citations [default: none]
     #[arg(long, value_name = "WORDS")]
     #[serde(default)]
     pub(crate) text: Option<String>,
-    /// Only this standard, with its whole index; std-2 reads as STD-02
-    /// [default: every binding standard]
+    /// Only this standard, in full [default: every binding standard]
     #[arg(long, value_name = "STD-nn")]
     #[serde(default)]
     pub(crate) standard: Option<String>,
     /// List rules in adopted parts tagged with this keyword [default: none]
     #[arg(long, value_name = "KEY")]
     pub(crate) topic: Option<String>,
-    /// Read each citation as it was written on this date, YYYY-MM-DD, so a
-    /// standard renumbered since is found under the number it had
-    /// [default: today]
+    /// Read citations as written on this date, YYYY-MM-DD [default: today]
     #[arg(long, value_name = "DATE")]
     #[serde(default)]
     pub(crate) as_of: Option<String>,
@@ -70,13 +63,8 @@ pub(crate) struct ResolveArgs {
         default_value = ".",
         hide_default_value = true
     )]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-}
-
-/// The default root: the directory the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `resolve` through the `resolve` app against `runtime` for `origin`,

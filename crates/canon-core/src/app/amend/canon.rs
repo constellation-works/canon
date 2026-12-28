@@ -3,35 +3,42 @@
 //! that keeps two amends of one canon apart, and the guarded write of the
 //! files a change produced.
 
-use super::Error;
-use crate::composition::Ctx;
-use crate::format::config::{self, Refusal};
-use crate::format::foresight::{self, FILE as FORESIGHT};
-use crate::format::lint::Problem;
-use crate::format::{FileKind, Tree, standard_id};
-use crate::git::{Error as GitError, Repository};
-use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 use canon_store::Hold;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+use super::Error;
+use crate::composition::Ctx;
+use crate::format::config::{self, Refusal};
+use crate::format::{Tree, lint, standard_id};
+use crate::git::{Error as GitError, Repository};
+use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 
 /// A file to write: its path beneath the standards directory, the bytes it
 /// held when read (`None` for a new file), and its new bytes.
 pub(crate) type Write = (String, Option<Vec<u8>>, Vec<u8>);
 
+#[cfg(test)]
+type UndoProbe = std::cell::Cell<Option<Box<dyn FnMut(&str)>>>;
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static BEFORE_ROLLBACK_UNDO: UndoProbe = const { std::cell::Cell::new(None) };
+}
+
 /// One file a change leaves different, relative to the canon's root: the
 /// bytes it held when read and the bytes it holds after, `None` for a file
 /// that is not there.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Step {
+pub(super) struct Step {
     /// The file, relative to the root.
-    pub(crate) path: String,
+    pub(super) path: String,
     /// Its bytes when read; `None` for a new file.
-    pub(crate) before: Option<Vec<u8>>,
+    pub(super) before: Option<Vec<u8>>,
     /// Its bytes after; `None` for a file the change removes.
-    pub(crate) after: Option<Vec<u8>>,
+    pub(super) after: Option<Vec<u8>>,
     /// Whether a new file takes the executable bit.
-    pub(crate) executable: bool,
+    pub(super) executable: bool,
 }
 
 /// A canon opened for one change, holding its lock until dropped.
@@ -60,33 +67,6 @@ impl Canon {
         (directories(&self.tree), directories(&self.head))
     }
 
-    /// The foresight answers `after` (the standards directory the change
-    /// would leave) newly leaves citing a rule of `standard` that is gone,
-    /// unknown or retired: each names the question and the rule. A citation
-    /// already broken in the working tree is not this change's to refuse,
-    /// and nothing else in `foresight.toml` is looked at.
-    pub(crate) fn broken_answers(&self, after: &Tree, standard: &str) -> Vec<Problem> {
-        let Some(text) = after.text(FORESIGHT) else {
-            return Vec::new();
-        };
-        let before = self
-            .tree
-            .text(FORESIGHT)
-            .map(|text| {
-                foresight::citation_problems(&text, &self.declaration, &self.tree, standard)
-            })
-            .unwrap_or_default();
-        foresight::citation_problems(&text, &self.declaration, after, standard)
-            .into_iter()
-            .filter(|problem| {
-                !before.iter().any(|prior| {
-                    prior.question == problem.question && prior.citation == problem.citation
-                })
-            })
-            .map(|problem| problem.problem)
-            .collect()
-    }
-
     /// Refuse a format 2 canon for `what`, which writes format 1 only.
     pub(crate) fn format_one(&self, what: &str) -> Result<(), Error> {
         if self.declaration.format == config::FORMAT {
@@ -113,67 +93,29 @@ impl Canon {
     /// anything is written, or, for an edit in the window, by the guarded
     /// write itself (STD-03 R5). A failed step puts back every file this
     /// call changed, newest first; a directory a removal emptied is pruned.
-    pub(crate) fn apply(&self, steps: &[Step]) -> Result<(), Error> {
-        for step in steps {
-            let now = match self.worktree.read(&step.path) {
-                Ok(bytes) => Some(bytes),
-                Err(WorktreeError::NotFound { .. }) => None,
-                Err(other) => return Err(other.into()),
-            };
-            if now != step.before {
-                return Err(concurrent(&format!(
-                    "{} changed while the change was prepared; nothing was written, retry",
-                    step.path
-                )));
-            }
-        }
-        let mut done: Vec<&Step> = Vec::new();
-        for step in steps {
-            match self.forward(step) {
-                Ok(()) => done.push(step),
-                // Someone else's bytes are there: this step never landed.
-                Err(write @ (WorktreeError::Changed { .. } | WorktreeError::Exists { .. })) => {
-                    return Err(self.undo(write, &done));
+    pub(super) fn apply(&self, steps: &[Step]) -> Result<(), Error> {
+        self.write_guarded(
+            steps,
+            |step| (&step.path, step.before.as_deref(), step.after.as_deref()),
+            |step| self.forward(step),
+            |step| match (&step.before, &step.after) {
+                (None, Some(after)) => {
+                    self.remove_created(&step.path, after)?;
+                    self.prune(&step.path)
                 }
-                // The write may have landed before the failure.
-                Err(write) => {
-                    done.push(step);
-                    return Err(self.undo(write, &done));
+                _ => {
+                    let back = Step {
+                        path: step.path.clone(),
+                        before: step.after.clone(),
+                        after: step.before.clone(),
+                        executable: step.executable,
+                    };
+                    self.forward(&back)
                 }
-            }
-        }
+            },
+        )?;
         for step in steps.iter().filter(|step| step.after.is_none()) {
             self.prune(&step.path)?;
-        }
-        Ok(())
-    }
-
-    /// Recheck the answers file before publishing: a regular `foresight.toml`
-    /// that appeared, changed or went away since the tree was read refuses
-    /// the change. A directory, a link or any other entry that is not a
-    /// regular file is not an answers file on either side of the check, as
-    /// `Tree::text` ignores it; it is not read through.
-    pub(super) fn check_answers(&self) -> Result<(), Error> {
-        let answers = self.at(FORESIGHT);
-        let now = match self.worktree.read(&answers) {
-            Ok(bytes) => Some(bytes),
-            Err(
-                WorktreeError::NotFound { .. }
-                | WorktreeError::NotRegular { .. }
-                | WorktreeError::Link { .. },
-            ) => None,
-            Err(other) => return Err(other.into()),
-        };
-        let before = self
-            .tree
-            .files
-            .get(FORESIGHT)
-            .filter(|file| file.kind != FileKind::Other)
-            .map(|file| &file.bytes);
-        if now.as_ref() != before {
-            return Err(concurrent(&format!(
-                "{answers} changed while the change was prepared; nothing was written, retry"
-            )));
         }
         Ok(())
     }
@@ -186,45 +128,138 @@ impl Canon {
     /// every file this call wrote, the failed one included when its rename
     /// happened before the failure.
     pub(crate) fn write(&self, files: &[Write]) -> Result<(), Error> {
-        for (file, before, _) in files {
-            let at = self.at(file);
-            let now = match self.worktree.read(&at) {
-                Ok(bytes) => Some(bytes),
-                Err(WorktreeError::NotFound { .. }) => None,
-                Err(other) => return Err(other.into()),
-            };
-            if now != *before {
+        let entries: Vec<Plain<'_>> = files
+            .iter()
+            .map(|(file, before, after)| Plain {
+                path: self.at(file),
+                before: before.as_deref(),
+                after,
+            })
+            .collect();
+        self.write_guarded(
+            &entries,
+            |entry| (&entry.path, entry.before, Some(entry.after)),
+            |entry| match entry.before {
+                Some(expected) => {
+                    self.worktree
+                        .replace_unchanged(&entry.path, expected, entry.after)
+                }
+                None => self.worktree.create(&entry.path, entry.after, Mode::Plain),
+            },
+            |entry| match entry.before {
+                Some(bytes) => self
+                    .worktree
+                    .replace_unchanged(&entry.path, entry.after, bytes),
+                None => self.remove_created(&entry.path, entry.after),
+            },
+        )
+    }
+
+    /// A path beneath the standards directory, relative to the root.
+    pub(crate) fn at(&self, file: &str) -> String {
+        format!("{}/{file}", self.path)
+    }
+
+    /// Check every entry against the working tree, run each forward write,
+    /// and on failure roll back every applied entry in reverse order.
+    fn write_guarded<T>(
+        &self,
+        entries: &[T],
+        parts: impl Fn(&T) -> (&str, Option<&[u8]>, Option<&[u8]>),
+        forward: impl Fn(&T) -> Result<(), WorktreeError>,
+        undo: impl Fn(&T) -> Result<(), WorktreeError>,
+    ) -> Result<(), Error> {
+        for entry in entries {
+            let (path, before, _) = parts(entry);
+            if self.read_optional(path)?.as_deref() != before {
                 return Err(concurrent(&format!(
-                    "{at} changed while the change was prepared; nothing was written, retry"
+                    "{path} changed while the change was prepared; nothing was written, retry"
                 )));
             }
         }
-        let mut touched: Vec<Touched<'_>> = Vec::new();
-        for (file, before, after) in files {
-            let at = self.at(file);
-            let written = match before {
-                Some(expected) => self.worktree.replace_unchanged(&at, expected, after),
-                None => self.worktree.create(&at, after, Mode::Plain),
-            };
-            match written {
-                Ok(()) => touched.push((at, before.as_deref(), after)),
+        let mut applied: Vec<&T> = Vec::new();
+        for entry in entries {
+            match forward(entry) {
+                Ok(()) => applied.push(entry),
                 // Someone else's bytes are there: this write never landed.
                 Err(write @ (WorktreeError::Changed { .. } | WorktreeError::Exists { .. })) => {
-                    return Err(self.restore(write, &touched));
+                    return Err(self.rollback(write, &applied, &parts, &undo));
                 }
-                // The rename may have landed before the failure.
+                // The write may have landed before the failure.
                 Err(write) => {
-                    touched.push((at, before.as_deref(), after));
-                    return Err(self.restore(write, &touched));
+                    applied.push(entry);
+                    return Err(self.rollback(write, &applied, &parts, &undo));
                 }
             }
         }
         Ok(())
     }
 
-    /// A path beneath the standards directory, relative to the root.
-    pub(crate) fn at(&self, file: &str) -> String {
-        format!("{}/{file}", self.path)
+    /// Put back each entry in `applied` whose file still holds this run's
+    /// result, newest first, after `write` failed. A file holding anything
+    /// else holds nothing of this run and is left alone.
+    fn rollback<T>(
+        &self,
+        write: WorktreeError,
+        applied: &[&T],
+        parts: &impl Fn(&T) -> (&str, Option<&[u8]>, Option<&[u8]>),
+        undo: &impl Fn(&T) -> Result<(), WorktreeError>,
+    ) -> Error {
+        let mut cleanup = Vec::new();
+        let mut remaining = Vec::new();
+        for entry in applied.iter().rev() {
+            let (path, _, after) = parts(entry);
+            let current = match self.read_optional(path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    remaining.push(path.to_owned());
+                    cleanup.push(error);
+                    continue;
+                }
+            };
+            if current.as_deref() != after {
+                continue;
+            }
+            #[cfg(test)]
+            BEFORE_ROLLBACK_UNDO.with(|slot| {
+                if let Some(mut probe) = slot.take() {
+                    probe(path);
+                    let replacement = slot.take();
+                    slot.set(replacement.or(Some(probe)));
+                }
+            });
+            if let Err(error) = undo(entry) {
+                remaining.push(path.to_owned());
+                cleanup.push(error);
+            }
+        }
+        if cleanup.is_empty() {
+            return write.into();
+        }
+        Error::Rollback {
+            write,
+            cleanup,
+            remaining,
+        }
+    }
+
+    /// Remove a file this change created only while it still holds
+    /// `expected`; an already-absent file is already in its original state.
+    fn remove_created(&self, path: &str, expected: &[u8]) -> Result<(), WorktreeError> {
+        match self.worktree.remove_unchanged(path, expected) {
+            Ok(()) => Ok(()),
+            Err(WorktreeError::Changed { .. }) if !self.worktree.exists_unlinked(path)? => Ok(()),
+            Err(other) => Err(other),
+        }
+    }
+
+    /// Read `path` in the working tree; missing returns `None`.
+    fn read_optional(&self, path: &str) -> Result<Option<Vec<u8>>, WorktreeError> {
+        match self.worktree.read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(WorktreeError::NotFound { .. }) => Ok(None),
+            Err(other) => Err(other),
+        }
     }
 
     /// Carry out one step.
@@ -261,102 +296,14 @@ impl Canon {
         }
         Ok(())
     }
-
-    /// Put back each step in `done` whose file still holds this run's
-    /// result, newest first, after `write` failed.
-    fn undo(&self, write: WorktreeError, done: &[&Step]) -> Error {
-        let mut cleanup = Vec::new();
-        let mut remaining = Vec::new();
-        for step in done.iter().rev() {
-            let current = match self.worktree.read(&step.path) {
-                Ok(bytes) => Some(bytes),
-                Err(WorktreeError::NotFound { .. }) => None,
-                Err(error) => {
-                    remaining.push(step.path.clone());
-                    cleanup.push(error);
-                    continue;
-                }
-            };
-            if current != step.after {
-                continue;
-            }
-            let back = Step {
-                path: step.path.clone(),
-                before: step.after.clone(),
-                after: step.before.clone(),
-                executable: step.executable,
-            };
-            let undone = self.forward(&back).and_then(|()| {
-                if back.after.is_none() {
-                    self.prune(&back.path)
-                } else {
-                    Ok(())
-                }
-            });
-            if let Err(error) = undone {
-                remaining.push(step.path.clone());
-                cleanup.push(error);
-            }
-        }
-        if cleanup.is_empty() {
-            return write.into();
-        }
-        Error::Rollback {
-            write,
-            cleanup,
-            remaining,
-        }
-    }
-
-    /// Put back each file in `touched` that holds this run's bytes, newest
-    /// first, after `write` failed. A file holding anything else holds
-    /// nothing of this run and is left alone.
-    fn restore(&self, write: WorktreeError, touched: &[Touched<'_>]) -> Error {
-        let mut cleanup = Vec::new();
-        let mut remaining = Vec::new();
-        for (at, before, after) in touched.iter().rev() {
-            let current = match self.worktree.read(at) {
-                Ok(bytes) => Some(bytes),
-                Err(WorktreeError::NotFound { .. }) => None,
-                Err(error) => {
-                    remaining.push(at.clone());
-                    cleanup.push(error);
-                    continue;
-                }
-            };
-            if current.as_deref() != Some(*after) {
-                continue;
-            }
-            let undone = match before {
-                Some(bytes) => self.worktree.replace_unchanged(at, after, bytes),
-                None => self.worktree.remove_file(at),
-            };
-            if let Err(error) = undone {
-                remaining.push(at.clone());
-                cleanup.push(error);
-            }
-        }
-        if cleanup.is_empty() {
-            return write.into();
-        }
-        Error::Rollback {
-            write,
-            cleanup,
-            remaining,
-        }
-    }
 }
 
-/// A file a write may have changed: its path relative to the root, the
-/// bytes to put back (`None`: remove it), and the bytes this run wrote.
-type Touched<'files> = (String, Option<&'files [u8]>, &'files [u8]);
-
-/// Open the format 1 canon whose `canon.toml` is in `dir` for one change:
-/// take its lock, then read its declaration, its standards and its `HEAD`.
-pub(crate) fn open(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Canon, Error> {
-    let canon = open_for(ctx, dir, None)?;
-    canon.format_one("upkeep")?;
-    Ok(canon)
+/// One plain file write normalized to a root-relative path: the bytes
+/// expected before writing (`None` for a new file) and the bytes written.
+struct Plain<'files> {
+    path: String,
+    before: Option<&'files [u8]>,
+    after: &'files [u8],
 }
 
 /// Open a canon and check an optional inbox destination against its declaration.
@@ -443,6 +390,9 @@ pub(crate) fn open_for(
         Err(WorktreeError::NotFound { .. }) => Tree::default(),
         Err(other) => return Err(other.into()),
     };
+    for problem in lint::retired_keys(&declaration, &tree) {
+        tracing::warn!("{}", problem.message);
+    }
     Ok(Canon {
         worktree,
         config,

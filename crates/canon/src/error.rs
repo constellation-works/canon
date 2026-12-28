@@ -49,6 +49,10 @@ const HINTS: &[(&str, &str)] = &[
         "leave one '<!-- canon:begin -->' line and one '<!-- canon:end -->' line, in that order, in the instruction file, then run 'canon sync' again",
     ),
     (
+        "canon_commit_not_fetched",
+        "land the change in the canon's repository, run 'canon fetch' on the host that keeps the mirror, then run 'canon sync' again",
+    ),
+    (
         "canon_commit_unpublished",
         "land the change in the canon's repository (push it, or attach a patch for the canon and stop), then run 'canon sync' again at a commit the canon has",
     ),
@@ -73,12 +77,16 @@ const HINTS: &[(&str, &str)] = &[
         "make the canon's URL in [adopt] canon readable by git with your credentials ('git ls-remote <url>' must list it), then run 'canon sync' again",
     ),
     (
+        "canon_url_conflict",
+        "drop --canon-url to use the declared canon, or pass --dir with the repository you mean",
+    ),
+    (
         "canon_url_invalid",
-        "set [adopt] canon in canon.toml to the canon's repository URL",
+        "use the canon's repository URL, without credentials, as [adopt] canon in canon.toml or --canon-url",
     ),
     (
         "canon_url_unsupported",
-        "set [adopt] canon in canon.toml to an https://, ssh:// or git:// URL, or host:path; to read a local clone, run 'canon sync --canon <dir>'",
+        "set [adopt] canon in canon.toml to an https://, ssh:// or git:// URL, or host:path; to read a local clone, run 'canon sync --canon <dir>' without --mirrors",
     ),
     (
         "check_cannot_run",
@@ -101,16 +109,8 @@ const HINTS: &[(&str, &str)] = &[
         "record an [[adopt.deviation]] on the rule in canon.toml, citing the decision that allows it, then run 'canon baseline --admit' again",
     ),
     (
-        "ledger_invalid",
-        "fix or delete the line the message names in canon.certified/STD-nn.tsv; a deleted row only makes its file due again",
-    ),
-    (
         "lint_failed",
         "fix each error the lint lists on stdout, then run 'canon lint' again",
-    ),
-    (
-        "migrate_unclean",
-        "fix each error listed on stdout in the standards' prose, then run 'canon migrate' again",
     ),
     (
         "mirror_mismatch",
@@ -172,19 +172,39 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
         "pass the directory that holds canon.toml; with --rev, the repository's root",
     ),
     (
+        "adopt",
+        "canon_invalid",
+        "fix the problem the message names in the canon ('canon lint' there checks it), then run 'canon fetch', with --canon-url <url> when there is no [adopt] table",
+    ),
+    (
+        "adopt",
+        "canon_not_fetched",
+        "run the canon fetch command the message names, then list again",
+    ),
+    (
+        "adopt",
+        "canon_url_unsupported",
+        "--list needs the canon's https://, ssh:// or git:// URL, or host:path, in [adopt] canon or --canon-url; for a local clone, 'canon status <dir> --json' lists its standards",
+    ),
+    (
+        "adopt",
+        "rev_unknown",
+        "the canon's remote has no default branch; point its HEAD at one, then run 'canon fetch', with --canon-url <url> when there is no [adopt] table",
+    ),
+    (
+        "adopt",
+        "standard_retired",
+        "adopt the successor the message names, if there is one; 'canon adopt --list' shows what the canon offers",
+    ),
+    (
+        "adopt",
+        "standard_unknown",
+        "pick an id from 'canon adopt --list'; if the standard is newer than the mirror, run 'canon fetch', with --canon-url <url> when there is no [adopt] table, then adopt it",
+    ),
+    (
         "amend",
         "canon_invalid",
         "repair the reported problem in the existing template or canon, or fix the reported lint problem in the change, then rerun 'canon amend --input <FILE>'",
-    ),
-    (
-        "audit",
-        "check_cannot_run",
-        "run 'canon sync' if check.sh is missing; otherwise install what the failing check needs (sh, sha256sum or shasum, and python3 for a Python script), then run 'canon audit' again",
-    ),
-    (
-        "audit",
-        "check_failed",
-        "run 'canon sync' to restore a vendored file changed by hand, then run 'canon audit' again",
     ),
     (
         "baseline",
@@ -206,11 +226,6 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
         "rev_unknown",
         "pass --base a commit or branch that exists in this repository, such as origin/main; in CI, fetch it first",
     ),
-    (
-        "reindex",
-        "canon_invalid",
-        "fix the lint error the message names in the standard's rules or rules.toml, then run 'canon reindex' again",
-    ),
 ];
 
 /// The surface's own failures.
@@ -228,17 +243,6 @@ enum SurfaceError {
     /// The MCP server could not be built or served.
     #[error(transparent)]
     Mcp(cw_mcp::Error),
-    /// A migration would leave lint errors; its payload, already printed,
-    /// lists them, and nothing was written.
-    #[error(
-        "{dir}: after migration the canon would have {errors} lint error(s); nothing was written"
-    )]
-    MigrateUnclean {
-        /// The root the canon was read from.
-        dir: String,
-        /// How many errors the lint of the migrated canon found.
-        errors: usize,
-    },
     /// An adopter's `check.sh` found something; its payload, already
     /// printed, holds what it printed.
     #[error("{path}/check.sh failed{finding}")]
@@ -284,7 +288,6 @@ impl SurfaceError {
             Self::CheckFailed { .. } => "check_failed",
             Self::CheckCannotRun { .. } => "check_cannot_run",
             Self::LintFailed { .. } => "lint_failed",
-            Self::MigrateUnclean { .. } => "migrate_unclean",
         }
     }
 
@@ -295,9 +298,7 @@ impl SurfaceError {
             Self::Usage(_) => Kind::Usage,
             Self::Encode(_) => Kind::Internal,
             Self::Mcp(err) => err.kind(),
-            Self::CheckFailed { .. } | Self::LintFailed { .. } | Self::MigrateUnclean { .. } => {
-                Kind::Refused
-            }
+            Self::CheckFailed { .. } | Self::LintFailed { .. } => Kind::Refused,
             Self::CheckCannotRun { .. } => Kind::Usage,
         }
     }
@@ -332,17 +333,6 @@ pub(crate) fn mcp_error(source: cw_mcp::Error) -> Error {
 /// R20).
 pub(crate) fn lint_failed(dir: &str, errors: usize) -> Error {
     SurfaceError::LintFailed {
-        dir: dir.to_owned(),
-        errors,
-    }
-    .into()
-}
-
-/// A migration of the canon in `dir` that would leave `errors` lint errors,
-/// as the workspace's error type: the command printed the lint's payload,
-/// wrote nothing, and exits 1 (STD-01 R20).
-pub(crate) fn migrate_unclean(dir: &str, errors: usize) -> Error {
-    SurfaceError::MigrateUnclean {
         dir: dir.to_owned(),
         errors,
     }

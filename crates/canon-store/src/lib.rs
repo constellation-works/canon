@@ -1,4 +1,4 @@
-//! Exports store types; imports contract, driver, error, repository and store.
+//! Exports store types; imports contract, diagnostic, driver, error, prune, repository and store.
 //!
 //! The canon data directory as a library.
 //!
@@ -15,9 +15,10 @@
 //!   workspace's error type.
 //!
 //! It reaches the database only through the kit's `cw_sqlite` and the
-//! data directory only through the kit's `cw_fs`: no code
-//! in this crate names `std::fs`. No type of either crate, no path but
-//! [`Store::root`] and [`Store::path`], and no borrow from a
+//! data directory only through the kit's `cw_fs`: no code in this crate
+//! names `std::fs` but the private `prune` module, which removes a saved
+//! diagnostic without losing a concurrent edit. No type of either crate,
+//! no path but [`Store::root`] and [`Store::path`], and no borrow from a
 //! connection is in its public surface.
 //!
 //! The store holds no audit code and no audit file: the audit log is the
@@ -42,13 +43,16 @@
 )]
 
 pub mod contract;
+mod diagnostic;
 mod driver;
 mod error;
+mod prune;
 mod repository;
 mod store;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+pub use diagnostic::{DIAGNOSTIC_RETENTION, DIAGNOSTICS_DIR, SavedDiagnostic};
 pub use driver::sqlite::STORE_FILE;
 pub use error::{BadRecord, BadRecordReason, Error, RecordLocator, Result};
 pub use repository::{Inbox, InboxMut, Setup, SetupMut, Snapshot, Stored, Tx};

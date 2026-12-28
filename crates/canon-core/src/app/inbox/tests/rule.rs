@@ -1,8 +1,11 @@
-use crate::app::inbox::Error;
-use crate::app::inbox::rule::{self, Filter, NewItem, Resolution};
+//! STD-04 R23: pure item validation, id overflow and state-transition tables below the store.
+
 use canon_store::contract::{Draft, Item, ItemId, Kind, State, StateName};
 use std::path::PathBuf;
 use time::OffsetDateTime;
+
+use crate::app::inbox::Error;
+use crate::app::inbox::rule::{self, Filter, NewItem, Resolution};
 
 fn new(kind: Kind) -> NewItem {
     NewItem {

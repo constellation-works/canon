@@ -2,13 +2,16 @@
 //! filter selects, the next id, which transition is legal and what status
 //! counts. No file, no store, no clock: the flows hand in what they read.
 
-use super::Error;
 use canon_store::Stored;
 use canon_store::contract::{
     Cite, Draft, Item, ItemId, Kind, Line, Pin, RuleRef, Said, State, StateName, Text,
 };
 use std::path::PathBuf;
 use time::OffsetDateTime;
+
+use super::Error;
+use crate::format::config;
+use crate::format::config::LATEST;
 
 /// An item as a caller files it, before the store assigns its id.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -286,9 +289,9 @@ pub(super) fn unresolved(rows: Vec<Stored>, canon: &str) -> Unresolved {
 /// hosts no canon. With `[adopt]` and no `[canon]`, the vendored copy's
 /// directory, where the lock that names the canon is.
 pub(super) fn named(config: &str) -> Result<Named, Error> {
-    let config = crate::format::config::read(config).map_err(|refusal| Error::Declaration {
+    let config = config::read(config).map_err(|refusal| Error::Declaration {
         code: refusal.code(),
-        message: refusal.message_for(crate::format::config::LATEST),
+        message: refusal.message_for(LATEST),
     })?;
     Ok(match (config.canon, config.adopt) {
         (Some(canon), _) => Named::Canon(canon.name),

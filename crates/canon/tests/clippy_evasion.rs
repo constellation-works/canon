@@ -15,9 +15,9 @@
 
 mod support;
 
-use support::CommandDeadline;
-
 use std::fs;
+
+use support::CommandDeadline;
 use support::script::{isolated_path, repo_root};
 
 /// A lib that breaches the clippy gates STD-02 R51 and STD-12 R20 and R23.

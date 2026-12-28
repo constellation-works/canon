@@ -2,24 +2,28 @@
 //! copy, then return the standards the change binds or the explicitly
 //! selected standard, with each one's rule index.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use time::{Date, Month};
+
 use super::rule::{self, INDEX_RULE_LIMIT, Selector};
 use super::{
     Bound, Citation, Cluster, Error, GlobSource, Heading, Index, Line, Outcome, Problem, Reason,
-    Refusal, Resolved, RuleSet, Size,
+    Refusal, Resolved, Size,
 };
 use crate::app::fetch::declared;
-use crate::format::cite;
 use crate::format::config::Adopt;
 use crate::format::frontmatter::{self, Binds};
-use crate::format::index::{self, Check, Index as Facts, Stamp, State};
+use crate::format::index::{self, Check, Index as Facts, State};
 use crate::format::lint::adopter;
+use crate::format::principle::FILE;
+use crate::format::principle::Principle;
 use crate::format::rule::{Bullet, bullets, parse_rule_number};
 use crate::format::vendor::lock::{Lock, Unreadable};
 use crate::format::vendor::{self, Refusal as VendorRefusal};
 use crate::format::{Tree, part, vocabulary};
+use crate::format::{adopt, cite, date, principle};
 use crate::worktree::{Error as WorktreeError, Worktree};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 /// One adopted standard as vendored.
 #[derive(Clone)]
@@ -101,47 +105,6 @@ impl Loaded {
         &self.ids
     }
 
-    /// The declared vendored directory, relative to the root.
-    pub(super) fn path(&self) -> &str {
-        &self.adopt.path
-    }
-
-    /// The vendored version of the standard `id`, when it is read.
-    pub(super) fn version(&self, id: &str) -> Option<u32> {
-        self.vendored.get(id).map(|standard| standard.version)
-    }
-
-    /// The first problem the read met with the standard `id`, or, for a
-    /// format 2 copy, the first applicable subgroup whose `binds` is
-    /// malformed, as `canon resolve` reports it.
-    pub(super) fn problem(&self, id: &str) -> Option<Problem> {
-        if let Some(found) = self
-            .problems
-            .iter()
-            .find(|problem| problem.standard.as_deref() == Some(id))
-        {
-            return Some(found.clone());
-        }
-        if !self.second {
-            return None;
-        }
-        let standard = self.vendored.get(id)?;
-        standard
-            .parts
-            .iter()
-            .skip(1)
-            .filter(|part| part::applies(part, id, &self.adopt, &self.profile))
-            .find_map(|part| {
-                frontmatter::binds(&part.text).err().map(|message| Problem {
-                    code: "binds_invalid",
-                    standard: Some(id.to_owned()),
-                    rule: None,
-                    pin: Some(standard.version),
-                    message,
-                })
-            })
-    }
-
     /// The live rules of the standard `id` that a portable script enforces
     /// here, by number: those `rules.toml` marks `check = "portable"` with a
     /// `script`, in the parts the profile in effect applies, as a sync
@@ -174,86 +137,11 @@ impl Loaded {
             })
             .collect()
     }
-
-    /// The live rules a reader checks in the file `path` for the standard
-    /// `id`, with its vendored version: the rules marked `check = "review"`
-    /// or `partial = true` in the index `canon resolve --paths <path>` gives
-    /// it. `None` when that resolution does not bind `id`.
-    pub(super) fn rule_set(&self, path: &str, id: &str) -> Option<RuleSet> {
-        let vendored = self
-            .vendored
-            .get(id)
-            .map(|standard| (id.to_owned(), standard.clone()))
-            .into_iter()
-            .collect();
-        let paths = [format!("file:{path}")];
-        let ask = Ask {
-            paths: &paths,
-            tags: &[],
-            words: Words {
-                text: "",
-                as_of: None,
-            },
-            standard: None,
-            topic: None,
-        };
-        let Outcome::Resolved(resolved) = answer(self, vendored, &ask, Reduce::Never);
-        let bound = resolved
-            .standards
-            .into_iter()
-            .find(|bound| bound.id == id)?;
-        let lines: Vec<Line> = match bound.index {
-            Index::Full(clusters) => clusters
-                .into_iter()
-                .flat_map(|cluster| cluster.rules)
-                .filter(|line| line.check == Some(Check::Review) || line.partial)
-                .collect(),
-            // `Reduce::Never` lists every index whole.
-            Index::Headings(_) => Vec::new(),
-        };
-        let facts = self
-            .vendored
-            .get(id)
-            .and_then(|standard| standard.facts.as_ref());
-        let touched = lines
-            .iter()
-            .map(|line| {
-                let entry = facts.and_then(|facts| facts.get(&line.number));
-                let added = match entry.map(|entry| &entry.added) {
-                    Some(Stamp::Known(dated)) => dated.version,
-                    Some(Stamp::Unknown(_)) | None => 0,
-                };
-                let changed = entry
-                    .and_then(|entry| entry.changed.as_ref())
-                    .map_or(0, |dated| dated.version);
-                (line.number, added.max(changed))
-            })
-            .collect();
-        Some(RuleSet {
-            version: bound.version,
-            rules: lines.iter().map(|line| line.number).collect(),
-            lines,
-            touched,
-        })
-    }
-}
-
-/// Whether an index past the limit is reduced to its headings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Reduce {
-    /// Over [`INDEX_RULE_LIMIT`] rules, unless one standard is asked for.
-    OverLimit,
-    /// Never: every index whole.
-    Never,
 }
 
 /// Resolve the change against the adopter at `root`.
 pub(super) fn resolve(root: &Path, ask: &Ask<'_>) -> Result<Outcome, Error> {
-    if let Some(given) = ask
-        .words
-        .as_of
-        .filter(|given| !crate::format::date::is_date(given))
-    {
+    if let Some(given) = ask.words.as_of.filter(|given| !is_calendar_date(given)) {
         return Err(Error::Refused {
             root: root.to_path_buf(),
             refusal: Refusal::AsOf(given.to_owned()),
@@ -261,7 +149,24 @@ pub(super) fn resolve(root: &Path, ask: &Ask<'_>) -> Result<Outcome, Error> {
     }
     let mut loaded = load(root)?;
     let vendored = std::mem::take(&mut loaded.vendored);
-    Ok(answer(&loaded, vendored, ask, Reduce::OverLimit))
+    Ok(answer(&loaded, vendored, ask))
+}
+
+/// Whether `text` is a real calendar date in the format's `YYYY-MM-DD` form.
+fn is_calendar_date(text: &str) -> bool {
+    if !date::is_date(text) {
+        return false;
+    }
+    let (Some(year), Some(month), Some(day)) = (
+        text.get(..4).and_then(|part| part.parse::<i32>().ok()),
+        text.get(5..7)
+            .and_then(|part| part.parse::<u8>().ok())
+            .and_then(|month| Month::try_from(month).ok()),
+        text.get(8..).and_then(|part| part.parse::<u8>().ok()),
+    ) else {
+        return false;
+    };
+    Date::from_calendar_date(year, month, day).is_ok()
 }
 
 /// Read the declaration at `root` and each adopted standard's vendored
@@ -352,12 +257,7 @@ pub(super) fn load(root: &Path) -> Result<Loaded, Error> {
 
 /// Answer `ask` from what [`load`] read, with `vendored` the copies a
 /// question may bind, which it changes as it binds their parts.
-fn answer(
-    loaded: &Loaded,
-    mut vendored: BTreeMap<String, Vendored>,
-    ask: &Ask<'_>,
-    reduce: Reduce,
-) -> Outcome {
+fn answer(loaded: &Loaded, mut vendored: BTreeMap<String, Vendored>, ask: &Ask<'_>) -> Outcome {
     let Loaded {
         worktree,
         adopt,
@@ -427,27 +327,26 @@ fn answer(
         problems.extend(rule::as_written(&mut reading, renumbering, words.as_of));
     }
     let principles = if second && !reading.principles.is_empty() {
-        tree.text(crate::format::principle::FILE)
-            .map(|text| crate::format::principle::parse(&text).0)
+        tree.text(FILE).map(|text| principle::parse(&text).0)
     } else {
         None
     };
-    let cited_principles = reading
+    let mut cited_principles: Vec<Principle> = reading
         .principles
         .iter()
         .filter_map(|cited| {
             let resolved = principles
                 .as_ref()?
                 .resolve(&cited.number, cited.version.as_deref());
-            if let crate::format::principle::Resolved::Live { number, title } = resolved {
-                Some(crate::format::principle::Principle { number, title })
+            if let principle::Resolved::Live { number, title } = resolved {
+                Some(Principle { number, title })
             } else {
                 None
             }
         })
         .collect();
     let mut cited = cite::rules(&reading);
-    let forwarded = forwarding(&reading, lock.as_ref(), &vendored, &mut cited);
+    let mut forwarded = forwarding(&reading, lock.as_ref(), &vendored, &mut cited);
     for (id, standard) in &mut vendored {
         let extra = adopt.binds.get(id).map_or(&[][..], Vec::as_slice);
         let mut found = bind_reasons(&standard.binds, extra, &tags, &selectors);
@@ -550,6 +449,12 @@ fn answer(
     if let Some(wanted) = wanted {
         reasons.retain(|id, _| id == wanted);
         citations.retain(|citation| citation.standard == wanted);
+        cited_principles.clear();
+        if vendored.contains_key(wanted) {
+            forwarded.retain(|entry| forwarded_for(entry, wanted));
+        } else {
+            forwarded.clear();
+        }
         problems.retain(|problem| {
             problem
                 .standard
@@ -576,8 +481,7 @@ fn answer(
         .flatten()
         .map(|cluster| cluster.rules.len())
         .sum();
-    let reduced =
-        matches!(reduce, Reduce::OverLimit) && wanted.is_none() && total > INDEX_RULE_LIMIT;
+    let reduced = wanted.is_none() && total > INDEX_RULE_LIMIT;
     let standards = order
         .iter()
         .filter_map(|id| {
@@ -611,14 +515,11 @@ fn answer(
 }
 
 /// Index deviations by the live id they excuse at this pin.
-fn deviations(
-    adopt: &crate::format::config::Adopt,
-    lock: Option<&Lock>,
-) -> BTreeMap<String, super::Deviation> {
+fn deviations(adopt: &Adopt, lock: Option<&Lock>) -> BTreeMap<String, super::Deviation> {
     let mut deviations = BTreeMap::new();
     if let Some(lock) = lock.filter(|lock| lock.format == 2) {
         for record in &adopt.deviation {
-            if let Some(citation) = crate::format::adopt::parse_citation(&record.rule) {
+            if let Some(citation) = adopt::parse_citation(&record.rule) {
                 let id = format!("{} §R{}", citation.id, citation.rule);
                 let target = match lock.forward.get(&id) {
                     None => id,
@@ -695,6 +596,19 @@ fn forwarding(
         }
     }
     forwarded
+}
+
+/// Whether `entry` originates in `wanted` or forwards to one of its rules.
+fn forwarded_for(entry: &super::Forwarded, wanted: &str) -> bool {
+    cite::read(&entry.id)
+        .cited
+        .iter()
+        .any(|cited| cited.standard == wanted && cited.version.is_none())
+        || entry.destination.successors.iter().any(|target| {
+            cite::citations(target)
+                .iter()
+                .any(|(standard, _)| standard == wanted)
+        })
 }
 
 /// The vendored copy of `id` in `tree`, with what is wrong with it but

@@ -4,6 +4,9 @@
 //! one ref naming the source canon and commit; a rule retired there stays
 //! retired, stamped `Retired in v1` (docs/design/0-canon/2_design.md §4).
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
 use super::canon;
 use super::change::{Change, Seed};
 use super::create::{check_lint, created, free_id, slug_free, staged, write};
@@ -15,8 +18,6 @@ use crate::format::index::{self, Check, Dated, Origin, Stamp, State};
 use crate::format::{FileKind, Tree, standard_id};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::Worktree;
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 /// How many characters of the source commit id a seeded rule's ref keeps.
 const SHORT: usize = 12;
@@ -141,7 +142,6 @@ pub(super) fn seed(
         entry.refs = vec![reference.clone()];
         entry.added = Stamp::Known(added.clone());
         entry.changed = None;
-        entry.kept = None;
         if entry.state == State::Retired {
             entry.retired = Some(added.clone());
         }

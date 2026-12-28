@@ -1,9 +1,10 @@
 //! `SHA256SUMS`: the digest of every other vendored file, in the form
 //! `sha256sum -c` and `shasum -a 256 -c` read, sorted by path bytes.
 
-use crate::format::Tree;
 use sha2::{Digest as _, Sha256};
 use std::fmt::Write as _;
+
+use crate::format::Tree;
 
 /// One line of a `SHA256SUMS`, as `check.sh` reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,7 +32,7 @@ pub(super) fn text(files: &Tree) -> String {
 }
 
 /// The lowercase hex SHA-256 of `bytes`.
-pub(super) fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(64);
     for byte in Sha256::digest(bytes) {
         let _infallible = write!(out, "{byte:02x}");

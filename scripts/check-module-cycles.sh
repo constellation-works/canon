@@ -88,6 +88,16 @@ def strip_comments_and_strings(text):
                 index += 1
             out.append(" ")
             continue
+        if ch == chr(39) and index + 1 < length:
+            # Skip char/byte literals like chr(39)+double-quote+chr(39) without consuming quotes.
+            if text[index + 1] == "\\" and index + 3 < length and text[index + 3] == chr(39):
+                out.append(" ")
+                index += 4
+                continue
+            if text[index + 1] != "\\" and index + 2 < length and text[index + 2] == chr(39):
+                out.append(" ")
+                index += 3
+                continue
         out.append(ch)
         index += 1
     return "".join(out)
@@ -202,7 +212,10 @@ def sources(unit):
     if unit["dir"]:
         for dirpath, dirnames, filenames in os.walk(unit["dir"]):
             dirnames[:] = [dirname for dirname in sorted(dirnames) if dirname != "tests"]
-            out += [os.path.join(dirpath, filename) for filename in sorted(filenames) if filename.endswith(".rs")]
+            out += [
+                os.path.join(dirpath, filename)
+                for filename in sorted(filenames) if filename.endswith(".rs")
+            ]
     return out
 
 def units(directory, skip):
@@ -302,7 +315,11 @@ for crate, src in crate_list:
 for message in fails:
     print(f"module-cycles: {message}", file=sys.stderr)
 if fails:
-    print(f"module-cycles: {len(fails)} cycle(s); move what both need to the lower unit or one below both (STD-02 R39)", file=sys.stderr)
+    print(
+        f"module-cycles: {len(fails)} cycle(s); move what both need to the lower unit "
+        f"or one below both (STD-02 R39)",
+        file=sys.stderr,
+    )
     sys.exit(1)
 print("module-cycles: ok")
 '

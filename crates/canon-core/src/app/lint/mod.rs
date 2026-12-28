@@ -7,13 +7,14 @@
 
 mod canon;
 
-pub(crate) use canon::{answers, missing};
-
-use crate::composition::{Ctx, Runtime, State};
-use crate::format::lint::Report;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
+
+use crate::composition::{Ctx, Runtime, State};
+use crate::format::lint::Report;
+
+pub(crate) use canon::{adopter_problems, missing};
 
 /// What the `lint` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +40,16 @@ impl Command {
     }
 }
 
+/// What an adopter-only `canon.toml` declared, when there is no `[canon]`
+/// table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Adopted {
+    /// How many standards `[adopt] standards` lists.
+    pub standards: usize,
+    /// The `[adopt]` format version (1 when omitted).
+    pub format: u32,
+}
+
 /// What a `lint` command produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -50,6 +61,8 @@ pub enum Outcome {
         commit: Option<String>,
         /// Every standard and every problem found.
         report: Report,
+        /// Present when `canon.toml` holds `[adopt]` and no `[canon]`.
+        adopter: Option<Adopted>,
     },
 }
 

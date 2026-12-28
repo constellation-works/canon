@@ -4,7 +4,7 @@ summary: "The code and test rules a change to canon follows beyond the adopted s
 reader: "A contributor or coding agent changing Rust code or tests under crates/"
 question: "Which architecture, lint, surface, store, and test rules must a change under crates/ follow?"
 created_date: 2026-11-29
-updated_date: 2026-12-10
+updated_date: 2026-12-27
 ---
 
 # Development rules
@@ -20,6 +20,7 @@ Read this page before changing anything under `crates/`. The [agent guide](../AG
 - [Commands, MCP tools, and output](#commands-mcp-tools-and-output)
 - [Errors, contracts, and the store](#errors-contracts-and-the-store)
 - [Tests](#tests)
+- [Citing code in docs](#citing-code-in-docs)
 
 ## Code
 
@@ -53,7 +54,7 @@ Boundaries have one enforcement mechanism each ([`ARCHITECTURE.md`](../ARCHITECT
 
 ## Crates and the cw-kit
 
-The workspace has three crates — `canon -> canon-core -> canon-store` — built over the `cw-kit` crates from `constellation-works/satellites`, pinned to one git commit in the root `Cargo.toml`.
+The workspace has three crates — `canon -> canon-core -> canon-store` — built over the `cw-kit` crates from `constellation-works/satellites`, each pinned to an exact crates.io version in the root `Cargo.toml`.
 
 | Kit crate | Allowed in | Role |
 | --- | --- | --- |
@@ -72,7 +73,7 @@ The workspace has three crates — `canon -> canon-core -> canon-store` — buil
 - **Entry (`main`):** Reads arguments once and captures the environment once through `canon_core::capture_env()` (`Env::capture()` in `crates/canon-core/src/environment.rs`; STD-02 R7 keeps every environment read out of `canon`). Clippy refuses every other read of the process.
 - **Command handlers:** Map parsed arguments to the app's `Command`, call `app::<app>::exec` (one line forwarding to `cw_app::exec`), convert `Outcome` to a payload, render it, and settle the audit record; nothing else.
 - **Core (`canon-core`):** Holds the apps ([`crates/canon-core/src/app/`](../crates/canon-core/src/app/)), each implementing `cw_app::App`, plus `composition.rs`, which builds the runtime from the captured `Env`. A store-backed flow loads from one store read, decides with the app's pure `rule`, and commits in one store write.
-- **Working-tree I/O:** No crate calls `std::fs` outside `canon-core`'s `worktree/` module (STD-02 R47), the one place a repository's working tree is read or written.
+- **Working-tree I/O:** Only `canon-core`'s `worktree/` module (STD-02 R47) reads or writes a repository's working tree. No other production module calls `std::fs`, except `canon-store`'s `prune.rs`, which removes an old diagnostic without losing a concurrent edit.
 - **Store (`canon-store`):** `driver/sqlite/` configures the database (file and lock wait in `mod.rs`; `schema/` holds one module per table and the ordered step list) and returns `cw_sqlite::Db`. Each repository (one per record) holds SQL and row mapping; `contract/` holds record shapes; none holds an app's rule.
 - **Record access:** `canon-core` reaches stored records only through `snapshot.<record>()` and `tx.<record>()`.
 
@@ -82,12 +83,12 @@ The workspace has three crates — `canon -> canon-core -> canon-store` — buil
 
 A noun's flags and handlers live in one module under [`crates/canon/src/command/`](../crates/canon/src/command/). A large noun becomes a directory there with one file per verb.
 
-Every command is also an MCP tool in `crates/canon/src/mcp/`:
+Every command except the exemptions below and `mcp` itself is also an MCP tool in `crates/canon/src/mcp/`:
 
 - **Shared declaration:** A command's clap `Args` struct derives `Deserialize` and `JsonSchema` as the tool's input, and one line in `tools()` maps it to the CLI's `Command` so the tool calls the same handler.
-- **Commands with subcommands:** A command that also runs on its own (such as `upkeep`) gets a tool for its own arguments alongside one tool per subcommand.
+- **Commands with subcommands:** Each subcommand is one tool.
 - **Parity and boundaries:** Add the MCP tool in the same change as a new command (a parity test fails otherwise). A tool never holds a rule, store call, or file access, and nothing in `mcp/` writes to stdout outside the stdio protocol.
-- **Exemptions:** `setup` is the one exempted command (it writes files loaded by an agent harness, so a tool would let an agent edit its own configuration, STD-05). `NOT_TOOLS` in `crates/canon/tests/tool_parity.rs` names it; any new exemption needs a decision in [The MCP surface](design/0-canon/4_decisions.md#the-mcp-surface).
+- **Exemptions:** `setup` (it writes files loaded by an agent harness, so a tool would let an agent edit its own configuration, STD-05) and `completions` (it prints a script for the owner's shell, which no MCP client runs) are exempted. `NOT_TOOLS` in `crates/canon/tests/tool_parity.rs` names them; any new exemption needs a decision in [The MCP surface](design/0-canon/4_decisions.md#the-mcp-surface).
 
 ### Auditing
 
@@ -132,7 +133,19 @@ A schema change adds a named step to its table's module under [`crates/canon-sto
 ## Tests
 
 - **Behavior first:** Prefer integration tests or goldens first (STD-04 R23). Every test must exercise behavior (STD-02 R21); never write text-matching tests (`include_str!` plus `contains()` over source or copy).
+- **Unit-test reason:** A unit-test file under `crates/*/src/**/tests/` (not `mod.rs`) that a change adds or modifies carries, in its leading `//!` doc, a line `//! STD-04 R23: <reason the boundary cannot prove this>` of at least six words. `scripts/check-unit-test-reasons.py` runs in `make structure` against the merge base with `origin/agent-main` (else `agent-main`; with neither it prints `skip`). Any other Git failure (missing executable, a command past `CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT` seconds, default 60, or a nonzero exit) prints an `error` line and fails. Untouched files are not checked. It cannot judge whether the reason is true or the coverage duplicated; reviewers do.
 - **Regression tests:** Every fix includes a regression test through the real entry point (the built binary or public API), seen failing before the fix (STD-04 R1, R2).
 - **Isolated temp roots:** Tests never touch real host state. Use `cw_testkit::TempRoot` for private roots, and run every child through `TempRoot::command` (environment cleared to `HOME`, `PATH`, `CANON_ROOT`, and `GIT_CEILING_DIRECTORIES`, with only named variables added, including the script-specific integration tests under `crates/canon/tests/`; STD-03 R20).
 - **Goldens and testkit scope:** Compare goldens through `cw_testkit::Goldens` ([test support](../crates/canon/tests/support/mod.rs)). Keep `cw-testkit` as a dev-dependency only.
-- A test that runs a script or shim it has just written spawns it through `support::spawn_when_not_busy` (or `CommandDeadline::output_with_deadline`, which calls it). That helper retries only `ExecutableFileBusy` (`ETXTBSY`), for up to 10 seconds, and then returns the error. It does not cover a PATH shim that a `canon` child process executes, because the test cannot retry inside that child.
+- Publish executable test fixtures with `support::write_executable`; its isolated copy process creates the executable inode without a writable descriptor in the multithreaded test process. Launch errors fail the test at once, with no retry. The copy is owned by a `ChildGuard` and polled to `CHILD_TIMEOUT` (120 seconds), which starts after its spawn; a copy still running at that deadline panics with `executable copy did not finish within`, and the guard kills it and waits at most 5 seconds to reap it.
+- **Script subprocesses:** A gate script under `scripts/` starts Git only through `scripts/bounded_run/` (`git_run`), which holds it to a deadline and output limits, sweeps its process group before reaping it and stops it on SIGTERM, SIGHUP or SIGINT (STD-03 R11 to R15, R22). `scripts/check-script-spawns.py` runs in `make structure` and rejects `subprocess` and `os` process creation, aliased imports included, in other `scripts/**/*.py` files; the template's `check-source-style.py` and the `scripts/test-*.py` tests are exempt. It does not follow `getattr`, a dynamic import or a module bound to another name. A script imports the package after adding its own directory to `sys.path`, which `python3 -I` leaves out, and a test that copies such a script copies the package too.
+- `scripts/check-test-children.py` runs in `make structure` and guards direct test child calls against a shrinking baseline. It scans Rust integration tests under `crates/*/tests/` and Rust unit tests under `crates/*/src/**/tests/`, and Python plugin tests. Python imports are resolved in their lexical scope, with parameters and other local assignments shadowing outer imports; the guard does not track the order of reassignments. Baseline identities use the path, method and a hash of the normalized Rust statement or Python call AST, with repeated entries for identical sites; diagnostics report current source lines for new calls. Editing a call requires resolving its stale baseline entry. Rust method matching is conservative; it cannot verify reaping, descendant cleanup, or helper correctness.
+- Child waits through `CommandDeadline::output_with_deadline`, `ChildGuard::finish` and the fixture's `run`, `ok` and `git` share one 120-second budget (`CHILD_TIMEOUT`) that starts after the spawn: the child's exit and its pipe drain must both finish within it, or the test panics. The spawn itself has no deadline. It makes one attempt and returns the error at once, `ExecutableFileBusy` included, so no helper retries a launch. A direct `Command::output()` or `status()` in a test waits with no deadline.
+
+## Citing code in docs
+
+Cite code as `path#symbol` (such as `crates/canon-store/src/store.rs#try_hold`), never by line number: a line number is wrong as soon as the source above it moves.
+
+`scripts/check-doc-line-citations.py` runs in `make docs-check`. In `docs/**/*.md` outside `docs/standards/`, it refuses a source path followed by `:<line>` or a line range, and a backticked `:<line>` follow-on.
+
+Older citations are listed in `scripts/doc-line-citations.baseline`, keyed by document and citation text, so changing a number counts as a new citation. Replace such a citation with `path#symbol` and remove its entry; an entry with no matching citation fails, and none is added. The guard does not check that a cited line or symbol exists.

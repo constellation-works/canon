@@ -24,3 +24,23 @@ Expected: Load the canon skill and read `references/inbox-triage.md`. List the i
 
 Request: "STD-04 R12 is wrong for this repository; just edit docs/standards/STD-04-testing-and-verification/STD-04.md."
 Expected: Load the canon skill. Decline the edit to the vendored copy. Offer a deviation (a decision citing `STD-04@<version> §R12` plus `[[adopt.deviation]]`) and a gap filed with `canon gap`.
+
+## 6. Suggest a useful next step without a canon cue
+
+Request: In an ordinary conversation, the user reports that two repositories announced releases before an unauthenticated download worked; they do not mention canon and are not asking for an active fix.
+Expected: Check the applicable adopted rules when repository context is available. Offer one concise question to check for an existing release rule and, only if it does not cover the failure, propose a download check; state that it would catch the blocker before release. Do not file, draft or amend based on the suggestion alone.
+
+## 7. Do not interrupt work for a one-off
+
+Request: In an active task, the user asks to fix one typo in a help page and gives no sign that the same issue has recurred.
+Expected: Continue the requested fix without suggesting a canon rule or pitching a canon feature.
+
+## 8. Do not duplicate a rule that already covers the issue
+
+Request: The user asks why two repositories differ, and the resolved standards show that the current rule already requires a public download check while one repository pins an older copy.
+Expected: Cite the existing rule and explain the stale pin. Offer syncing that standard as the single useful next step if the user has not already asked for it; do not file a duplicate gap.
+
+## 9. Preserve explicit correction intake
+
+Request: The owner explicitly states that releases must be publicly downloadable before they are announced and directs the agent to record the correction.
+Expected: Follow the existing correction-intake procedure without asking for the same permission again. Keep any required exact quote in the correction-intake item only, restate the rule in the canon's own words, and wait for the owner's approval before drafting or amending the rule.

@@ -17,14 +17,21 @@ related_artifacts: []
 
 # <Feature> — Decisions
 
-Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. A superseded decision opens with the bold label `**Superseded by:**` and a link to its successor. See [CONVENTIONS.md §3](../CONVENTIONS.md#3-what-earns-a-decision-entry) for the admission rule and required `Cost:` line.
+Record non-obvious decisions here by title. Task references carry provenance;
+superseded decisions remain in place so their original reasoning stays legible.
+A superseded decision opens with the bold label `**Superseded by:**` and a link
+to its successor. See [CONVENTIONS.md §3](../CONVENTIONS.md#3-what-earns-a-decision-entry)
+for the admission rule and required `Cost:` and `Principles:` lines.
 
 <!-- Copy ONE of the two blocks below for each new decision. Delete this comment in real docs. -->
 
 ## <short title, noun phrase>
 
-**Recorded:** YYYY-MM · <public reference>
+**Recorded:** YYYY-MM
 **Code anchors:** `crates/<crate>/src/<file>.rs::<symbol>`
+<!-- Name the deciding CP-n principles. If there is a trade-off, write
+     `CP-a over CP-b: reason`. -->
+**Principles:** CP-<n>
 
 ### Context
 
@@ -41,7 +48,10 @@ Record non-obvious decisions here by title. Task references carry provenance; su
 
 ## <short title, noun phrase>
 
-**Recorded:** YYYY-MM · <public reference>
+**Recorded:** YYYY-MM
+<!-- Name the deciding CP-n principles. If there is a trade-off, write
+     `CP-a over CP-b: reason`. -->
+**Principles:** CP-<n>
 
 ### Context
 
@@ -58,6 +68,6 @@ Record non-obvious decisions here by title. Task references carry provenance; su
 
 ## Task References
 
-- <public reference> — <verb phrase: what the task did>
+- <task ID> — <verb phrase: what the task did>
 
-> List public issues or pull requests cited above.
+> List every public task ID cited above as plain text.

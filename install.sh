@@ -9,7 +9,8 @@ fail() {
 
 usage() {
     printf '%s\n' 'Usage: sh install.sh vMAJOR.MINOR.PATCH' \
-        'Installs the matching GitHub release binary in $CANON_INSTALL_DIR or $HOME/.local/bin.'
+        'Installs the matching GitHub release binary in $CANON_INSTALL_DIR or $HOME/.local/bin,' \
+        'after verifying the signature of the release checksums.'
 }
 
 if [ "$#" -eq 1 ] && [ "$1" = "--help" ]; then
@@ -71,6 +72,7 @@ else
 fi
 
 command -v curl >/dev/null 2>&1 || fail "curl is required"
+command -v openssl >/dev/null 2>&1 || fail "openssl is required to verify the release signature"
 install_dir=${CANON_INSTALL_DIR:-"${HOME:?HOME is not set}/.local/bin"}
 case "$install_dir" in
     /*) ;;
@@ -94,10 +96,52 @@ download() {
         fail "could not download $1"
 }
 
+# The release signing key, trusted by this installer (release-signing.pub in the
+# repository holds the same bytes; scripts/check-installer-pubkey.sh keeps them
+# equal). The key id is a generation label, not a date.
+write_release_key() {
+    cat > "$1" <<'KEY'
+-----BEGIN PUBLIC KEY-----
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA7D3rxwwElVUqOdbcsW9f
+bxML9KH9232QsG3ClLJMaiVhTKRAHixYjdNKaulk89W25Y02jVCgFEwOJ3Iiz8Zd
+5pzPgrGp72J5cMdm+BrOMsQdh87VzVMPfHGlCYBVj5HXZ+1ugtOOcwBdtN69HPyM
+DsrBG1/tHm1LYGR7lOW+ya6GMf3VujsaM+oO4fVraJoyE4PYPzT+uzKyh26QjkQz
+Np0GQk5l3LcdvgSa21mYo44qZIax6TDxmtAII+tRmv3QHI/ZHKytL+l+8XYnK34l
+eckVHQgsPbl2yKqDSpbG1FKiU6MLEmCqK/EBewzIPD98PHOisBBFl+0bXqnhxL0B
+VXrLM68B0J/fJBjeY5vL4evGXImPXdSF7x1ZLZu+W21ICXHn8NBSlw34FORrWKkg
+IFvgyyI8ROtA/ZH1tJvQ7q6MVe5Gzv/e8L7MuYqFWGUsfFR3SxvcUWAlAQts9DYk
+sCQX5Qo3n01teP/ocKo8w3YK83jpLhX2M+uR691DC0FFAgMBAAE=
+-----END PUBLIC KEY-----
+KEY
+}
+
 asset="canon-$target"
 release_url="https://github.com/constellation-works/canon/releases/download/$version"
-download "$release_url/$asset.sha256" "$scratch/checksum"
-expected=$(cat "$scratch/checksum")
+
+# Authenticate the checksum list before trusting any checksum in it. A
+# replacement key is an explicit trust change that needs its acknowledgement.
+if [ -n "${CANON_RELEASE_PUBLIC_KEY_FILE:-}" ]; then
+    [ "${CANON_RELEASE_PUBLIC_KEY_FILE_ACKNOWLEDGE_TRUST_CHANGE:-}" = 1 ] ||
+        fail "CANON_RELEASE_PUBLIC_KEY_FILE requires CANON_RELEASE_PUBLIC_KEY_FILE_ACKNOWLEDGE_TRUST_CHANGE=1"
+    [ -f "$CANON_RELEASE_PUBLIC_KEY_FILE" ] ||
+        fail "CANON_RELEASE_PUBLIC_KEY_FILE does not exist: $CANON_RELEASE_PUBLIC_KEY_FILE"
+    printf 'canon installer: trusting the replacement release signing key %s\n' \
+        "$CANON_RELEASE_PUBLIC_KEY_FILE" >&2
+    public_key=$CANON_RELEASE_PUBLIC_KEY_FILE
+else
+    public_key="$scratch/release-signing.pub"
+    write_release_key "$public_key"
+fi
+download "$release_url/canon-checksums.txt" "$scratch/checksums"
+download "$release_url/canon-checksums.txt.sig" "$scratch/checksums.sig"
+openssl dgst -sha256 -verify "$public_key" -signature "$scratch/checksums.sig" \
+    "$scratch/checksums" > /dev/null 2>&1 ||
+    fail "the signature of canon-checksums.txt for $version does not verify against the canon release signing key; refusing to install"
+
+# One line, exactly: a duplicate or missing entry is not a checksum to trust.
+[ "$(awk -v asset="$asset" '$2 == asset' "$scratch/checksums" | wc -l | tr -d ' ')" = 1 ] ||
+    fail "canon-checksums.txt must list $asset exactly once"
+expected=$(awk -v asset="$asset" '$2 == asset { print $1 }' "$scratch/checksums")
 case "$expected" in
     '' | *[!0-9a-f]*) fail "invalid SHA-256 for $asset" ;;
 esac

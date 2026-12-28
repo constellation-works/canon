@@ -2,8 +2,6 @@
 //! The handler maps the arguments to the `inbox` app's `Command`, calls
 //! `app::inbox::exec`, and turns the `Outcome` into a payload (STD-02 R2).
 
-use super::inbox::output;
-use crate::output::Output;
 use canon_core::app::inbox::{self, NewItem};
 use canon_core::contract::Kind;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
@@ -12,10 +10,13 @@ use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
 
+use super::inbox::output;
+use crate::output::Output;
+
 pub(super) const GAP_EXAMPLES: &str = "\
 Examples:
   canon gap --rule 'STD-02@11 §R32' --text 'one bad row hid the rest'
-  canon gap --rule new --text 'nothing covers retries' --repo orbit --at src/run.rs:40
+  canon gap --rule new --text 'nothing covers retries' --repo example --at src/run.rs:40
   canon gap --miss --rule 'STD-04@2 §R16' --text 'said tested' --at 'PR 53'
   canon gap --correction --rule new --text 'ask once' --quote 'one ask' --source s-12
 
@@ -30,21 +31,17 @@ deviation.";
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct GapArgs {
-    /// The rule: STD-nn@version §Rn, STD-nn@version new (a rule the
-    /// standard lacks), or new (no standard fits) [default: none; required]
+    /// STD-nn@version §Rn, STD-nn@version new, or new [default: none; required]
     #[arg(long, value_name = "RULE")]
     pub(crate) rule: String,
-    /// What happened: the case no rule covers, or how the rule failed
-    /// [default: none; required]
+    /// What happened, or how the rule failed [default: none; required]
     #[arg(long, value_name = "TEXT")]
     pub(crate) text: String,
-    /// File a miss: the rule was violated and the change was not pointed at
-    /// it [default: a gap]
+    /// File a miss: a violated rule the change was not pointed at [default: a gap]
     #[arg(long)]
     #[serde(default)]
     pub(crate) miss: bool,
-    /// File a correction: the owner said something that amounts to a rule
-    /// [default: a gap]
+    /// File a correction: the owner's words amount to a rule [default: a gap]
     #[arg(long)]
     #[serde(default)]
     pub(crate) correction: bool,
@@ -56,8 +53,7 @@ pub(crate) struct GapArgs {
     #[arg(long, value_name = "WHERE")]
     #[serde(default)]
     pub(crate) source: Option<String>,
-    /// The repository it surfaced in [default: DIR's name when DIR is a git
-    /// checkout's root, else unset]
+    /// Repository it surfaced in [default: DIR's name at a git root, else unset]
     #[arg(long, value_name = "NAME")]
     #[serde(default)]
     pub(crate) repo: Option<String>,
@@ -71,13 +67,8 @@ pub(crate) struct GapArgs {
     pub(crate) canon: Option<String>,
     /// The directory whose canon.toml names the canon
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-}
-
-/// The default directory: the one the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `gap` through the `inbox` app against `runtime` for `origin`, pass

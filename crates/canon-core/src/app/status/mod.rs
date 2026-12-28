@@ -1,26 +1,26 @@
 //! The `status` app: one reading of a canon and its adopters at one canon
-//! commit (design §10). A plain reading is read-only; reports are audited.
+//! commit (design §10). The reading is read-only.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The one flow is `read.rs`, which reads the canon and each
 //! adopter's clone from git objects; `rule.rs` decides the pins' distance
-//! and the upkeep count from what it read.
+//! from what it read.
 
-pub(crate) mod read;
-mod report;
-pub(crate) mod rule;
+mod read;
+mod rule;
+
+use cw_app::{App, AuditMeta, Finished, Origin};
+use cw_base::Kind;
+use std::path::PathBuf;
 
 use crate::app::inbox::Unresolved;
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::baseline::Total;
 use crate::format::config;
-use crate::format::lint::Report;
+use crate::format::lint::{Problem, Report};
 use crate::format::vendor::distance::Distance;
 use crate::format::vendor::integrity::Integrity;
 use crate::format::vendor::report::Script;
-use cw_app::{App, AuditMeta, Finished, Origin};
-use cw_base::Kind;
-use std::path::PathBuf;
 
 /// What the `status` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,8 +37,6 @@ pub enum Command {
         clones: Option<PathBuf>,
         /// Closed task ids supplied by the caller for debt reviews.
         closed_tasks: std::collections::BTreeSet<String>,
-        /// Optional destination for generated reports.
-        report: Option<PathBuf>,
     },
 }
 
@@ -48,7 +46,7 @@ impl Command {
     /// (STD-02 R27).
     pub(crate) fn audit(&self) -> Option<AuditMeta> {
         match self {
-            Self::Read { report, .. } => report.as_ref().map(|_| AuditMeta::new("status")),
+            Self::Read { .. } => None,
         }
     }
 }
@@ -157,7 +155,7 @@ pub struct Vendored {
     /// The declaration read at the same commit as the pins.
     pub adopt: Box<config::Adopt>,
     /// Declines and deviations that need review.
-    pub findings: Vec<crate::format::lint::Problem>,
+    pub findings: Vec<Problem>,
     /// Distance of the active principles, when the canon holds them.
     pub principles_distance: Option<&'static str>,
     /// Whether the vendored copy has a `canon.lock`; without one the pins
@@ -216,33 +214,6 @@ pub struct Adopter {
     pub reading: Reading,
 }
 
-/// Whether an upkeep pass is due (design §8.2).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Upkeep {
-    /// The normative changes between passes; `None` when no
-    /// `[canon.upkeep]` is declared.
-    pub every: Option<u32>,
-    /// The normative changes since the last pass; `None` when they cannot
-    /// be counted.
-    pub changes: Option<u32>,
-    /// The last commit that changed `UPKEEP.md`, the last pass.
-    pub since: Option<String>,
-    /// Why the changes cannot be counted: `shallow_clone`, a history that
-    /// stops at a graft.
-    pub unknown: Option<&'static str>,
-}
-
-impl Upkeep {
-    /// Whether a pass is due; `None` when none is configured or the
-    /// changes cannot be counted.
-    #[must_use]
-    pub fn due(&self) -> Option<bool> {
-        self.every
-            .zip(self.changes)
-            .map(|(every, changes)| changes >= every)
-    }
-}
-
 /// What a `status` command produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -258,8 +229,6 @@ pub enum Outcome {
         standards: Vec<Standard>,
         /// Each declared adopter, in declaration order.
         adopters: Vec<Adopter>,
-        /// Whether an upkeep pass is due.
-        upkeep: Upkeep,
         /// The canon's unresolved inbox items, or the store's error code
         /// when the inbox could not be read.
         inbox: Result<Unresolved, &'static str>,
@@ -285,12 +254,6 @@ pub enum Error {
     /// A repository could not be read.
     #[error(transparent)]
     Git(#[from] crate::git::Error),
-    /// The report destination is inside a standard.
-    #[error("{}: report destination is inside a standard directory", .0.display())]
-    ReportInsideStandard(PathBuf),
-    /// The report destination could not be written.
-    #[error(transparent)]
-    Worktree(#[from] crate::worktree::Error),
 }
 
 impl Error {
@@ -301,8 +264,6 @@ impl Error {
             Self::NoCanon { .. } => "canon_not_found",
             Self::Refused(refusal, _) => refusal.code(),
             Self::Git(err) => err.code(),
-            Self::ReportInsideStandard(_) => "report_inside_standard",
-            Self::Worktree(err) => err.code(),
         }
     }
 
@@ -313,8 +274,6 @@ impl Error {
             Self::NoCanon { .. } => Kind::NotFound,
             Self::Refused(..) => Kind::Refused,
             Self::Git(err) => err.kind(),
-            Self::ReportInsideStandard(_) => Kind::Refused,
-            Self::Worktree(err) => err.kind(),
         }
     }
 }
@@ -325,11 +284,8 @@ impl Error {
 impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         match err {
-            Error::NoCanon { .. } | Error::Refused(..) | Error::ReportInsideStandard(_) => {
-                Self::new(err.kind(), err.code(), err)
-            }
+            Error::NoCanon { .. } | Error::Refused(..) => Self::new(err.kind(), err.code(), err),
             Error::Git(read) => read.into(),
-            Error::Worktree(err) => err.into(),
         }
     }
 }
@@ -356,15 +312,7 @@ impl App for StatusApp {
                 rev,
                 clones,
                 closed_tasks,
-                report,
-            } => read::read(
-                ctx,
-                dir,
-                rev.as_deref(),
-                clones.as_deref(),
-                closed_tasks,
-                report.as_deref(),
-            ),
+            } => read::read(ctx, dir, rev.as_deref(), clones.as_deref(), closed_tasks),
         }
     }
 
@@ -373,8 +321,8 @@ impl App for StatusApp {
     }
 }
 
-/// Run one `status` command through the kit's chokepoint, for the client
-/// `origin`. Report writes are audited.
+/// Run one read-only `status` command through the kit's chokepoint, for the
+/// client `origin`.
 pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
     cw_app::exec::<StatusApp>(runtime, origin, command)
 }

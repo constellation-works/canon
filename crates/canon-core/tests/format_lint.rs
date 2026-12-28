@@ -152,7 +152,7 @@ fn an_adopter_declaration_alone_lints_clean_and_beside_a_canon_in_one_report() {
 fn a_config_problem_is_config_invalid() {
     let (config, tree) = example();
     for broken in [
-        config.replace("[canon.upkeep]", "[canon.upkeeps]"),
+        config.replace("[canon.budget]", "[canon.budgets]"),
         config.replace("name = \"example\"", "name = \"Example Canon\""),
         config.replace("name = \"example\"\n", ""),
         "not = [toml".to_owned(),
@@ -550,6 +550,32 @@ fn tags_that_are_not_a_list_are_frontmatter_invalid() {
     }
 }
 
+/// STD-01 R35: a key Canon removed stays accepted for one release, whatever
+/// it holds, and is reported by name.
+#[test]
+fn a_key_canon_no_longer_uses_is_accepted_and_named() {
+    let (config, mut tree) = example();
+    edit(
+        &mut tree,
+        &format!("{STD02}/rules.toml"),
+        "[R1]",
+        "[R1]\nkept = { date = \"2026-02-15\", reason = \"still argued\" }",
+    );
+    let config = format!("{config}\n[canon.upkeep]\nevery = 10\n");
+    assert_eq!(error_codes(&config, &tree), Vec::<&str>::new());
+    let named: Vec<(String, String)> = lint::canon(&config, &tree)
+        .problems
+        .into_iter()
+        .filter(|problem| problem.code == "key_retired")
+        .map(|problem| (problem.standard, problem.message))
+        .collect();
+    assert_eq!(named.len(), 2, "{named:?}");
+    assert_eq!(named[0].0, "canon");
+    assert!(named[0].1.contains("[canon.upkeep]"), "{named:?}");
+    assert_eq!(named[1].0, "STD-02");
+    assert!(named[1].1.contains("`kept` on R1"), "{named:?}");
+}
+
 #[test]
 fn a_signed_rule_number_is_not_a_rule_number() {
     let (config, mut tree) = example();
@@ -796,6 +822,9 @@ fn any_other_name_under_checks_is_refused() {
         "checks/spare.py.txt",
         "checks/.py",
         "checks/.sh",
+        "checks/.hidden.sh",
+        "checks/..sh",
+        "checks/.hidden.py",
         "checks/spare",
         "checks/nested/spare.py",
     ] {
@@ -813,4 +842,22 @@ fn any_other_name_under_checks_is_refused() {
         error_codes(&config, &tree).contains(&"index_invalid"),
         "a rule naming checks/todo-item.rb is not refused"
     );
+}
+
+#[test]
+fn a_portable_rule_cannot_name_a_leading_dot_script() {
+    let (config, tree) = python_example();
+    for script in ["checks/.hidden.sh", "checks/..sh", "checks/.hidden.py"] {
+        let mut named = tree.clone();
+        edit(
+            &mut named,
+            &format!("{STD02}/rules.toml"),
+            "checks/todo-item.py",
+            script,
+        );
+        assert!(
+            error_codes(&config, &named).contains(&"index_invalid"),
+            "{script} was accepted as a portable rule script"
+        );
+    }
 }

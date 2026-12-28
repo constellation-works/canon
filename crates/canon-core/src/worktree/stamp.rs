@@ -1,10 +1,11 @@
 //! A stamp of paths in a working tree: each entry's kind, size and change
 //! identity, read without its bytes, so two stamps differ after any write.
 
-use super::error::classify;
-use super::{Error, Worktree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+
+use super::error::classify;
+use super::{Error, Worktree, is_skipped, metadata_if_present};
 
 /// What every entry at and beneath some paths was when stamped: its kind,
 /// its size and, on Unix, its device, inode and change time. Every write
@@ -132,30 +133,26 @@ impl Worktree {
     pub(crate) fn stamp(&self, paths: &[&str]) -> Result<Stamp, Error> {
         let mut stamp = Stamp::default();
         for path in paths {
-            let full = self.located(path)?;
-            let meta = match std::fs::symlink_metadata(&full) {
-                Ok(meta) => meta,
-                Err(source)
-                    if matches!(
-                        source.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    ) =>
-                {
-                    stamp.absent.insert((*path).to_owned());
-                    continue;
-                }
-                Err(source) => return Err(classify(path, source)),
-            };
-            let directory = meta.is_dir();
-            stamp.entries.insert((*path).to_owned(), Mark::of(&meta));
-            if directory {
-                stamp
-                    .directories
-                    .insert((*path).to_owned(), DirectoryMark::of(&meta));
-                beneath(path, full, &mut stamp)?;
-            }
+            self.mark(path, &mut stamp, true)?;
         }
         super::probe::after_stamp(&self.root, paths);
+        Ok(stamp)
+    }
+
+    /// A stamp of the entry at `path` alone: a directory there is marked but
+    /// not read, so one whose contents cannot be listed stamps without error.
+    /// Its own kind and change identity compare as in [`Self::stamp`], but a
+    /// change beneath it is not seen, so a caller uses this only for an entry
+    /// it refuses to read as a directory.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `path` leaves the root, crosses a link on the way, or
+    /// its own entry cannot be read.
+    pub(crate) fn stamp_entry(&self, path: &str) -> Result<Stamp, Error> {
+        let mut stamp = Stamp::default();
+        self.mark(path, &mut stamp, false)?;
+        super::probe::after_stamp(&self.root, &[path]);
         Ok(stamp)
     }
 
@@ -204,6 +201,27 @@ impl Worktree {
             Err(err) => Err(err),
         }
     }
+
+    /// Record the entry at `path` in `stamp`, and with `descend` every entry
+    /// beneath it when it is a directory.
+    fn mark(&self, path: &str, stamp: &mut Stamp, descend: bool) -> Result<(), Error> {
+        let full = self.located(path)?;
+        let Some(meta) = metadata_if_present(path, &full)? else {
+            stamp.absent.insert(path.to_owned());
+            return Ok(());
+        };
+        let directory = meta.is_dir();
+        stamp.entries.insert(path.to_owned(), Mark::of(&meta));
+        if directory {
+            stamp
+                .directories
+                .insert(path.to_owned(), DirectoryMark::of(&meta));
+            if descend {
+                beneath(path, full, stamp)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Current state of a stamped path in the worktree.
@@ -221,17 +239,9 @@ fn entry_state(worktree: &Worktree, path: &str) -> Result<EntryState, Error> {
         Err(Error::Link { .. } | Error::NotRegular { .. }) => return Ok(EntryState::Changed),
         Err(err) => return Err(err),
     };
-    match std::fs::symlink_metadata(&full) {
-        Ok(meta) => Ok(EntryState::Present(meta)),
-        Err(source)
-            if matches!(
-                source.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Ok(EntryState::Absent)
-        }
-        Err(source) => Err(classify(path, source)),
+    match metadata_if_present(path, &full)? {
+        Some(meta) => Ok(EntryState::Present(meta)),
+        None => Ok(EntryState::Absent),
     }
 }
 
@@ -253,7 +263,7 @@ fn beneath(path: &str, full: PathBuf, stamp: &mut Stamp) -> Result<(), Error> {
             })?;
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.eq_ignore_ascii_case(".git") || name == ".DS_Store" {
+            if is_skipped(&name) {
                 continue;
             }
             let child = format!("{shown}/{name}");

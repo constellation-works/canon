@@ -1,0 +1,5 @@
+STANDARD  VERSION  TITLE         STATUS  DECLARED
+STD-01    3        Topic STD-01  active  yes
+STD-02    1        Topic STD-02  active  yes
+STD-05    2        Topic STD-05  active  no
+STD-09    1        Topic STD-09  draft   no

@@ -24,6 +24,7 @@ mod support;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
 use support::Fixture;
 
 /// The plugin tree the binary embeds.
@@ -190,6 +191,56 @@ fn a_provider_failure_after_handling_files_is_named_in_table_output() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn removal_orders_reports_after_failed_codex_recovery() {
+    for format in ["json", "table"] {
+        let fx = Fixture::new();
+        home(&fx, ".claude");
+        home(&fx, ".codex");
+        assert_eq!(setup(&fx, &["--provider", "claude"]).0, Some(0));
+        let locked = fx.home().join(".agents/skills/canon/references");
+        std::fs::create_dir_all(&locked).unwrap();
+        set_mode(&fx.home().join(".agents"), 0o755);
+        set_mode(locked.parent().unwrap().parent().unwrap(), 0o755);
+        set_mode(locked.parent().unwrap(), 0o755);
+        set_mode(&locked, 0o555);
+        let (code, error) = setup(&fx, &["--provider", "codex"]);
+        assert_ne!(code, Some(0), "{error}");
+        let out = fx.run(&["setup", "--remove", "--format", format]);
+        assert!(out.status.success(), "{}", support::text(&out.stderr));
+        let text = support::text(&out.stdout);
+        if format == "json" {
+            let payload: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(payload["providers"][0]["provider"], "claude");
+            assert_eq!(payload["providers"][0]["state"], "removed");
+            assert_eq!(payload["providers"][1]["provider"], "codex");
+            assert_eq!(payload["providers"][1]["state"], "skipped");
+            assert!(
+                payload["providers"][1]["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Permission denied")
+            );
+        } else {
+            let claude = text
+                .lines()
+                .position(|line| line.contains("claude") && line.contains("removed"))
+                .unwrap();
+            let codex = text
+                .lines()
+                .position(|line| {
+                    line.contains("codex")
+                        && line.contains("skipped")
+                        && line.contains("Permission denied")
+                })
+                .unwrap();
+            assert!(claude < codex, "{text}");
+        }
+        set_mode(&locked, 0o755);
+    }
+}
+
 #[test]
 fn a_rerun_keeps_what_ships_and_preserves_an_edit_and_remove_leaves_it() {
     let fx = Fixture::new();
@@ -235,6 +286,9 @@ fn a_file_setup_did_not_write_is_preserved() {
         statuses(&payload, "claude")["skills/canon/SKILL.md"],
         "preserved"
     );
+    let (code, removed) = setup(&fx, &["--remove"]);
+    assert_eq!(code, Some(0), "{removed}");
+    assert!(!statuses(&removed, "claude").contains_key("skills/canon/SKILL.md"));
     assert_eq!(
         std::fs::read_to_string(&theirs).unwrap(),
         "someone else's\n"
@@ -393,4 +447,197 @@ fn directories_setup_creates_stay_closed_under_a_group_writable_umask() {
         .collect();
     assert_eq!(states, vec!["removed"; 3], "{payload}");
     assert!(!fx.home().join(".agents/skills/canon").exists());
+}
+
+#[test]
+fn held_setup_lock_refuses_install_and_remove_without_changing_files() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    assert_eq!(setup(&fx, &[]).0, Some(0));
+    std::fs::remove_file(claude.join("skills/canon/SKILL.md")).unwrap();
+    let before = files(&claude);
+    let lock = std::fs::File::open(fx.root().join("setup.lock")).unwrap();
+    lock.try_lock().unwrap();
+    for args in [&[][..], &["--remove"][..]] {
+        let (code, error) = setup(&fx, args);
+        assert_ne!(code, Some(0));
+        assert_eq!(error["code"], "concurrent_edit");
+        assert_eq!(files(&claude), before);
+    }
+    // Unrelated store work proceeds while setup.lock is held.
+    let filed = fx.ok(&[
+        "gap",
+        "--canon",
+        "house",
+        "--rule",
+        "STD-02@1 §R1",
+        "--text",
+        "setup lock does not block store writes",
+        "--json",
+    ]);
+    let item: Value = serde_json::from_slice(&filed.stdout).unwrap();
+    let listed = fx.ok(&["inbox", "list", "--canon", "house", "--json"]);
+    let list: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list["items"][0]["id"], item["id"], "{list}");
+    drop(lock);
+    assert_eq!(setup(&fx, &[]).0, Some(0));
+    assert!(claude.join("skills/canon/SKILL.md").is_file());
+    assert_eq!(setup(&fx, &["--remove"]).0, Some(0));
+    assert!(files(&claude).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_recorded_file_replaced_by_a_symlink_is_preserved_and_other_files_are_removed() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    assert_eq!(setup(&fx, &["--provider", "claude"]).0, Some(0));
+    let elsewhere = fx.home().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let target = elsewhere.join("mine.md");
+    std::fs::write(&target, "mine\n").unwrap();
+    let skill_md = claude.join("skills/canon/SKILL.md");
+    std::fs::remove_file(&skill_md).unwrap();
+    std::os::unix::fs::symlink(&target, &skill_md).unwrap();
+
+    let (code, removed) = setup(&fx, &["--provider", "claude", "--remove"]);
+    assert_eq!(code, Some(0), "{removed}");
+    let status = statuses(&removed, "claude");
+    assert_eq!(status["skills/canon/SKILL.md"], "preserved");
+    assert_eq!(status["skills/canon/references/amend.md"], "removed");
+    assert_eq!(status["skills/canon/evals/cases.md"], "removed");
+    assert!(skill_md.is_symlink());
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "mine\n");
+    assert!(!claude.join("skills/canon/references").exists());
+    assert!(!claude.join("skills/canon/evals").exists());
+
+    let (again_code, twice) = setup(&fx, &["--provider", "claude", "--remove"]);
+    assert_eq!(again_code, Some(0), "{twice}");
+    let again_status = statuses(&twice, "claude");
+    assert_eq!(again_status.len(), 1, "{twice}");
+    assert_eq!(again_status["skills/canon/SKILL.md"], "preserved");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_recorded_subtree_replaced_by_a_symlink_is_preserved_and_unrelated_files_are_removed() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    assert_eq!(setup(&fx, &["--provider", "claude"]).0, Some(0));
+    let elsewhere = fx.home().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let target_file = elsewhere.join("amend.md");
+    std::fs::write(&target_file, "elsewhere amend\n").unwrap();
+    let references = claude.join("skills/canon/references");
+    std::fs::remove_dir_all(&references).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &references).unwrap();
+
+    let (code, removed) = setup(&fx, &["--provider", "claude", "--remove"]);
+    assert_eq!(code, Some(0), "{removed}");
+    let status = statuses(&removed, "claude");
+    assert_eq!(status["skills/canon/references/amend.md"], "preserved");
+    assert_eq!(status["skills/canon/SKILL.md"], "removed");
+    assert_eq!(status["skills/canon/evals/cases.md"], "removed");
+    assert!(references.is_symlink());
+    assert_eq!(
+        std::fs::read_to_string(&target_file).unwrap(),
+        "elsewhere amend\n"
+    );
+    assert!(!claude.join("skills/canon/SKILL.md").exists());
+    assert!(!claude.join("skills/canon/evals").exists());
+
+    let (again_code, twice) = setup(&fx, &["--provider", "claude", "--remove"]);
+    assert_eq!(again_code, Some(0), "{twice}");
+    assert_eq!(
+        statuses(&twice, "claude")["skills/canon/references/amend.md"],
+        "preserved"
+    );
+}
+
+#[test]
+fn remove_prunes_empty_subdirectories_when_owned_files_are_already_absent() {
+    for with_unowned_inside in [false, true] {
+        let fx = Fixture::new();
+        let claude = home(&fx, ".claude");
+        assert_eq!(setup(&fx, &["--provider", "claude"]).0, Some(0));
+        let outside = claude.join("skills/outside.md");
+        std::fs::write(&outside, "outside\n").unwrap();
+        let skill_dir = claude.join("skills/canon");
+        let inside = skill_dir.join("notes.md");
+        if with_unowned_inside {
+            std::fs::write(&inside, "mine\n").unwrap();
+        }
+        for path in files(&skill_dir).keys() {
+            if path != "notes.md" {
+                std::fs::remove_file(skill_dir.join(path)).unwrap();
+            }
+        }
+        assert!(skill_dir.join("references").is_dir());
+
+        let (code, removed) = setup(&fx, &["--provider", "claude", "--remove"]);
+        assert_eq!(code, Some(0), "{removed}");
+        assert_eq!(
+            statuses(&removed, "claude")["skills/canon/SKILL.md"],
+            "absent"
+        );
+        assert!(!skill_dir.join("references").exists());
+        assert!(!skill_dir.join("evals").exists());
+        if with_unowned_inside {
+            assert!(skill_dir.is_dir());
+            assert_eq!(std::fs::read_to_string(&inside).unwrap(), "mine\n");
+        } else {
+            assert!(!skill_dir.exists());
+        }
+        assert!(claude.join("skills").is_dir());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside\n");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn historical_claude_removal_refuses_writable_skills_dir() {
+    use support::CommandDeadline as _;
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    let active = home(&fx, "active-claude");
+    assert_eq!(setup(&fx, &["--provider", "claude"]).0, Some(0));
+    set_mode(&claude.join("skills"), 0o777);
+    let out = fx
+        .cmd(&["setup", "--remove", "--json"])
+        .env("CLAUDE_CONFIG_DIR", &active)
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", support::text(&out.stdout));
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "setup_conflict");
+    assert!(claude.join("skills/canon/SKILL.md").is_file());
+    set_mode(&claude.join("skills"), 0o755);
+    assert_eq!(setup(&fx, &["--remove"]).0, Some(0));
+    assert!(!claude.join("skills/canon").exists());
+}
+
+/// A link above the guarded directories is followed only when the superuser
+/// owns it (the fixture itself sits under macOS's `/var`); one the user owns
+/// could be repointed, so setup refuses it and writes nothing.
+#[cfg(unix)]
+#[test]
+fn a_link_the_user_owns_above_the_config_dir_is_refused() {
+    use support::CommandDeadline as _;
+    let fx = Fixture::new();
+    let real = home(&fx, "real");
+    let claude = real.join("claude");
+    std::fs::create_dir_all(&claude).unwrap();
+    set_mode(&claude, 0o755);
+    let link = fx.home().join("linked");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let out = fx
+        .cmd(&["setup", "--provider", "claude", "--json"])
+        .env("CLAUDE_CONFIG_DIR", link.join("claude"))
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", support::text(&out.stdout));
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "setup_conflict", "{error}");
+    assert!(!claude.join("skills").exists());
 }

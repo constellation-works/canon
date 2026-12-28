@@ -2,12 +2,12 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-11
+updated_date: 2026-12-27
 status: Accepted
 feature: 0-canon
 type: design
 doc_role: decisions
-summary: "Decisions for canon: the tool ships a mechanism and questions, never a rulebook."
+summary: "Decisions for canon: the tool ships a mechanism, never a rulebook."
 ---
 
 # Decisions: canon
@@ -20,7 +20,8 @@ The five choices made at approval are in
 ## The tool ships a mechanism and questions, never a rulebook
 
 **Recorded:** 2026-11-29 · no task yet · the owner asked for the tool on this condition and
-approved the design the same day
+approved the design the same day · amended 2026-12-27: the question lists are gone
+([Upkeep, health and foresight are removed](#upkeep-health-and-foresight-are-removed))
 
 ### Context
 
@@ -36,15 +37,12 @@ the owner. A public tool could carry them as its defaults.
 ### Decision
 
 The tool carries no rule and proposes none. A new canon starts empty. The constellation canon
-is one owner's canon, published as an example of the format in use. What the tool does carry
-between owners is the foresight question lists
-([2_design.md §9](2_design.md#9-foresight-questions)): each asks what the owner has decided
-about a failure nobody can afford, and never states the answer. A rule copied from another
+is one owner's canon, published as an example of the format in use. A rule copied from another
 canon is allowed, and is marked `seeded` until local use replaces that origin.
 
 This governs later choices the design has not met: a request for default rules, starter
-standards, rule packs or a shared registry is answered by a question list or by `seeded`
-copying, never by rules inside the tool.
+standards, rule packs or a shared registry is answered by `seeded` copying, never by rules
+inside the tool.
 
 ### Consequences
 
@@ -54,8 +52,6 @@ copying, never by rules inside the tool.
   the first day, each from someone else's incident, which is the practice the system was built
   to avoid, and nothing would say when one stops applying.
 - Cost: a new user starts with an empty canon and gets value only after writing rules.
-- Cost: the question lists need writing and upkeep, and a poor question is skipped as easily
-  as a poor rule.
 
 ## A repository's files are read and written in the core
 
@@ -134,6 +130,9 @@ that append fails (`audit_start_failed`); the line's actor field is `self_report
 - Cost: every pin move brings every kit change at once; the PR that moves it lists them.
 
 ## The migration lints its result before it writes, and reads the changelog by clause
+
+`canon migrate` was removed on 2026-12-19, every known canon being migrated; this
+entry records how it behaved.
 
 Design §14 step 1 says what `migrate` reads from each kind of prose. Running it over the
 constellation canon showed three places where the text could be read more than one way.
@@ -251,13 +250,14 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
 
 ### Decision
 
-- One tool per leaf command, and `upkeep`, which runs on its own as well as through `keep`
-  and `close`. `canon mcp` is not a tool.
+- One tool per leaf command. `canon mcp` is not a tool.
 - `canon setup` is not a tool either. It writes the skill a harness loads into that
   harness's own user-scope directories, outside any working tree, so through MCP an agent
   would choose what its own harness loads: an escalation of its own configuration that
   STD-05 keeps away from an agent's input. The owner installs it from a shell. `NOT_TOOLS` in
   `tool_parity.rs` names it, so the exemption is tested, not just an absence.
+- `canon completions` is not a tool: it prints a completion script for the owner's shell,
+  which no MCP client runs. `NOT_TOOLS` names it too.
 - A tool's parameters are its command's arguments, with exceptions where a
   client must not reach past the tool's input:
   - `amend` and `inbox_draft` take the change itself as `change`, not `--input FILE`: a tool
@@ -267,9 +267,12 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
     and its entries would be filed as the owner's words.
   - `inbox_import` uses the server's local scribe. The CLI's `--scribe-source` selects
     the relay only when the operator supplies its spool root.
-- `check` and `audit` are annotated as ones that may write although they write nothing: each
-  runs the adopter's `check.sh`, which is code the client cannot see, so `readOnlyHint` would
-  promise more than canon can keep.
+- `check` is the only tool for the check command; there is no `audit` tool, since `canon audit`
+  became `canon check --by-rule`. It is annotated as one that may write although canon writes
+  nothing itself: it runs the adopter's `check.sh`, which is code the client cannot see, so
+  `readOnlyHint` would promise more than canon can keep. Its `by_rule` argument selects the
+  per-rule view, which runs the same script and refuses `to`, `canon` and `base` with it; its
+  `standard` argument narrows that view and is refused without `by_rule`.
 - No destructive, idempotent or open-world hint is set. The kit offers only the read-only
   one, and the kit is not changed for one tool (see "A repository's files are read and
   written in the core").
@@ -281,7 +284,7 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
 ### Consequences
 
 - A command added later needs its tool registration at once. Its parity cases are added
-  beside the others, or the coverage test fails. A planned command such as `health`
+  beside the others, or the coverage test fails. A planned command
   stays out of the registry until its command lands, with its cases joining then.
 - A new exception to the parameter rule is recorded here and in the test that derives the
   tool list.
@@ -363,11 +366,17 @@ The skill and the MCP entry ship as one plugin for three providers (section 11).
     marked trusted.
   - The receipt is the store's `setup` table, one row per file with its SHA-256, held under
     the `setup.lock` in the data directory: the store already keeps the data directory
-    owner-only, which a loose JSON file would not. Each provider's rows are written in one
-    transaction once its files are handled, so a provider that fails part way leaves the
-    others recorded, and its own rows say what it did write; it is reported skipped with
-    its error code, and the command fails only when every provider did. A store from
-    before the table reads as an empty receipt until the write adds the table.
+    owner-only, which a loose JSON file would not. Before changing files we commit one
+    checksummed decision per provider in `setup_pending` (schema step 3). It holds the
+    root and its Unix device and inode, prior rows, operation, version and install
+    bytes. Under the same lock a restart replays the original conditional file rules
+    before using the receipt, even across upgrades. A transaction publishes the rows
+    and clears the decision together. Pending providers have no visible receipt.
+    A missing or changed target, unsafe root, corrupt decision or failed replay keeps
+    the obligation pending. Other providers can finish. A failed provider is reported
+    skipped with its error code and the command fails only when every provider failed.
+    Step 2 receipts remain valid and earlier stores start with an empty receipt.
+    A legacy orphan differing from the shipped bytes supplies no ownership evidence.
   - A rerun writes a missing file, leaves one that holds what ships, replaces one that still
     holds what it wrote, and preserves anything else, as formation's `init` does; a file it
     no longer ships is removed when unedited. `--remove` undoes an install the same way and
@@ -380,10 +389,16 @@ The skill and the MCP entry ship as one plugin for three providers (section 11).
     pruned up to the plugin's own directory (`skills/canon`, `canon` under
     `~/.agents/skills`, `config/plugins/canon`), never a directory above it.
   - A provider is skipped when its home, its root or a directory between is a link, not a
-    directory, or writable by others; for Codex that covers `CODEX_HOME`, `HOME`,
-    `~/.agents` and `~/.agents/skills`, its root. `--remove` checks the same before it
-    deletes, and leaves the receipt of a root it skips; when it skips or fails every
-    provider it fails, as an install does. The directories setup creates are never
+    directory, or writable by others; for a Codex install that covers `CODEX_HOME`,
+    `HOME`, `~/.agents` and `~/.agents/skills`, its root. `--remove` checks the current
+    target's full chain only while the current target root still matches the recorded
+    root. For a historical root, it rebuilds the guard by provider: Claude checks the
+    root and `<root>/skills`; Codex checks `<home>`, `<home>/.agents` and
+    `<home>/.agents/skills` when the root has that form, otherwise only the root;
+    Antigravity checks the root, `<root>/config` and `<root>/config/plugins`. Fresh
+    removal and journal replay both use this same current-versus-historical check before
+    touching files. `--remove` leaves the receipt of a root it skips; when it skips or
+    fails every provider it fails, as an install does. The directories setup creates are never
     writable by group or other users, whatever the umask (`0755` at most), so a
     group-writable umask such as `002` never leaves a group- or other-writable
     directory. A store write that fails is that provider's failure,
@@ -395,9 +410,19 @@ The skill and the MCP entry ship as one plugin for three providers (section 11).
 - **Limits.**
   - That Antigravity loads a plugin directory written without `agy plugin install` is
     unverified, as formation records for its own.
-  - Receipt rows are keyed by the provider's directory as an absolute path, so moving
-    `HOME`, `CLAUDE_CONFIG_DIR` or `CODEX_HOME` orphans the old rows: they are kept, and
-    `--remove` still reaches them.
+  - Receipt rows are keyed by the provider's install root as an absolute path. When a
+    provider's effective root changes, its old rows are kept as historical rows and
+    `--remove` still reaches that recorded root. Claude's effective root is
+    `CLAUDE_CONFIG_DIR` when set and otherwise `$HOME/.claude`: changing `HOME` moves
+    the root only when no unchanged explicit `CLAUDE_CONFIG_DIR` fixes it, while
+    changing `CLAUDE_CONFIG_DIR` moves it only when the computed root string changes.
+    Setting `CLAUDE_CONFIG_DIR` to the literal `$HOME/.claude` value, or clearing an
+    override that equals `$HOME/.claude`, leaves the effective root — and the receipt
+    selection in `setup/flow.rs` — unchanged, so no rows become historical. Codex always installs under
+    `$HOME/.agents/skills`; `CODEX_HOME` names its provider home and affects the current
+    guard, but does not determine the receipt root, so changing `CODEX_HOME` alone leaves
+    rows in place while changing `HOME` orphans them. Antigravity uses `$HOME/.gemini`,
+    so changing `HOME` orphans its rows.
   - A plugin installed after setup leaves two copies of the skill; setup skips the provider
     from then on but does not remove its earlier files until `--remove`.
 
@@ -463,7 +488,8 @@ onto an item.
   for one to take.
 - `draft` is a protocol operation beside `resolve`, carrying `expect_state`: canon checks
   the change and the quote guard, and the command stores the drafted item. A backend's ids
-  are its own: an id is a decimal or a token of `[A-Za-z0-9._:-]{1,64}`, so a backend that
+  are its own: an id is a decimal or a token of `[A-Za-z0-9._:-]{1,64}` that does not start
+  with `-`, so a backend that
   keys items by its own records needs no mapping; the built-in store keeps issuing decimals.
   Digits are a number only in its one spelling (no leading zero, up to `i64::MAX`); other
   digits, such as `007`, are a token, so no backend id is refused for looking numeric. On
@@ -512,6 +538,12 @@ need a clone of the canon there, and the canon may be private.
   canon's `origin` remote-tracking refs, offline, as of the canon's last fetch. It does not ask
   the URL, so a commit pushed since the last fetch reads `false` until `canon fetch` moves the
   refs. Only the sync check above asks the URL.
+- Amended 2026-12-22: `canon sync --mirrors <dir>` asks no URL. It confirms the commit in the
+  URL's mirror under that directory, against the branches and tags the source had at the last
+  `canon fetch`. No mirror, or one that does not say when it was fetched, is
+  `canon_not_fetched`; a commit none reaches is `canon_commit_not_fetched`. It is for a caller
+  with no network, and the caller answers for the directory: whoever can write it can vouch for
+  any commit.
 - In a shallow clone a graft can cut off the ancestry that would reach the commit, so only
   a positive is proven there: when no branch or tag reaches it, `sync` refuses with
   `shallow_clone` instead of `canon_commit_unpublished`, and `status` reports `published`
@@ -521,7 +553,10 @@ need a clone of the canon there, and the canon may be private.
 
 ### Consequences
 
-- A sync needs read access to the canon's URL, even with `--canon <dir>`.
+- A sync needs read access to the canon's URL, even with `--canon <dir>`, unless `--mirrors`
+  names a fetched mirror of it.
+- With `--mirrors`, a commit the source has withdrawn passes until the next `canon fetch`. No
+  age limit applies; the answer gives the fetch's time instead.
 - A `check.sh` written before this change has no lock digest and does not check the lock
   until the next sync.
 
@@ -539,7 +574,7 @@ holds, and `status` stays a reading that changes nothing.
 ### Context
 
 STD-03@3 §R32 says git automation MUST fetch the relevant refs before judging freshness against
-a remote. `status` (and `upkeep` and `health`, which share `locate`) reads each adopter's clone
+a remote. `status` reads each adopter's clone
 `<clones>/<name>` at `origin/<branch>`, or `origin/HEAD` with no branch, and reports each pin
 `current` or `behind` from that commit. Nothing fetched, and nothing said so: a remote that had
 moved read as `current`.
@@ -560,8 +595,7 @@ moved read as `current`.
 - A fetch that found the ref already current writes no reflog entry, so `fetched` is when the ref
   last moved, not when the clone last asked: it can be older than the last fetch, never newer.
 - `status` adds to its notice, when any adopter was read, that adopters are as of their clones'
-  last fetch. `upkeep` and `health` report no per-adopter freshness and read the same clones the
-  same way.
+  last fetch.
 - The deviation is listed in `canon.toml` against `STD-03@3 §R32`, with this entry as its
   decision.
 - Rejected: fetching in each clone before the reading. Rejected: the mtime of `.git/FETCH_HEAD`,
@@ -582,7 +616,6 @@ moved read as `current`.
 
 **Code anchors:** `crates/canon-core/src/app/check/run.rs` (`check`),
 `crates/canon-core/src/app/sync/vendor.rs` (`vendor`, `generation`),
-`crates/canon-core/src/app/certify/write.rs` (`certify`, `unchanged`),
 `crates/canon-core/src/worktree/stamp.rs` (`Worktree::stamp`)
 
 ### Context
@@ -610,12 +643,6 @@ lock's job is to keep a check or a second sync from seeing half of a sync's writ
   stamps differ, or a writer holds the lock then, the run is refused with `concurrent_edit`
   (exit 1) and no payload, so no result describes two vendor generations. A sync that writes
   nothing leaves the stamp, and the check's result, as they were.
-- `certify` follows `sync`: it stamps `canon.toml`, the vendored directory, each named file
-  and the ledger, then reads them, loads the rule sets and runs `git ls-files` and one
-  `git hash-object` per file without the lock. It takes the exclusive lock only to compare the
-  stamps again and to write the ledger, which `replace_unchanged` or `create` still writes only
-  while it holds what was read; a changed stamp or a lock held then is refused with
-  `concurrent_edit`. It once held the lock across all of those reads.
 - Rejected: keeping the lock across `check.sh` with a recorded §R1 deviation. Rejected: a stamp
   of the files' bytes, which would read the vendored tree twice under the lock and miss a
   generation replaced and restored during one run.
@@ -685,8 +712,8 @@ test harness cannot reach it: a test of it has to run a nested `cargo build` of 
 **Recorded:** 2026-12-10 · a standards adoption run stopped without edits because the git in
 its sandbox could not authenticate to the canon's private HTTPS source, after a clean pilot
 
-**Code anchors:** `orbit-plugin/.orbit-plugin/lib/canon_orbit/tools/sync.py` (`preflight`,
-`staged_sync`, `hold`, `redact`), `orbit-plugin/.orbit-plugin/lib/canon_orbit/tools/drift.py`
+**Code anchors:** `plugin/.orbit-plugin/lib/canon_orbit/tools/sync.py` (`preflight`,
+`staged_sync`, `hold`, `redact`), `plugin/.orbit-plugin/lib/canon_orbit/tools/drift.py`
 (`reconcile`, `_hold`, `_current`, `render`)
 **Principles:** CP-1, CP-3 and CP-5 over CP-4: the credential stays with the owner,
 sandboxed work re-vendors through one path on proved readiness, at the price of a staged
@@ -720,6 +747,13 @@ failure showed only once a worker was running.
   and its goldens for what a staged sync already proves. Rejected: `git ls-remote` from the
   adapter, which would be a second fetch path beside canon's and could disagree with it.
   Rejected: passing a credential, a token or a local canon clone into agent work.
+- Amended 2026-12-22, approved by the owner: the backend has no network, so the publication check
+  could never reach a remote source, and every preflight for one was a hold. The owner's own
+  `canon fetch` now fills a mirror on the host, and `canon.sync` passes `--mirrors` with the
+  directory `canon_mirrors` names. The plugin gets one more read root for it, only the `canons`
+  directory, and still no network and no credential. A preflight says when the mirror was last
+  fetched. Rejected: `network` for the plugin, which would open every host to it. Rejected:
+  trusting the canon checkout's `origin` refs, which anyone who can write that checkout can set.
 
 ### Consequences
 
@@ -730,6 +764,8 @@ failure showed only once a worker was running.
   timed-out child (up to 5 seconds per signal wait and per stream join) run outside that
   deadline, so one call can take longer than 60 seconds. A call with nothing behind, or with a
   started sync task, runs no preflight.
+- A new canon commit can be synced on a host only after `canon fetch` runs there. That is a step
+  of publishing to the canon, not a routine.
 - Orbit's admission does not read the preflight. What keeps a held `canon.drift` task from
   starting is its `no-drain` hold, which automatic admission and drains skip; an explicit ship
   still starts it. Work filed by hand, not by `canon.drift`, is checked only if its operator runs
@@ -758,3 +794,297 @@ and constellation commit `71850df38581443ee4d6a7a92581a7543e559f4d` together.
 The alternative was to keep the default UI profile and adopt STD-07 now.
 
 **Cost:** A future screen requires a fresh profile and STD-07 review before it ships.
+
+## Scribe import and legacy citations
+
+**Recorded:** 2026-12-13
+**Code anchors:** `crates/canon-core/src/app/inbox/import.rs::import`,
+`crates/canon-core/src/app/inbox/scribe.rs::correction`,
+`crates/canon-core/src/app/inbox/relay.rs::Relay`,
+`crates/canon-core/src/app/migrate/rule.rs::origin` and `records` (removed with `canon migrate`; see git history)
+**Principles:** CP-1 takes precedence over CP-7 while existing pickups and evidence depend on these formats.
+
+### Context
+
+[Inbox import](2_design.md#122-scribe) has two effects. Canon files the owner's words,
+then acknowledges the entry directly or queues a relay note. A process can stop between
+them. The next run needs the same `scribe:<id>` to find the filed item and retry only the
+pickup. A one-way JSON feed would leave that second step to the operator. Separately,
+migration reads `scribe standard-N` in old reasons to recover the direction and its record
+id. Dropping that marker would change the provenance of existing rules.
+
+### Decision
+
+Take a waiver from STD-02@15 §R55 for the existing Scribe import contract and the legacy
+citation parser. Keep `--from scribe`, its CLI and MCP options and errors, the direct
+command and `SCRIBE_ROOT` forwarding, the relay spool format, and the mapping of active
+`standard` entries to corrections and pickups by `canon`. Migration only interprets text
+already in a reason. The waiver covers no new sources or other peer integrations.
+
+Moving this code into the CLI would still couple the repository to Scribe. The alternative
+is an external adapter that supplies stable source keys, owner quotes and cancellation
+state and accepts repeatable pickup requests. Retire the import waiver when that adapter
+can resume an interrupted import on both transports without changing stored keys or
+requiring a live Scribe process on a relay host.
+
+### Consequences
+
+- Existing callers keep the same command and can retry outstanding pickups after an upgrade.
+- Cost: canon maintainers must track changes to both the Scribe entry schema and the relay
+  protocol. An incompatible change can stall intake even when the inbox store is healthy.
+
+## Setup and amend take zero-wait single-flight gates outside store transactions
+
+**Recorded:** 2026-12-18 · closes FR-0372 from the STD-03@3 §R1 audit
+
+**Code anchors:** `crates/canon-store/src/store.rs` (`Store::try_hold`, `Hold`),
+`crates/canon-core/src/app/setup/flow.rs` (`LOCK`, `install`, `remove`, `recover`),
+`crates/canon-core/src/app/setup/recovery.rs` (`Decision::start`, `Decision::apply`, `recover`),
+`crates/canon-core/src/app/amend/canon.rs` (`open_for`, `lock_name`, `Canon`, `Canon::apply`, `Canon::write`),
+`crates/canon-core/src/app/amend/mod.rs` (`apply`, `lock_name`),
+`crates/canon-core/src/app/amend/draft.rs` (`Draft::open`),
+`crates/canon-core/src/app/inbox/write.rs` (`write`),
+`crates/canon-core/src/worktree/lock.rs` (`Worktree::lock_key`)
+
+**Principles:** CP-1 and CP-4 over CP-2: serialize overlapping mutations with zero-wait,
+subject-scoped advisory locks outside SQLite transactions so contending callers fail immediately
+without corrupting provider directories or canon trees and unrelated operations never stall.
+
+### Context
+
+STD-03@3 §R1 forbids holding a lock or open database transaction across slow work (a subprocess,
+network I/O, or a scan of a large directory), with one explicit exception: a lock whose only job
+is to serialize that work, such as a per-key single-flight gate that nothing else waits on. The
+kit audit recorded `FR-0372` against `setup` and `amend` because both take a data-directory lock
+via `Store::try_hold` and keep it across provider file I/O (`setup`) or Git reads and a
+working-tree scan (`amend`). Neither path measured those spans or claimed the §R1 single-flight
+exception in a decision.
+
+### Decision
+
+Claim and substantiate the STD-03@3 §R1 single-flight exception for the dedicated `setup` and
+`amend` gates. Keep both gates nonblocking (`Duration::ZERO`) and separate from general store
+transactions (`Store::write` / `store.db`).
+
+- **Mechanism (`Store::try_hold`, `crates/canon-store/src/store.rs:169–177`, `:245–247`).**
+  `Store::try_hold(name)` checks or creates `<root>` as `0700` and acquires the kit's OS advisory
+  lock (`cw_fs::Lock::acquire`) on `<root>/<name>.lock` with `Duration::ZERO`. On contention
+  (`cw_fs::Error::Locked`), `try_hold` returns `Ok(None)` after a single nonblocking `try_lock()`
+  attempt without sleeping or polling. `Hold` owns only `_lock: cw_fs::Lock`; it opens no SQLite
+  connection and holds no database transaction. Dropping `Hold` (or process exit) releases the OS
+  advisory lock; the lock file itself is never deleted.
+- **Setup gate (`<root>/setup.lock`).**
+  - **Key, holders and contenders:** `LOCK = "setup"` (`setup/flow.rs:14`), mapping to
+    `<root>/setup.lock`. The sole holders and contenders are `setup::flow::install`
+    (`flow.rs:83`) and `setup::flow::remove` (`flow.rs:167`), both sharing the single key because
+    both mutate the shared `setup` / `setup_pending` tables and user-scope provider trees
+    (`~/.claude`, `~/.agents/skills/canon`, `~/.gemini/config/plugins/canon`).
+  - **Zero-wait contention path:** Both `install` (`flow.rs:85`) and `remove` (`flow.rs:169`)
+    call `store.try_hold(LOCK)?.ok_or(Error::Busy)?` before `recover`, before
+    `store.read_before_write()?.setup().all()?`, and before inspecting or touching any provider
+    directory. `Error::Busy` translates to `Kind::Refused` with code `concurrent_edit`
+    (`setup/mod.rs:207`, `:217`) and writes nothing to provider files, `setup`, or
+    `setup_pending`.
+  - **Protected work, transaction split and release boundary:** `_hold` stays in scope across
+    `recover` (`flow.rs:87`, `:171`, `:228–266`), reading published receipts via
+    `Store::read_before_write` (`flow.rs:88`, `:172`), checking `Worktree::root_private`,
+    `guarded`, and `plugin_installed`, and running each provider's `Decision::install` /
+    `Decision::remove` and `decision.start` (`flow.rs:136–137`, `:197–198`;
+    `crates/canon-core/src/app/setup/recovery.rs:83–96`, `:164–203`). Fresh work in
+    `Decision::start` first validates the in-memory decision (`Decision::validate`,
+    `crates/canon-core/src/app/setup/recovery.rs:128–162`) and reads removal-aside paths with
+    read-only `Worktree::exists` calls (`ensure_asides_absent`, `recovery.rs:98–125`) before
+    recording the pending decision. It then
+    writes `tx.setup().decide(&pending)` in a brief `Store::write` (`IMMEDIATE`) transaction
+    (`:92–94`). `Decision::apply` checks provider root identity (`:171–174`), then performs
+    provider file changes with `install_files` / `remove_files` (`:175–197`) and publishes the
+    resulting receipt rows with
+    `tx.setup().replace(provider.name(), root, &rows)` in a second brief transaction
+    (`recovery.rs:198–202`; `crates/canon-store/src/repository/setup.rs:101–118`). A successful
+    fresh operation therefore uses two
+    transactions per provider, with neither transaction open during provider file changes.
+    On restart, `recovery::recover` (`crates/canon-core/src/app/setup/recovery.rs:215–262`)
+    validates the persisted decision's digest, round-trip, fields, target and guards
+    (`recovery.rs:220–254`; install guards `:229–247`, remove guards `:248–253`),
+    then calls `decision.apply` directly (`recovery.rs:260`) without
+    another `decide`. `Decision::apply` checks the provider root
+    before changing files and, on success, publishes the receipt rows and clears the pending
+    decision together through `replace` in one transaction
+    (`recovery.rs:171–202`; `crates/canon-store/src/repository/setup.rs:101–118`).
+    Thus a successful replay uses one publication transaction; recovery validation and root
+    identity failures stop before provider changes, and no SQLite transaction or `store.db` lock
+    is open across provider file changes. `_hold` drops when `install` or
+    `remove` returns (on success or any error) or unwinds.
+- **Amend gate (`<root>/amend-<16-hex>.lock`).**
+  - **Key, holders and contenders:** `amend::canon::lock_name` (`amend/canon.rs:461–463`,
+    re-exported as `amend::lock_name` at `amend/mod.rs:356–358`) formats
+    `amend-<worktree.lock_key()>`, where `Worktree::lock_key` (`worktree/lock.rs:41–51`)
+    canonicalizes the canon root (`self.resolved()?`) and computes a 16-hex-digit 64-bit FNV-1a
+    hash of its bytes (`<root>/amend-<16-hex>.lock`). Every spelling or symlink of one canon root
+    maps to the same lock, while distinct canon roots map to independent lock keys. All holders
+    and contenders are the callers of `canon::open_for` in `amend/canon.rs`:
+    1. `amend::apply` (`amend/mod.rs:301`: `create`, `seed`, `edit`, `own::principle`, and
+       format 2 flows via `Draft::open` at `amend/draft.rs:46`);
+    2. `inbox::write` (`canon amend --item`, `app/inbox/write.rs:47`, which reads the drafted
+       item first and releases its snapshot before calling `amend::apply`).
+  - **Stale index repair:** An `editorial` `canon amend` on a format 2 standard regenerates its
+    stale `INDEX.md` and takes this gate through `amend::apply` (holder 1). The separate
+    `canon reindex` command, also a holder of this gate, has been removed.
+  - **Zero-wait contention path:** After checking `canon.toml` exists (`open_for`,
+    `canon.rs:372–374`), `open_for` calls `store.try_hold(&lock)` (`canon.rs:379`). `None`
+    immediately returns `Error::Refused { code: "concurrent_edit", .. }` (`Kind::Busy` at
+    `amend/mod.rs:233`) before re-reading `canon.toml`, running Git, scanning the canon tree, or
+    writing any file.
+  - **Protected work, transaction boundary and release boundary:** `hold` is stored in
+    `Canon._hold` (`canon.rs:61`) and protects re-reading `canon.toml` (`:387`), checking
+    `expected` (`:415–422`), reading `HEAD` and its tree via `Repository::commit("HEAD")` and
+    `repository.tree` (`:425–441`), scanning the canon working tree via `worktree.tree(&path)`
+    (`:442–446`), caller reads (`seed::source`, `renumber::citing`), lint, and the guarded working-tree writes and rollback
+    (`Canon::apply` at `:124`, `Canon::write` at `:186`, `write_guarded` at `:221`,
+    `Canon::rollback` at `:257`). None of these callers opens a `Store`
+    write transaction while holding `Canon._hold`. `_hold` drops on any early `Err` inside
+    `open_for`, or when the owning `Canon` (or `Draft`, `draft.rs:27`) drops at the end
+    of the flow.
+- **Why unrelated operations never wait on these gates.**
+  1. Contenders on the same key pass `Duration::ZERO` and fail immediately with `concurrent_edit`
+     rather than blocking.
+  2. Each gate uses a dedicated advisory lock file (`setup.lock` or per-canon `amend-<key>.lock`)
+     that no other operation ever acquires: `amend` on another canon directory resolves a
+     different FNV-1a key; `store.db` operations (`Store::read`, `Store::read_before_write`,
+     `Store::write` for `inbox` / `gap` / receipts) use SQLite's own locking on `<root>/store.db`;
+     the kit's `audit.jsonl` uses `cw_app`'s log lock; and `adopt`, `sync`, `check` and
+     `baseline` use `Worktree::hold_root` / `hold_root_shared` on the target repository directory
+     inode. Unrelated commands never inspect or wait on `setup.lock` or `amend-<key>.lock`.
+- **Rejected alternative:** Splitting `setup` or `amend` into lock-free pre-reads plus a final
+  stamp-and-write critical section (like `check` / `sync` in
+  [Check and sync hold the worktree lock only around reads and writes, never slow work](#check-and-sync-hold-the-worktree-lock-only-around-reads-and-writes-never-slow-work)),
+  or replacing `Duration::ZERO` with a blocking wait. Rejecting early on a single-flight gate
+  prevents wasted provider staging/recovery or canon Git/lint work that a concurrent writer
+  would invalidate, and keeps contention fail-fast (`concurrent_edit`) rather than stalling
+  callers.
+
+### Consequences
+
+- `setup` (`install` and `remove`) and `amend` (plus `amend --item`) satisfy STD-03@3 §R1 under its single-flight exception without
+  blocking unrelated store or canon operations; `FR-0372` is closed.
+- Cost: a concurrent `canon setup` against another `canon setup` (even targeting a different
+  provider, since both share `<root>/setup.lock`) or a concurrent `amend`
+  against the same resolved canon root fails immediately with
+  `concurrent_edit` until the active run completes, and must be retried. Any future caller that
+  uses `Store::try_hold` must keep `Duration::ZERO`, separate from `store.db` transactions, and
+  name its lock key and holders here.
+
+## Pruning an old diagnostic trusts its private name
+
+**Recorded:** 2026-12
+**Code anchors:** `crates/canon-store/src/prune.rs::remove_recorded`; `canon.toml` `[[adopt.deviation]]`
+
+### Context
+
+After each save, `canon` deletes recorded diagnostics past the 20 newest. It
+renames each one to `<name>.log.pruning`, checks its digest there and deletes
+that name. STD-03@3 §R29 requires proof of ownership of the very object being
+deleted. The digest gives that proof for the file `canon` moved, but both the
+rename and the delete go by name. A file that another program puts at the
+private name before the rename is replaced, and one put there after the check
+is deleted.
+
+### Decision
+
+Deviation from STD-03@3 §R29 for that private name only: `canon` treats
+`<name>.log.pruning` as its own while it removes a diagnostic, and
+[the inbox reference](../../reference/inbox.md#backend-and-scribe-diagnostics)
+says what can be lost.
+
+- Only a program that writes to canon's own temporary file name, during one
+  removal, can trigger it. An edit to the diagnostic under its ordinary name
+  is still kept.
+- What can be lost is a file in the diagnostics directory, which holds copies
+  of old command output.
+
+**Rejected alternative:** moving the file into a new private directory and
+comparing file identity before each delete
+([closed pull request 645](https://github.com/constellation-works/canon/pull/645)).
+It was larger than the problem, and because no system call deletes by
+descriptor it still left a smaller gap of the same kind.
+
+### Consequences
+
+- Cost: such a file can be lost without a report.
+- This holds only because old diagnostics can be lost without harm. If this
+  removal ever guards something that cannot be, the deviation ends and the
+  private name must be protected as well.
+
+## The shape of canon's units predates the unit rules
+
+**Recorded:** 2026-12-23 · STD-02@21, which adds R58 to R61. It binds new and restructured units
+and asks a repository that adopts it to record where it stands until then.
+
+**Code anchors:** `crates/canon-core/src/app/`; `crates/canon-core/src/format/`;
+`scripts/check-dependency-direction.sh`
+
+### Context
+
+canon's core was laid out before these rules. An app keeps its submodules private, and its
+`mod.rs` re-exports what another app needs. The gate enforces that. The format module holds many
+small public functions, most of them pure readers and writers of one text format.
+
+### Decision
+
+Keep the layout, and take waivers for the units as they are:
+
+- **STD-02@21 §R58, not met.** Parents forward functions of their private children, such as
+  `app/status`, `app/sync`, `app/lint` and `format/vendor`. `app/amend/text` uses `pub(in …)`.
+- **STD-02@21 §R59, partly met.** The rule allows a pure decision, an app's one entry point and a
+  utility leaf as free functions. Some functions shared between apps are none of these, such as
+  `locate` in `app/sync` and `app/status`.
+
+**STD-02@21 §R60** has no waiver. Apps are application units, which it leaves out, and a search
+of the fields of the other units found none that keeps the runtime's state or context.
+**STD-02@21 §R61** has no waiver either: each `app/` and `format/` subdomain declares its allowed
+direct sibling imports in [docs/architecture/canon-core.md](../../architecture/canon-core.md), and
+`scripts/check-dependency-direction.sh` enforces them.
+
+Rejected: restructuring now, which the standard does not ask for and which would move most of the
+core for no change in behaviour.
+
+### Consequences
+
+- A new unit, and any unit being restructured, follows R58 to R61. A reviewer holds it to them.
+- A waiver ends for a unit when that unit is restructured.
+
+## Upkeep, health and foresight are removed
+
+**Recorded:** 2026-12-27 · an approved trim of what canon carries; canon is in maintenance mode
+
+**Code anchors:** `crates/canon-core/src/format/config.rs`; `crates/canon-core/src/format/index.rs`
+
+### Context
+
+`canon upkeep` computed candidates for retiring rules, `canon health` measured the canon, and
+`canon foresight` listed questions an owner answers in `foresight.toml`. They brought two format
+keys, two files, four lint codes and five MCP tools. No canon the tool knows of holds an answer,
+a kept rule or a closed pass.
+
+### Decision
+
+- The three commands, their MCP tools, the `foresight_*` lint codes and the upkeep reading of
+  `canon status` are removed. Nothing replaces them.
+- The `[canon.upkeep]` table and the `kept` key of `rules.toml` have no use any more. 0.2.0 accepts
+  and ignores them, and `lint`, `status`, `amend` and `sync` name each on stderr (`key_retired`);
+  the release after it refuses them (STD-01 §R35). `sync` reads an older canon commit that holds
+  one, which nobody can edit. An `amend` that rewrites a `rules.toml` leaves `kept` out.
+- `resolve` and `check` read a vendored `rules.toml` that holds `kept` and say nothing: only the
+  canon's owner can remove it, and the four commands above tell them.
+- `canon status --report`, removed in the same release, is accepted and ignored the same way.
+- A leftover `foresight.toml` or `UPKEEP.md` is the owner's own file, like any other at the
+  canon's root.
+- `foresight` stays an origin. It says why a rule exists, and rules already state it.
+
+### Consequences
+
+- An owner deletes the `[canon.upkeep]` table and any `kept` key before the release after 0.2.0.
+  From then on a canon commit that still holds one can no longer be synced to; sync to a later one.
+- Cost: nothing computes which rules are unused, contested or overlapping. The owner finds them
+  by reading the canon, the inbox and `canon check --by-rule`.
+- The budget (`[canon.budget]`, `over_budget`) stays: it is a warning where a rule is added.
