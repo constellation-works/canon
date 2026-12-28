@@ -82,7 +82,7 @@ pub(crate) enum Command {
     /// File an inbox item: a gap, a miss or a correction
     #[command(after_help = gap::GAP_EXAMPLES)]
     Gap(GapArgs),
-    /// List, show, draft and resolve inbox items
+    /// List, show, import, draft and resolve inbox items
     #[command(after_help = inbox::INBOX_EXAMPLES)]
     Inbox(InboxArgs),
     /// Install the canon skill for an agent harness, or remove it

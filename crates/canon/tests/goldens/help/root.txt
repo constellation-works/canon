@@ -8,7 +8,7 @@ Setup:
   completions  Print shell completions
   help         Print this message or the help of the given subcommand(s)
 
-Canon:
+Author:
   lint         Check that a canon or adopter declaration follows the format
   status       Read each adopter's pins, integrity and block
   amend        Write one change to a standard in the working tree; commits nothing
@@ -22,12 +22,10 @@ Vendor:
 Review:
   baseline     Lower canon.baseline to current findings, or record one rule's counts
   resolve      Say which adopted standards bind a change, with their rule indexes
-
-Inbox:
   gap          File an inbox item: a gap, a miss or a correction
-  inbox        List, show, draft and resolve inbox items
+  inbox        List, show, import, draft and resolve inbox items
 
-Agents:
+Integration:
   mcp          Serve most commands as MCP tools on stdin and stdout
 
 Options:

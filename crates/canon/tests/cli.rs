@@ -90,7 +90,7 @@ fn piped_root_help_groups_commands_and_ignores_terminal_settings() {
     assert!(wide.stderr.is_empty() && narrow.stderr.is_empty());
     let rendered = support::text(&wide.stdout);
     assert!(rendered.contains("Setup:\n  init "), "{rendered}");
-    assert!(rendered.contains("Canon:\n  lint "), "{rendered}");
+    assert!(rendered.contains("Author:\n  lint "), "{rendered}");
     assert!(
         rendered.contains("  completions  Print shell completions"),
         "{rendered}"
@@ -118,12 +118,46 @@ fn help_groups(page: &str) -> Vec<(&str, Vec<(&str, &str)>)> {
     groups
 }
 
+/// R41 counts visible commands other than generated help. Only the root
+/// Integration group may have one command in Canon.
+fn valid_layout(path: &str, count: usize, groups: &[(&str, usize)]) -> bool {
+    if count <= 10 {
+        return groups == [("Commands", count)];
+    }
+    groups.iter().map(|(_, size)| size).sum::<usize>() == count
+        && groups.iter().all(|&(heading, size)| {
+            heading != "Commands"
+                && ((2..=10).contains(&size)
+                    || (path == "canon" && heading == "Integration" && size == 1))
+        })
+}
+
 #[test]
-fn a_page_with_more_than_seven_commands_groups_each_of_them() {
-    // STD-01 R41, at every level of the tree. `Setup` holds what R42 fixes,
-    // so it is exempt from the limit, and the generated `help` is not counted.
+fn help_layout_checks_the_flat_boundary_and_group_limits() {
+    assert!(valid_layout("canon", 10, &[("Commands", 10)]));
+    assert!(!valid_layout("canon", 10, &[("Setup", 5), ("Vendor", 5)]));
+    assert!(!valid_layout("canon", 11, &[("Commands", 11)]));
+    assert!(valid_layout(
+        "canon",
+        11,
+        &[("Setup", 10), ("Integration", 1)]
+    ));
+    assert!(!valid_layout(
+        "canon",
+        12,
+        &[("Setup", 11), ("Integration", 1)]
+    ));
+    assert!(!valid_layout("canon", 11, &[("Setup", 1), ("Author", 10)]));
+    assert!(!valid_layout(
+        "canon inbox",
+        11,
+        &[("Read", 10), ("Finish", 1)]
+    ));
+}
+
+#[test]
+fn help_lists_every_visible_command_once_in_working_order() {
     let fx = Fixture::new();
-    let mut long_pages = 0;
     for (path, command) in canon::every_command() {
         let visible: BTreeSet<&str> = command
             .get_subcommands()
@@ -131,30 +165,52 @@ fn a_page_with_more_than_seven_commands_groups_each_of_them() {
             .map(clap::Command::get_name)
             .filter(|name| *name != "help")
             .collect();
-        if visible.len() <= 7 {
+        if visible.is_empty() {
             continue;
         }
-        long_pages += 1;
         let mut args: Vec<&str> = path.split(' ').skip(1).collect();
         args.push("--help");
         let page = support::text(&fx.ok(&args).stdout);
         let mut listed = BTreeSet::new();
+        let mut sizes = Vec::new();
+        let mut actual = Vec::new();
         for (heading, rows) in help_groups(&page) {
-            assert_ne!(heading, "Commands", "`{path}` lists its commands flat");
-            let names: Vec<&str> = rows
-                .iter()
-                .map(|(name, _)| *name)
-                .filter(|name| *name != "help")
-                .collect();
-            assert!(
-                heading == "Setup" || names.len() <= 7,
-                "`{path}` holds more than seven commands under {heading}: {names:?}"
-            );
-            listed.extend(names);
+            let mut size = 0;
+            for (name, _) in rows {
+                if name != "help" {
+                    assert!(listed.insert(name), "duplicate {name} on {path}");
+                    size += 1;
+                }
+                actual.push((heading, name));
+            }
+            sizes.push((heading, size));
         }
-        assert_eq!(listed, visible, "`{path}` must list every visible command");
+        assert_eq!(listed, visible, "{path}");
+        assert!(
+            valid_layout(&path, visible.len(), &sizes),
+            "{path}: {sizes:?}"
+        );
+        // R42 main table and R41 inbox stages: read, create, change, finish.
+        let expected: &[(&str, &[&str])] = match path.as_str() {
+            "canon" => &[
+                ("Setup", &["init", "setup", "completions", "help"]),
+                ("Author", &["lint", "status", "amend"]),
+                ("Vendor", &["adopt", "fetch", "sync", "check"]),
+                ("Review", &["baseline", "resolve", "gap", "inbox"]),
+                ("Integration", &["mcp"]),
+            ],
+            "canon inbox" => &[(
+                "Commands",
+                &["list", "show", "import", "draft", "resolve", "help"],
+            )],
+            _ => panic!("classify the new command page {path} under STD-01 R41"),
+        };
+        let order: Vec<_> = expected
+            .iter()
+            .flat_map(|&(heading, names)| names.iter().map(move |&name| (heading, name)))
+            .collect();
+        assert_eq!(actual, order, "{path}");
     }
-    assert!(long_pages > 0, "the root page has more than seven commands");
 }
 
 #[test]
