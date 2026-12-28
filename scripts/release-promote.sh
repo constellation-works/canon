@@ -5,13 +5,14 @@
 #   scripts/release-promote.sh gate <tag>     before opening the promotion PR
 #   scripts/release-promote.sh verify <tag>   after merging it
 #
-# gate refuses unless the tag's commit is on the remote's `agent-main` and
-# merging the remote's `main` into it is clean and yields exactly the tagged
-# tree, so `main` holds nothing the release lacks (an unreconciled hotfix
-# stops it). verify refuses unless the remote's `main` is a merge commit whose
+# gate uses gh to confirm Canon allows merge commits. The tagged commit must
+# be on the remote's `agent-main`. Merging the remote's `main` into it must
+# yield the tagged tree without conflicts, so an unreconciled hotfix stops
+# promotion. verify refuses unless the remote's `main` is a merge commit whose
 # second parent is the tagged commit and whose tree is the tagged tree.
-# Neither writes; both read the refs as last fetched, so fetch first. Set
-# REMOTE (default origin) to read another remote. Needs Git 2.38 or later.
+# Both read the refs as last fetched, so fetch first. REMOTE (default origin)
+# selects the local tracking refs. The promotion destination is always
+# github.com/constellation-works/canon. Needs Git 2.38 or later.
 # scripts/test-release.sh runs both against scratch repositories.
 set -euo pipefail
 
@@ -36,6 +37,11 @@ main=$(git rev-parse --verify --quiet "refs/remotes/$remote/main^{commit}") ||
 if [[ $mode == gate ]]; then
     git merge-base --is-ancestor "$release" "refs/remotes/$remote/agent-main" ||
         fail "$tag ($release) is not on $remote/agent-main"
+    allowed=$(gh repo view github.com/constellation-works/canon \
+        --json mergeCommitAllowed --jq '.mergeCommitAllowed == true') ||
+        fail "could not read allow_merge_commit from GitHub; check gh access"
+    [[ $allowed == true ]] ||
+        fail "GitHub must confirm Allow merge commits (allow_merge_commit) is enabled for Canon"
     merged=$(git merge-tree --write-tree "$main" "$release") ||
         fail "merging $remote/main into $tag conflicts; reconcile main first"
     [[ "$(head -n 1 <<<"$merged")" == "$tree" ]] ||

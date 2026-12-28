@@ -130,12 +130,14 @@ Each release's `install.sh` embeds the key that signed that release, so publishe
 
 ## Promote to main
 
-`main` receives only releases, through a pull request from the exact tagged commit merged with a merge commit; never push `main` and never promote the `agent-main` tip. [`scripts/release-promote.sh`](scripts/release-promote.sh) reads the fetched refs and writes nothing:
+`main` receives only releases. Open a pull request from the exact tagged commit and merge it with a merge commit. Never push to `main` directly or promote the `agent-main` tip.
+
+Keep `main` protected so changes require a pull request. Under **Settings → General → Pull Requests**, enable **Allow merge commits** (`allow_merge_commit`). [`scripts/release-promote.sh gate`](scripts/release-promote.sh) reads the fetched refs and uses `gh` to confirm this setting on `constellation-works/canon`. If the setting is disabled or the read fails, stop and check the setting and your GitHub access. The gate changes neither settings nor refs.
 
 ```sh
-git fetch origin --tags
-scripts/release-promote.sh gate vX.Y.Z
-git push origin "vX.Y.Z^{commit}:refs/heads/promote/vX.Y.Z"
+git fetch origin --tags &&
+scripts/release-promote.sh gate vX.Y.Z &&
+git push origin "vX.Y.Z^{commit}:refs/heads/promote/vX.Y.Z" &&
 gh pr create --repo constellation-works/canon --base main --head promote/vX.Y.Z \
     --title "Promote vX.Y.Z to main" --body-file - <<'EOF'
 Promotes the tagged commit vX.Y.Z.
@@ -147,16 +149,16 @@ Validation: Candidate CI and release checks, published release smoke test, and p
 EOF
 ```
 
-The evidence in the body describes the preceding release steps; include links or details of the actual results, and correct it if any check was not run. The gate refuses unless the tag is on `origin/agent-main` and merging `origin/main` into it is clean and yields exactly the tagged tree. A refusal means `main` holds something the release lacks, such as an unreconciled hotfix: reconcile it on `agent-main` and cut a new release; do not force anything. Merge the pull request with **Create a merge commit**, never squash or rebase, then check the result:
+Include links or details of the actual results in the body and correct it if any check was skipped. The gate also requires the tag to be on `origin/agent-main` and a clean merge of `origin/main` into it that yields exactly the tagged tree. If `main` holds a hotfix the release lacks, reconcile it on `agent-main` and cut a new release. Do not force the merge.
+
+Merge the pull request with **Create a merge commit**, never squash or rebase, then check the result.
 
 ```sh
 git fetch origin
 scripts/release-promote.sh verify vX.Y.Z
 ```
 
-`verify` refuses unless `origin/main` is a merge commit whose second parent is the tagged commit and whose tree is the tagged tree. `make release-test` runs both scripts and the publish script offline.
-
-**`main` does not exist yet.** Canon's repository has no `main` branch, so the gate stops at the first promotion. Before it, an operator creates `main` at the first release's tagged commit and protects it (pull requests only, merge commits allowed); no task or agent creates it.
+`verify` reads only local refs. It refuses unless `origin/main` is a merge commit whose second parent is the tagged commit and whose tree is the tagged tree. `make release-test` exercises publication and promotion offline with a fake `gh`.
 
 ## Publish to npm
 
