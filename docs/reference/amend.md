@@ -114,11 +114,13 @@ high-water mark is the highest `Rn` among:
 
 A retired bullet keeps its number in the mark. A `rules.toml` entry with no bullet counts too:
 it reserves its number even though `lint` reports it (`index_extra`). The generated `INDEX.md`
-is not a source: the mark reads `rules.toml`, not the listing. An `add` that names no `rule`
-takes one past the mark. The `cluster` (and, in format 2, the part) the change names is used
-only to place the rule after that allocation, so numbers inside a cluster need not be
-sequential. When the mark is `R4294967295`, from any of those sources, an `add` with no `rule`
-— like a `split`, or a `transfer` into the standard — is refused as `rule_number_exhausted`.
+is not a source: the mark reads `rules.toml`, not the listing.
+
+An `add` that names no `rule` takes one past the mark. The `cluster` (and, in format 2, the
+part) the change names is used only to place the rule after that allocation, so numbers inside
+a cluster need not be sequential. When the mark is `R4294967295`, from any of those sources, an
+`add` with no `rule` — like a `split`, or a `transfer` into the standard — is refused as
+`rule_number_exhausted`.
 
 An explicit `rule` on `add` is judged against the same mark:
 
