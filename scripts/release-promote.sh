@@ -12,7 +12,8 @@
 # second parent is the tagged commit and whose tree is the tagged tree.
 # Both read the refs as last fetched, so fetch first. REMOTE (default origin)
 # selects the local tracking refs. The promotion destination is always
-# github.com/constellation-works/canon. Needs Git 2.38 or later.
+# github.com/constellation-works/canon. Needs Git 2.38 or later; gate also
+# needs Python 3 and gh.
 # scripts/test-release.sh runs both against scratch repositories.
 set -euo pipefail
 
