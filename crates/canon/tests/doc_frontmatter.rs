@@ -1224,7 +1224,7 @@ finally:
     assert_eq!(original.matches(sweep).count(), 1);
     let mutant = original.replace(
         sweep,
-        "                    if args[0] != 'merge-base':\n                        _kill_git_group(process)\n                except OSError:",
+        "                    if not (len(argv) > 3 and argv[0] == 'git' and argv[1] == '-C' and argv[3] == 'merge-base'):\n                        _kill_git_group(process)\n                except OSError:",
     );
     for (action, expected, scenario) in [
         (":", 0, "normal"),
