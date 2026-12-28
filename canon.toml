@@ -114,6 +114,12 @@ decision = "docs/design/kit/4_decisions.md#usage-errors-keep-claps-tips-and-usag
 
 [[adopt.deviation]]
 kind = "waiver"
+scope = "Repository files read or written through worktree/."
+rule = "STD-05@4 §R7"
+decision = "docs/design/0-canon/4_decisions.md#a-repositorys-files-are-read-and-written-in-the-core"
+
+[[adopt.deviation]]
+kind = "waiver"
 scope = "Platforms without Unix file modes."
 rule = "STD-05@4 §R8"
 decision = "docs/design/kit/4_decisions.md#owner-only-checks-are-no-ops-without-unix-modes"
