@@ -131,7 +131,7 @@ pub(super) fn edit(
         Vec::new()
     };
     let held = read.before.get(index::FILE).map_or("", String::as_str);
-    let early_facts = if op == Op::Add && change.rule.is_none() {
+    let early_facts = if op == Op::Add {
         Some(parse_facts(&read.id, held, read.parts)?)
     } else {
         None
@@ -601,7 +601,12 @@ fn target(
     indexed_highest: u32,
 ) -> Result<u32, Error> {
     let all = rules.iter().chain(committed);
-    let highest = all.clone().map(|rule| rule.number).max().unwrap_or(0);
+    let highest = all
+        .clone()
+        .map(|rule| rule.number)
+        .max()
+        .unwrap_or(0)
+        .max(indexed_highest);
     let retired = |number: u32| {
         all.clone()
             .any(|rule| rule.number == number && rule.retired)
@@ -609,10 +614,7 @@ fn target(
     let wanted = change.rule.as_deref().and_then(rule::parse_rule_number);
     if op == Op::Add {
         let Some(number) = wanted else {
-            return next_rule_number(
-                change.standard.as_deref().unwrap_or_default(),
-                highest.max(indexed_highest),
-            );
+            return next_rule_number(change.standard.as_deref().unwrap_or_default(), highest);
         };
         // At the limit there is no next free number to name.
         let next = highest.checked_add(1);
