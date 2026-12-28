@@ -4,7 +4,7 @@ The inbox holds gaps, misses and corrections for a canon. Go through it with the
 
 ## Going through the items
 
-1. List the open and drafted items: `canon inbox list --json`. Report every entry in `bad` to the owner; a bad row is refused by every command until it is repaired in its store.
+1. List the open and drafted items: `canon inbox list --json`. Report every entry in `bad` to the owner; a bad row is refused by every command until it is repaired in its store. A reason saying the friction is resolved in Orbit means someone closed the item outside canon: never treat it as open.
 2. For each item, `canon inbox show <ID>`, then read the rule it names in the canon at `HEAD`.
 3. Propose one outcome with its reason, and record the one the owner chooses:
 
@@ -26,4 +26,4 @@ The inbox holds gaps, misses and corrections for a canon. Go through it with the
 
 ## Importing from scribe
 
-Run `canon inbox import --from scribe` to file new scribe `standard` entries as corrections. An entry the owner can still cancel is deferred to a later import. An agent's entry with no quote is skipped. Run one import at a time. `inbox_import_blocked` means the inbox holds a bad row; repair it first.
+Run `canon inbox import --from scribe` to file new scribe `standard` entries as corrections. An entry the owner can still cancel is deferred to a later import. An agent's entry with no quote is skipped. Run one import at a time. `inbox_import_blocked` means the inbox holds a bad row whose source is unknown; repair it first. The import's own `bad` lists gaps closed outside canon that it passed over; report them to the owner.

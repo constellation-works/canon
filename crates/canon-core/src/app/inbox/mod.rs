@@ -171,6 +171,10 @@ pub struct Imported {
     /// The entries the owner can still cancel: neither filed nor picked up,
     /// so a later run reads them again.
     pub deferred: Vec<Deferred>,
+    /// The bad rows the import passed over: gaps closed in the command
+    /// backend's own record, which name no source. Any other bad row refuses
+    /// the import ([`Error::ImportBlocked`]).
+    pub bad: Vec<BadRecord>,
     /// The database written.
     pub path: PathBuf,
 }
@@ -330,8 +334,9 @@ pub enum Error {
         /// The database.
         path: PathBuf,
     },
-    /// The inbox holds bad rows, so the import cannot tell which entries
-    /// were filed: one filed from an entry may be among them.
+    /// The inbox holds bad rows whose source is unknown, so the import cannot
+    /// tell which entries were filed: one filed from an entry may be among
+    /// them.
     #[error(
         "{} holds {count} bad item(s); an import could file their entries again: resolve them first (inbox list)",
         path.display()

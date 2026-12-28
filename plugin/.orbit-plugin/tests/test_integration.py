@@ -749,6 +749,131 @@ exec '%s' "$@"
         self.assertEqual(json.loads(self.read(outbox, note))["entry"], "standard-45")
         self.assertEqual(len(self.load_db()["frictions"]), 1)
 
+    # What a curator appended when closing a gap's friction in Orbit instead of through canon.
+    NOTES = "\n\nVerified at 09ce4ca.\n\n---\n\nResolved by task T-9; commit bfa56cf; PR #530.\n"
+
+    def annotate(self, friction_id, notes=NOTES, status="resolved"):
+        """Append notes to a friction's body and set its status, past canon; the new record."""
+        [friction] = [record for record in self.load_db()["frictions"]
+                      if record["canonical_id"] == friction_id]
+        friction.update(body=friction["body"].rstrip("\n") + notes, status=status)
+        self.save_db()
+        return dict(friction)
+
+    def test_intake_passes_over_a_gap_resolved_in_orbit_with_notes_and_reports_it(self):
+        gap = self.ok(self.canon_dir, "gap", {"rule": "new", "text": "Nothing covers FIXME."})
+        gap_id = gap["item"]["id"]
+        known = self.ok(self.canon_dir, "gap", {
+            "rule": "STD-01@1 §R1", "text": "Existing correction.",
+            "correction": {"quote": "Use a reason.", "source": "scribe:standard-45"}})
+        closed = self.annotate(gap_id)
+        spool = self.relay()
+        self.relay_list(spool, [relay_entry(45, quote="Use a reason."),
+                                relay_entry(46, quote="Name the owner.")])
+
+        first = self.ok(self.canon_dir, "intake")
+        imported = first["imported"]
+        [filed] = imported["filed"]
+        self.assertEqual(filed["entry"], "standard-46")
+        self.assertEqual([(row["entry"], row["id"]) for row in imported["already"]],
+                         [("standard-45", known["item"]["id"])])
+        [bad] = imported["bad"]
+        self.assertEqual(bad["id"], gap_id)
+        self.assertIn("resolved in Orbit", bad["reason"])
+        self.assertIn("says open", bad["reason"])
+        self.assertEqual({pair["item"] for pair in first["filed"]},
+                         {known["item"]["id"], filed["item"]["id"]})
+
+        listed = self.canon_inbox("list", "--all")
+        self.assertNotIn(gap_id, [item["id"] for item in listed["items"]])
+        self.assertEqual(listed["bad"], [bad])
+
+        # A replay, then one whose pickup notes were lost: neither files anything again.
+        outbox = os.path.join(spool, "outbox")
+        self.assertEqual(len(os.listdir(outbox)), 2)
+        for already in ([], ["standard-45", "standard-46"]):
+            again = self.ok(self.canon_dir, "intake")
+            self.assertEqual((again["filed"], again["imported"]["filed"]), ([], []))
+            self.assertEqual([row["entry"] for row in again["imported"]["already"]], already)
+            self.assertEqual(again["imported"]["bad"], [bad])
+            self.assertEqual(len(os.listdir(outbox)), 2)
+            self.assertEqual(len(self.load_db()["frictions"]), 3)
+            self.assertEqual(len(self.load_db()["tasks"]), 4)
+            if not already:
+                shutil.rmtree(outbox)
+        self.assertEqual(self.load_db()["frictions"][0], closed)
+
+    def test_intake_stays_blocked_while_a_friction_could_hide_a_source(self):
+        item = {"canon": "example", "kind": "gap", "rule": "new", "repo": "app", "at": "T-1",
+                "text": "Nothing covers FIXME.", "quote": None, "source": None, "state": "open",
+                "outcome": None, "draft": None, "filed": "2026-12-08T10:00:00Z",
+                "updated": "2026-12-08T10:00:00Z"}
+        hidden = dict(item, kind="correction", text="Name the owner.", quote="Name the owner.",
+                      source="scribe:standard-46")
+        gap, correction = inbox_backend.body(item), inbox_backend.body(hidden)
+        quoting = dict(hidden, text="It quotes a record:\n\n" + gap)
+        # The correction's own block is cut off, so the gap it quotes is the only one left.
+        cut = inbox_backend.body(quoting).split("\nKept by the canon Orbit adapter")
+        self.assertEqual(len(cut), 3)
+        variants = {
+            "open gap with notes": (gap + self.NOTES, "open"),
+            "triaged gap with notes": (gap + self.NOTES, "triaged"),
+            "resolved correction": (correction + self.NOTES, "resolved"),
+            "unreadable block": (gap.replace('"kind"', '"kind') + self.NOTES, "resolved"),
+            "source hidden by a repeated key": (
+                gap.replace('"source": null',
+                            '"source": "scribe:standard-46", "source": null') + self.NOTES,
+                "resolved"),
+            "account and block disagree": (gap.replace("(gap, new)", "(correction, new)", 1)
+                                           + self.NOTES, "resolved"),
+            "competing block in the notes": (gap + self.NOTES + correction + self.NOTES,
+                                             "resolved"),
+            "competing marker in the notes": (gap + self.NOTES + "canoninbox v1\n", "resolved"),
+            "source named in the notes": (gap + "\nFrom Scribe:standard-46.\n", "resolved"),
+            "marker quoted in the text": (
+                inbox_backend.body(dict(item, text="It quotes:\n\n" + gap)) + self.NOTES,
+                "resolved"),
+            "quoted block after the item's own is cut": (
+                "\nKept by the canon Orbit adapter".join(cut[:2]) + self.NOTES, "resolved"),
+        }
+        spool = self.relay()
+        self.relay_list(spool, [relay_entry(46, quote="Name the owner.")])
+        for name, (text, status) in variants.items():
+            with self.subTest(variant=name):
+                stored = {"id": "fr-1", "canonical_id": "FR-0001", "title": "[canon] item",
+                          "body": text, "tags": ["standards"], "status": status}
+                self.load_db()["frictions"] = [dict(stored)]
+                self.save_db()
+                self.assertEqual(self.refused(self.canon_dir, "intake")["code"],
+                                 "inbox_import_blocked")
+                listed = self.canon_inbox("list", "--all")
+                self.assertEqual(listed["items"], [])
+                self.assertEqual([entry["id"] for entry in listed["bad"]], ["FR-0001"])
+                self.assertEqual(self.load_db()["frictions"], [stored])
+                self.assertEqual(self.load_db()["tasks"], [])
+                self.assertFalse(os.path.exists(os.path.join(spool, "outbox")))
+
+    def test_a_gap_resolved_in_orbit_with_notes_is_neither_filed_again_nor_written(self):
+        self.assertEqual(self.file_gap("Nothing covers FIXME.").returncode, 0)
+        closed = self.annotate("FR-0001")
+        self.assertIn("Add key:", closed["body"])
+        retry = self.file_gap("Nothing covers FIXME.")
+        self.assertNotEqual(retry.returncode, 0, retry.stdout)
+        self.assertIn("item_closed", retry.stderr)
+        self.assertIn("FR-0001", retry.stderr)
+        for verb in (["show"], ["resolve", "--rejected=covered"]):
+            done = self.run_hosted([CANON, "--root", os.path.join(self.state, "data"), "--json",
+                                    "inbox", *verb, "FR-0001"], cwd=self.app)
+            self.assertNotEqual(done.returncode, 0, done.stdout)
+            self.assertIn("resolved in Orbit", done.stderr)
+        self.assertEqual(self.load_db()["frictions"], [closed])
+        # The operator's recovery: take the notes off, then record the outcome through canon.
+        self.load_db()["frictions"][0]["body"] = closed["body"][:-len(self.NOTES)] + "\n"
+        self.save_db()
+        self.canon_inbox("resolve", "FR-0001", "--rejected", "covered elsewhere")
+        self.assertEqual(self.canon_inbox("show", "FR-0001")["state"], "rejected")
+        self.assertEqual(self.canon_inbox("list", "--all")["bad"], [])
+
     def test_intake_refuses_an_unavailable_or_incomplete_source(self):
         self.config.update(scribe_root=self.mkdir("store"),
                            scribe_program=os.path.join(self.bin_dir, "absent-scribe"))

@@ -188,6 +188,12 @@ pub(super) fn found(stored: Option<Stored>, id: &ItemId, path: PathBuf) -> Resul
     }
 }
 
+/// Whether `item` is a gap that names no source: no scribe entry was filed
+/// as it, so an import that passes over it files nothing twice.
+pub(super) fn sourceless_gap(item: &Item) -> bool {
+    item.kind == Kind::Gap && item.said.is_none()
+}
+
 /// `item` with `draft` attached at `now`: legal while it is open or
 /// drafted, so a draft can be replaced until the item is resolved.
 pub(super) fn drafted(mut item: Item, draft: Draft, now: OffsetDateTime) -> Result<Item, Error> {

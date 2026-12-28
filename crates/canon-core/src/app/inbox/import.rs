@@ -7,13 +7,14 @@
 //! its source (`scribe:<entry id>`) is not filed again, only noted or
 //! queued, so a run that stopped between the two never files an entry twice.
 
+use canon_store::Stored;
 use canon_store::contract::ItemId;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::backend::{Access, Inbox};
+use super::backend::{Access, Inbox, Rows};
 use super::file::{canon_of, filed};
 use super::relay::{Relay, RelayError};
 use super::scribe::{self, Listing};
@@ -101,13 +102,18 @@ fn file_entries(
     note: impl Fn(&str) -> Result<(), Unnoted>,
 ) -> Result<Outcome, Error> {
     let inbox = Inbox::open(ctx.state(), Access::Write)?;
-    let mut known = sources(&inbox)?;
+    let Rows {
+        stored,
+        closed_gaps,
+    } = inbox.rows()?;
+    let mut known = sources(stored, &inbox)?;
     let mut imported = Imported {
         canon,
         filed: Vec::new(),
         already: Vec::new(),
         skipped: Vec::new(),
         deferred: Vec::new(),
+        bad: closed_gaps,
         path: inbox.path(),
     };
     let pickup = |entry: &str| match note(entry) {
@@ -180,6 +186,7 @@ fn file_entries(
         already = imported.already.len(),
         skipped = imported.skipped.len(),
         deferred = imported.deferred.len(),
+        bad = imported.bad.len(),
         "scribe entries imported"
     );
     Ok(Outcome::Imported(imported))
@@ -264,10 +271,11 @@ pub(super) fn cli_pickup(call: &Call, entry: &str) -> Result<(), Unnoted> {
 }
 
 /// The ids of the items already filed from scribe, by their source. A bad
-/// row's source cannot be read, so while any is held the import refuses:
-/// it could file that row's entry again.
-fn sources(inbox: &Inbox<'_>) -> Result<BTreeMap<String, ItemId>, Error> {
-    let (items, bad): (Vec<_>, Vec<_>) = inbox.all()?.into_iter().partition(Result::is_ok);
+/// row's source cannot be read, so while `stored` holds any the import
+/// refuses: it could file that row's entry again. The closed gaps, which
+/// name no source, are not in `stored`.
+fn sources(stored: Vec<Stored>, inbox: &Inbox<'_>) -> Result<BTreeMap<String, ItemId>, Error> {
+    let (items, bad): (Vec<_>, Vec<_>) = stored.into_iter().partition(Result::is_ok);
     if !bad.is_empty() {
         return Err(Error::ImportBlocked {
             count: bad.len(),

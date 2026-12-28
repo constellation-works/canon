@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use super::Error;
 use super::host::{self, Backend};
+use super::rule;
 use crate::composition::State;
 use crate::format::vendor::digest;
 use crate::redact::Redactor;
@@ -43,6 +44,16 @@ pub(super) enum Access {
     Read,
     /// It writes, so it saves diagnostics, those of its reads included.
     Write,
+}
+
+/// Every row an inbox holds, with the bad rows an import may pass over apart.
+#[derive(Debug)]
+pub(super) struct Rows {
+    /// The items, and the bad rows whose source is unknown.
+    pub(super) stored: Vec<Stored>,
+    /// Bad rows that hold a readable gap the command says its own record
+    /// closed ([`rule::sourceless_gap`]).
+    pub(super) closed_gaps: Vec<BadRecord>,
 }
 
 /// The deployment's inbox.
@@ -82,8 +93,22 @@ impl<'a> Inbox<'a> {
     /// Every item, each checked through the contract; one it refuses is a
     /// bad record, beside the others.
     pub(super) fn all(&self) -> Result<Vec<Stored>, Error> {
+        let Rows {
+            mut stored,
+            closed_gaps,
+        } = self.rows()?;
+        stored.extend(closed_gaps.into_iter().map(Err));
+        Ok(stored)
+    }
+
+    /// [`Self::all`], with the closed gaps apart. The built-in store has
+    /// none: only a command keeps a record of its own beside the item.
+    pub(super) fn rows(&self) -> Result<Rows, Error> {
         match self {
-            Self::Store(store) => Ok(store.read()?.inbox().all()?),
+            Self::Store(store) => Ok(Rows {
+                stored: store.read()?.inbox().all()?,
+                closed_gaps: Vec::new(),
+            }),
             Self::Command(call) => listed(call),
         }
     }
@@ -203,6 +228,22 @@ struct Listing {
 struct Bad {
     id: String,
     reason: String,
+    /// The item, when the command's own record of it is closed and the item
+    /// still reads without ambiguity. canon never lists it as an item.
+    #[serde(default)]
+    closed_item: Option<Value>,
+}
+
+impl Bad {
+    /// Whether the closed item it carries passes the contract, has the
+    /// row's id and is a gap no scribe entry can be the source of.
+    fn is_closed_gap(&self) -> bool {
+        self.closed_item
+            .as_ref()
+            .and_then(|value| WireItem::deserialize(value).ok())
+            .and_then(|wire| wire.into_item().ok())
+            .is_some_and(|item| item.id.to_string() == self.id && rule::sourceless_gap(&item))
+    }
 }
 
 /// A refusal the command answers with.
@@ -293,27 +334,37 @@ fn key(wire: &Value) -> Result<String, serde_json::Error> {
 
 /// `list`: every item the command holds, each checked through the
 /// contract; one it refuses is a bad record, beside the others.
-fn listed(call: &Call) -> Result<Vec<Stored>, Error> {
+fn listed(call: &Call) -> Result<Rows, Error> {
     let answer = send(call, &json!({"protocol": PROTOCOL, "op": "list"}))?;
     let listing: Listing =
         serde_json::from_value(answer).map_err(|err| malformed(call, &err.to_string()))?;
     let path = PathBuf::from(call.program());
-    let mut rows: Vec<Stored> = listing
+    let mut stored: Vec<Stored> = listing
         .items
         .into_iter()
         .map(|value| checked(value, &path))
         .collect();
-    rows.extend(listing.bad.into_iter().map(|bad| {
-        Err(BadRecord {
+    let mut closed_gaps = Vec::new();
+    for bad in listing.bad {
+        let closed = bad.is_closed_gap();
+        let record = BadRecord {
             path: path.clone(),
             locator: locator(&bad.id),
             reason: BadRecordReason::InvalidField {
                 field: "item",
                 detail: bad.reason,
             },
-        })
-    }));
-    Ok(rows)
+        };
+        if closed {
+            closed_gaps.push(record);
+        } else {
+            stored.push(Err(record));
+        }
+    }
+    Ok(Rows {
+        stored,
+        closed_gaps,
+    })
 }
 
 /// `show`: the item with `id`, or `None` when the command holds none.
@@ -329,7 +380,7 @@ pub(super) fn for_write(call: &Call, id: &ItemId, path: PathBuf) -> Result<(Item
         Some((stored, updated)) => (Some(stored), updated),
         None => (None, String::new()),
     };
-    let item = super::rule::found(stored, id, path)?;
+    let item = rule::found(stored, id, path)?;
     let expect = Expect {
         state: item.state.name(),
         updated,

@@ -30,6 +30,13 @@ pub(crate) struct InboxBad {
     pub(crate) reason: String,
 }
 
+impl InboxBad {
+    /// The row as a warning names it.
+    pub(crate) fn warning(&self) -> String {
+        format!("inbox row {} is bad: {}", self.id, self.reason)
+    }
+}
+
 impl From<&BadRecord> for InboxBad {
     fn from(bad: &BadRecord) -> Self {
         let id = match &bad.locator {
@@ -57,6 +64,9 @@ pub(crate) struct InboxImportPayload {
     pub(crate) skipped: Vec<InboxSkipped>,
     /// The entries the owner can still cancel, left for a later run.
     pub(crate) deferred: Vec<InboxDeferred>,
+    /// The bad rows passed over: gaps the command backend closed itself,
+    /// which name no source.
+    pub(crate) bad: Vec<InboxBad>,
 }
 
 /// An entry filed now.
