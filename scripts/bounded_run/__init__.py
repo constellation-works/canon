@@ -1,15 +1,17 @@
-"""Run Git as a bounded child and look up a gate's comparison base.
+"""Run Git and other commands as bounded children and look up a gate's comparison base.
 
-`git_run` is the one place a gate script creates a process. It starts
-`git -C <root> <args>` as the leader of its own session, with no stdin and
-both streams captured in temporary files. It holds the child to a wall-clock
-deadline and a byte limit per stream. Every exit path sweeps the process group
+Gate scripts use `command_run` to start and bound a child process. It starts
+the requested command as the leader of its own session, with no stdin and both
+streams captured in temporary files. It holds the child to a wall-clock
+deadline and a byte limit per stream. `git_run` is the Git form: it builds
+`git -C <root> <args>` and delegates to `command_run`. The same runner also
+handles non-Git commands such as `gh`. Every exit path sweeps the process group
 with SIGKILL while the leader is still unreaped, then reaps it, so no helper
-Git started in its group outlives the call and no signal reaches a reused
-group ID. Darwin gets further sweeps while a process that was being forked is
-left. A timeout sends SIGTERM and waits `GIT_GRACE` before the sweep; output
-past a limit goes straight to the sweep (STD-03 R15). SIGTERM, SIGHUP or
-SIGINT while Git runs stops the group the same way and raises `Cancelled`; the
+started in its group outlives the call and no signal reaches a reused group
+ID. Darwin gets further sweeps while a process that was being forked is left.
+A timeout sends SIGTERM and waits `GIT_GRACE` before the sweep; output past a
+limit goes straight to the sweep (STD-03 R15). SIGTERM, SIGHUP or SIGINT while
+a command runs stops the group the same way and raises `Cancelled`; the
 calling script exits 128 plus the signal number.
 
 `git_output` and `base_commit` share the fail-closed nonzero-exit check and
@@ -38,7 +40,12 @@ STDERR_LIMIT = 64 * 1024
 
 
 class GitError(Exception):
-    """Git could not answer a question the calling gate needs answered."""
+    """A bounded-run operation could not complete as requested.
+
+    `command_run` creates and bounds Git or non-Git commands and can raise this
+    for launch, deadline, or output-limit failures; `git_run` is its Git form.
+    The Git helpers also use this error for failed queries and nonzero exits.
+    """
 
 
 def _signal_git_group(process, sig):
@@ -127,7 +134,11 @@ def _git_exited(pid):
 
 
 class Cancelled(BaseException):
-    """The calling gate was told to stop (SIGTERM, SIGHUP or SIGINT) while Git ran.
+    """The calling gate was told to stop while `command_run` ran a command.
+
+    `git_run` is the Git-specific form of `command_run`; cancellation also
+    covers non-Git commands such as `gh`. The signal is SIGTERM, SIGHUP or
+    SIGINT.
 
     A `BaseException` so no `except GitError` or `except Exception` turns a
     cancellation into a breach report or, worse, a clean pass.
