@@ -38,7 +38,7 @@ if [[ $mode == gate ]]; then
     git merge-base --is-ancestor "$release" "refs/remotes/$remote/agent-main" ||
         fail "$tag ($release) is not on $remote/agent-main"
     setting_status=0
-    allowed=$(python3 "$(dirname "$0")/release-repo-setting.py") || setting_status=$?
+    allowed=$(python3 -I "$(dirname "$0")/release-repo-setting.py") || setting_status=$?
     if (( setting_status > 128 )); then
         exit "$setting_status"
     fi
