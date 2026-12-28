@@ -382,6 +382,24 @@ gate_passes_for_a_tag_on_agent_main() {
     promote "$work/p1" gate v1.1.0
 }
 
+gate_ignores_python_path_and_safe_path() {
+    local dir=$work/python-path shadow=$work/python-shadow
+    history "$dir" || return 1
+    mkdir -p "$shadow"
+    cat >"$shadow/bounded_run.py" <<'PY'
+from pathlib import Path
+
+Path(__file__).with_name("shadow-imported").touch()
+raise RuntimeError("hostile PYTHONPATH bounded_run was imported")
+PY
+    (
+        unset PYTHONDONTWRITEBYTECODE
+        PYTHONSAFEPATH=1 PYTHONPATH="$shadow" promote "$dir" gate v1.1.0
+    ) &&
+        [[ ! -e "$shadow/shadow-imported" &&
+           ! -e "$root/scripts/bounded_run/__pycache__" ]]
+}
+
 gate_requires_merge_commits() {
     local dir=$work/setting setting said before
     history "$dir" || return 1
@@ -648,7 +666,8 @@ for case in fresh_tag_publishes_every_asset_with_its_notes \
     checksum_mismatch_refuses no_changelog_section_refuses non_version_tag_refuses \
     retry_of_identical_public_release_writes_nothing retry_with_different_assets_refuses \
     existing_draft_refuses promotion_body_satisfies_evidence_workflow \
-    gate_passes_for_a_tag_on_agent_main gate_requires_merge_commits \
+    gate_passes_for_a_tag_on_agent_main gate_ignores_python_path_and_safe_path \
+    gate_requires_merge_commits \
     gate_reports_gh_failure_details gate_preserves_cancellation_exit_status \
     gate_times_out_before_merge_tree \
     gate_refuses_a_tag_off_agent_main \

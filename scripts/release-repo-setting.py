@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Confirm the promotion repository setting with a bounded GitHub lookup."""
+from pathlib import Path
 import signal
 import sys
 
-import bounded_run
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import bounded_run  # noqa: E402
 
 
 def _format_exit(returncode):
