@@ -4,7 +4,7 @@ summary: Operator procedure for validating and tagging a canon release, which CI
 reader: "An operator validating, tagging, and publishing a canon release"
 question: "How do you validate a release candidate, tag it for publication, promote it to main, and publish and smoke-test npm?"
 created_date: 2026-12-08
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 ---
 
 # Releasing canon
@@ -19,7 +19,25 @@ Pushing the tag is the operator action that publishes; preparation, pull request
 2. Confirm hosted [Linux CI](.github/workflows/ci.yml) and [macOS CI](.github/workflows/ci-macos.yml) completed with full native checks for that SHA. A prose-only Linux run can skip compilation, tests, and MSRV, while a prose-only or portable-diff macOS run can skip its native job. If either workflow lacks a full native run for the candidate SHA, dispatch that workflow with Actions -> `ci` or `ci macos` -> **Run workflow**, selecting a branch or tag at that exact SHA. Both workflows support manual dispatch.
 3. Confirm every version-bearing file agrees with the proposed version (see the table below), resolving any discrepancy before release.
 4. Run `CI=true STANDARDS_STRICT=1 make ci` and `cargo build --locked --release --bin canon`. Check `target/release/canon --version`, `--help`, and `init` then `lint` of a new canon in an isolated `CANON_ROOT` and directory. Record any live check not run.
-5. Compare the public surface with the last released tag — the newest `vX.Y.Z` tag (`git tag --sort=-v:refname`), not the version being released — before the release commit is fixed in step 6. For every command name, flag, accepted value, and config key the last released tag accepted, record whether the candidate preserves its meaning, changes its meaning, or removes or renames it. A spelling that remains accepted can still be a breaking change when its behavior or interpretation changes. Also list every JSON field and MCP tool the candidate no longer emits or accepts, and disposition each as a breaking removal rather than a silent cleanup. Record the old and candidate behavior, the compatibility disposition, and the release-note entry for every changed or gone item.
+5. Use the latest public stable [GitHub release](https://github.com/constellation-works/canon/releases/latest) as the compatibility baseline. A higher tag may belong to a build that never published. Fetch the tags, then run this Bash check. It prints the released tag only when the local tag object matches GitHub and resolves to a commit. Stop on any failure and reconcile the release and checkout before continuing.
+
+   ```bash
+   # Compatibility baseline
+   (
+     set -eu
+     repo=repos/constellation-works/canon
+     tag=$(gh api --hostname github.com "$repo/releases/latest" --jq \
+       'select(.draft == false and .prerelease == false and .published_at != null) | .tag_name')
+     [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+     remote=$(gh api --hostname github.com "$repo/git/ref/tags/$tag" --jq .object.sha)
+     local_tag=$(git rev-parse --verify "refs/tags/$tag")
+     [[ $local_tag == "$remote" ]] || { echo "Tag mismatch for $tag" >&2; exit 1; }
+     git rev-parse --verify "refs/tags/$tag^{commit}" >/dev/null
+     echo "$tag"
+   )
+   ```
+
+   Compare the public surface with that tag before fixing the release commit in step 6. For every command name, flag, accepted value, and config key the last released tag accepted, record whether the candidate preserves its meaning, changes its meaning, or removes or renames it. A spelling that remains accepted can still be a breaking change when its behavior or interpretation changes. Also list every JSON field and MCP tool the candidate no longer emits or accepts, and disposition each as a breaking removal rather than a silent cleanup. Record the old and candidate behavior, the compatibility disposition, and the release-note entry for every changed or gone item.
 
    The checked-in goldens are the fastest evidence for names and accepted values: diff `crates/canon/tests/goldens/help/` (commands and flags), `crates/canon/tests/goldens/output/` (JSON fields), and `crates/canon/tests/goldens/mcp/` (MCP tools) between that tag and the candidate. Diff config-key parsing and documentation too, since not every key appears in a golden. For any retained input whose meaning may have changed, inspect the old and candidate argument definitions, validation, handler behavior, and config interpretation; the goldens alone do not show semantic changes.
 
@@ -174,14 +192,29 @@ Do these steps in order after the GitHub Release is public:
    (cd npm && npm publish)
    ```
 
-5. Wait until npm lists the version before treating it as published. `npm publish` can succeed minutes before `npm view @orbit-tools/canon@X.Y.Z` shows `X.Y.Z`, and an install test started in that gap fails for a version that is not broken. Poll until it appears, for example:
+5. Confirm the exact version on the public npm registry. Publication can take a few minutes to appear. Replace `X.Y.Z` with the version just published and run this Bash check with curl and jq. It allows ten lookups of up to ten seconds each, with 30 seconds between attempts.
 
-   ```sh
-   until npm view @orbit-tools/canon@X.Y.Z version >/dev/null 2>&1; do sleep 30; done
-   npm view @orbit-tools/canon@X.Y.Z version
+   ```bash
+   # Public npm version
+   (
+     set -uo pipefail
+     version=X.Y.Z
+     for attempt in {1..10}; do
+       if curl --disable --proto '=https' --proto-redir '=https' --fail --silent --show-error --max-time 10 \
+           "https://registry.npmjs.org/@orbit-tools%2fcanon/$version" |
+           jq -e --arg v "$version" '.name == "@orbit-tools/canon" and .version == $v' >/dev/null; then
+         echo "Confirmed @orbit-tools/canon@$version on the public registry"
+         exit 0
+       fi
+       if (( attempt < 10 )); then sleep 30; fi
+     done
+     echo "@orbit-tools/canon@$version not confirmed. Check the publish before smoke testing." >&2
+     exit 1
+   )
    ```
 
-   Only when `npm view <package>@<version>` shows the version may you start the install test in step 6 or report npm as published. If it still does not show after a reasonable wait, treat the version as not yet published, investigate the publish, and do not report it as published.
+   Proceed to step 6 and report publication only on success. On failure, stop and investigate the publish.
+
 6. Smoke-test the published package on all four runners with Actions -> `smoke npm install` -> **Run workflow** (or `gh workflow run smoke-npm-install.yml --repo constellation-works/canon --ref agent-main -f version=X.Y.Z`). All four jobs (`macos-15`, `macos-15-intel`, `ubuntu-22.04-arm`, `ubuntu-22.04`) must pass. If a published version is broken, fix forward with a patch release and `npm deprecate` the broken version.
 
 ### Tag collisions and broken releases
