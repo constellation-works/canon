@@ -130,24 +130,41 @@ pub(super) fn edit(
     } else {
         Vec::new()
     };
+    let held = read.before.get(index::FILE).map_or("", String::as_str);
+    let early_facts = if op == Op::Add && change.rule.is_none() {
+        Some(parse_facts(&read.id, held, read.parts)?)
+    } else {
+        None
+    };
+    let indexed_highest = early_facts
+        .as_ref()
+        .and_then(|facts| facts.rules.keys().next_back().copied())
+        .unwrap_or(0);
     let number = match &change.rule {
-        Some(_) => Some(target(change, op, &everywhere, &read.committed)?),
-        None if op == Op::Add => Some(target(change, op, &everywhere, &read.committed)?),
+        Some(_) => Some(target(
+            change,
+            op,
+            &everywhere,
+            &read.committed,
+            indexed_highest,
+        )?),
+        None if op == Op::Add => Some(target(
+            change,
+            op,
+            &everywhere,
+            &read.committed,
+            indexed_highest,
+        )?),
         None => None,
     };
     read.part = part_of(&read, &files, op, change, number, &absorbed)?;
     let main_lines = files.get(&read.part.rules).cloned().unwrap_or_default();
     let rules = standard::rules(&main_lines);
-    let held = read.before.get(index::FILE).map_or("", String::as_str);
-    let mut facts = if read.parts {
-        index::parse_facts(held)
+    let mut facts = if let Some(facts) = early_facts {
+        facts
     } else {
-        index::parse(held).map(|rules| Facts {
-            rules,
-            ..Facts::default()
-        })
-    }
-    .map_err(|reason| invalid(&read.id, &format!("rules.toml: {reason}")))?;
+        parse_facts(&read.id, held, read.parts)?
+    };
     let original = facts.clone();
     let gives_way = gives_way(&canon, op, change)?;
     let index = &mut facts.rules;
@@ -337,6 +354,19 @@ fn all_rules(read: &Standard, files: &Files) -> Vec<standard::Rule> {
         .filter_map(|part| files.get(&part.rules))
         .flat_map(|lines| standard::rules(lines))
         .collect()
+}
+
+/// Parse the standard's rule index in the version its format uses.
+fn parse_facts(id: &str, held: &str, parts: bool) -> Result<Facts, Error> {
+    let facts = if parts {
+        index::parse_facts(held)
+    } else {
+        index::parse(held).map(|rules| Facts {
+            rules,
+            ..Facts::default()
+        })
+    };
+    facts.map_err(|reason| invalid(id, &format!("rules.toml: {reason}")))
 }
 
 /// The part a change edits: for `add` the subgroup it names, or the common
@@ -568,6 +598,7 @@ fn target(
     op: Op,
     rules: &[standard::Rule],
     committed: &[standard::Rule],
+    indexed_highest: u32,
 ) -> Result<u32, Error> {
     let all = rules.iter().chain(committed);
     let highest = all.clone().map(|rule| rule.number).max().unwrap_or(0);
@@ -578,7 +609,10 @@ fn target(
     let wanted = change.rule.as_deref().and_then(rule::parse_rule_number);
     if op == Op::Add {
         let Some(number) = wanted else {
-            return next_rule_number(change.standard.as_deref().unwrap_or_default(), highest);
+            return next_rule_number(
+                change.standard.as_deref().unwrap_or_default(),
+                highest.max(indexed_highest),
+            );
         };
         // At the limit there is no next free number to name.
         let next = highest.checked_add(1);
