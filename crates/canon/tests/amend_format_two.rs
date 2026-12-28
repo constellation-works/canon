@@ -2209,3 +2209,121 @@ fn stale_index_lint_names_editorial_amend_and_editorial_amend_repairs_it() {
         "changelog": "Regenerate stale INDEX.md."
     }));
 }
+
+/// Give `STD-01` of the fixture canon `number` in place of `from`, in its
+/// text and its `rules.toml`.
+fn renumber_by_hand(dir: &Path, from: &str, number: u32) {
+    let standard = dir.join("standards/STD-01-commit-messages");
+    let letter = &from[..1];
+    edit(
+        &standard.join("STD-01.md"),
+        &format!("**{from}.**"),
+        &format!("**{letter}{number}.**"),
+    );
+    edit(
+        &standard.join("rules.toml"),
+        &format!("[{from}]"),
+        &format!("[{letter}{number}]"),
+    );
+}
+
+#[test]
+fn a_new_rule_is_refused_when_the_largest_number_is_used() {
+    let canon = Canon::new(|dir| renumber_by_hand(dir, "R4", u32::MAX));
+    let add = json!({"op": "add", "standard": "STD-01", "expect_version": 3,
+        "cluster": "Body", "text": "A body MUST wrap.", "why": "It is read in a terminal.",
+        "check": "review-only", "kind": "review", "origin": "direction",
+        "changelog": "adds a rule."});
+    let split = json!({"op": "split", "standard": "STD-01", "expect_version": 3,
+        "rule": "R1", "text": "A subject MUST be short.",
+        "rules": [{"text": "A subject MUST be one line.", "why": "Logs show one line.",
+            "check": "review-only", "kind": "review", "origin": "direction"}],
+        "changelog": "R1 split."});
+    let transfer = json!({"op": "transfer", "standard": "STD-02", "expect_version": 2,
+        "rule": "R2", "to": "STD-01", "cluster": "Body", "changelog": "R2 moved."});
+    for change in [&add, &split, &transfer] {
+        let error = canon.refused("rule_number_exhausted", change);
+        let message = error["error"].as_str().unwrap();
+        assert!(message.contains("R4294967295"), "{error}");
+    }
+
+    // An explicit number keeps the refusal it has below the limit; R2 is
+    // retired and no rule holds R4.
+    for (rule, code) in [
+        ("R1", "rule_exists"),
+        ("R2", "rule_retired"),
+        ("R4", "rule_number_used"),
+    ] {
+        let mut named = add.clone();
+        named["rule"] = json!(rule);
+        let error = canon.refused(code, &named);
+        let message = error["error"].as_str().unwrap();
+        assert!(!message.contains("R0"), "{error}");
+        assert!(!message.contains("next free"), "{error}");
+    }
+}
+
+#[test]
+fn a_standards_own_principle_limit_refuses_only_a_new_number() {
+    let canon = Canon::new(|dir| renumber_by_hand(dir, "P1", u32::MAX));
+    for principle in ["next", "P1", "P4294967295"] {
+        let error = canon.refused(
+            "principle_number_exhausted",
+            &json!({"op": "add", "standard": "STD-01", "expect_version": 3,
+                "principle": principle, "text": "A commit is one change.",
+                "changelog": "adds a principle."}),
+        );
+        let message = error["error"].as_str().unwrap();
+        assert!(message.contains("P4294967295"), "{error}");
+        assert!(!message.contains("P0"), "{error}");
+    }
+
+    // Changing and retiring allocate no number. The gap below the largest
+    // number stands, so the canon is not lint-clean before or after.
+    let file = "STD-01-commit-messages/STD-01.md";
+    let amend = |change: Value| -> Value {
+        let out = canon.amend_raw(&change);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let lint = canon.run(&["lint", "--json"]);
+        let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
+        let problems = report["problems"].as_array().unwrap();
+        assert!(
+            problems.iter().all(|problem| problem["code"] == "rule_gap"),
+            "{problems:?}"
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let out = amend(
+        json!({"op": "change", "standard": "STD-01", "expect_version": 3,
+        "principle": "P4294967295", "text": "History is read often.",
+        "changelog": "rewords a principle."}),
+    );
+    assert_eq!(out["rules"], json!(["P4294967295"]));
+    assert!(
+        canon
+            .read(file)
+            .contains("- **P4294967295.** History is read often.\n")
+    );
+    canon.commit();
+    let out = amend(
+        json!({"op": "retire", "standard": "STD-01", "expect_version": 4,
+        "principle": "P4294967295", "changelog": "retires a principle."}),
+    );
+    assert_eq!(out["rules"], json!(["P4294967295"]));
+    assert!(
+        canon
+            .read(file)
+            .contains("- **P4294967295.** *Retired in v5.*")
+    );
+}
+
+#[test]
+fn a_principle_gap_below_the_limit_still_refuses_a_change() {
+    let canon = Canon::new(|dir| renumber_by_hand(dir, "P1", 5));
+    canon.refused(
+        "canon_invalid",
+        &json!({"op": "change", "standard": "STD-01", "expect_version": 3,
+            "principle": "P5", "text": "History is read often.",
+            "changelog": "rewords a principle."}),
+    );
+}
