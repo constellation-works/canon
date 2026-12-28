@@ -9,6 +9,8 @@ updated_date: 2026-12-28
 
 Start with [Using canon](usage.md) for the day-to-day workflow, or pick a subject below.
 
+Documentation website: [canon.constellation-works.com](https://canon.constellation-works.com).
+
 ## Setting canon up
 
 - [Using canon](usage.md): day-to-day workflows, what to ask agents for and where decisions come back to you.
