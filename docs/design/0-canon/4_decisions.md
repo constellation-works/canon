@@ -1058,6 +1058,23 @@ core for no change in behaviour.
 - A new unit, and any unit being restructured, follows R58 to R61. A reviewer holds it to them.
 - A waiver ends for a unit when that unit is restructured.
 
+## A published root release cannot be promoted
+
+**Recorded:** 2026-12-28
+**Code anchors:** `RELEASING.md`; `scripts/release-promote.sh`
+
+When a remote has no `main` and its first published release tags a root commit,
+there is no parent at which to create `main` for a promotion pull request. Creating
+it at the tag leaves no commits to merge. Moving a published tag would change the
+release identity.
+
+For this case only, waive STD-16@3 §R8 and §R10: skip the root release's promotion
+gate, pull request, merge and verification. Cut a new release from a validated
+descendant, create and protect `main` at that tag's first parent, and promote the
+new release using the ordinary procedure. A candidate not yet published must instead
+gain a parent before it is tagged. The cost is that the root release is published
+without promotion; the next release restores the normal promotion history.
+
 ## Upkeep, health and foresight are removed
 
 **Recorded:** 2026-12-27 · an approved trim of what canon carries; canon is in maintenance mode
