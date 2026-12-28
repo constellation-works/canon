@@ -2349,6 +2349,124 @@ fn check_by_rule_reports_unrunnable_or_tampered_copy_as_typed_error() {
     assert_eq!(tampered_error["code"], "check_failed");
 }
 
+/// How each mode reports one ending of `check.sh`. Ordinary `check` and its
+/// MCP tool keep the payload, and `check` names how an abnormal ending came
+/// about without the script's own words; `--by-rule`, its MCP tool and
+/// `baseline` give no payload, add the first line that is not blank, and
+/// read a cannot-run marker before the exit.
+#[test]
+fn each_mode_keeps_its_own_detail_for_a_script_that_failed() {
+    const PATH: &str = "docs/standards/check.sh";
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    let at = dir.to_str().unwrap();
+    let said = "printf '\\n  \\nfirst words\\nsecond\\n'";
+    let failed = "printf 'note\\ncanon check: FAIL: tampered\\n'";
+    let marked = "printf 'STD-01 §R1 src/a.rs:1: odd\\ncanon check: cannot run: no tool\\n'";
+    let cannot = |why: &str| {
+        (
+            2,
+            "check_cannot_run",
+            format!("{PATH} could not run ({why})"),
+        )
+    };
+    let refused = |what: &str| (1, "check_failed", format!("{PATH} failed{what}"));
+    let table = [
+        (
+            format!("{said}\nkill -9 $$"),
+            serde_json::Value::Null,
+            cannot("ended by a signal"),
+            cannot("ended by a signal: first words"),
+        ),
+        (
+            format!("{said}\nexit 3"),
+            3.into(),
+            cannot("exit 3"),
+            cannot("exit 3: first words"),
+        ),
+        (
+            "exit 3".to_owned(),
+            3.into(),
+            cannot("exit 3"),
+            cannot("exit 3"),
+        ),
+        (
+            format!("{said}\nexit 1"),
+            1.into(),
+            refused(": first words"),
+            cannot("exit 1: first words"),
+        ),
+        ("exit 1".to_owned(), 1.into(), refused(""), cannot("exit 1")),
+        (
+            format!("{failed}\nexit 1"),
+            1.into(),
+            refused(": tampered"),
+            refused(" before any script ran: tampered"),
+        ),
+        (
+            format!("{marked}\nexit 1"),
+            1.into(),
+            refused(": STD-01 §R1 src/a.rs:1: odd"),
+            cannot("no tool"),
+        ),
+    ];
+    let mut session = support::mcp::Session::like_the_binary(&fx, None);
+    for (script, exit, ordinary, counted) in table {
+        std::fs::write(dir.join(PATH), format!("{script}\n")).unwrap();
+        let printed = assert_fails(&fx, &["check", "--dir", at], &ordinary);
+        let payload: serde_json::Value = serde_json::from_str(&printed).unwrap();
+        assert_eq!(payload["exit"], exit, "{script}: {payload}");
+        for args in [
+            &["check", "--by-rule", "--dir", at][..],
+            &["baseline", "--dir", at],
+        ] {
+            assert_eq!(assert_fails(&fx, args, &counted), "", "{script} {args:?}");
+        }
+
+        let called = session.call("check", &serde_json::json!({"dir": at}));
+        assert_eq!(called["isError"], false, "{script}: {called}");
+        assert_eq!(called["structuredContent"], payload, "{script}");
+        let called = session.call("check", &serde_json::json!({"dir": at, "by_rule": true}));
+        assert_eq!(called["isError"], true, "{script}: {called}");
+        let error = &called["structuredContent"];
+        assert_eq!(error["code"], counted.1, "{script}: {error}");
+        assert!(error.to_string().contains(&counted.2), "{script}: {error}");
+    }
+    session.close();
+}
+
+/// Assert that `args` exits, names its code and ends its message as
+/// `expected` says, as text and as JSON, and return its `--json` stdout.
+fn assert_fails(fx: &Fixture, args: &[&str], expected: &(i32, &str, String)) -> String {
+    let (code, name, message) = expected;
+    let shown = run_in_deadline(fx, fx.home().as_path(), args);
+    let stderr = text(&shown.stderr);
+    assert_eq!(shown.status.code(), Some(*code), "{args:?}: {stderr}");
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.starts_with("error: ") && line.ends_with(message)),
+        "{args:?}: {message}\n{stderr}"
+    );
+    let out = run_in_deadline(fx, fx.home().as_path(), &[args, &["--json"]].concat());
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(*code), "{args:?}: {stderr}");
+    let error: serde_json::Value = stderr
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str(line).ok())
+        .unwrap_or_default();
+    assert_eq!(error["code"], *name, "{args:?}: {stderr}");
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap_or_default()
+            .ends_with(message),
+        "{args:?}: {message}\n{stderr}"
+    );
+    text(&out.stdout)
+}
+
 #[test]
 fn check_by_rule_does_not_hide_silent_script_failure_behind_findings() {
     let fx = Fixture::new();

@@ -75,6 +75,7 @@ Additional per-app details:
 
 - **`amend` operations:** Supports `create`, `add`, `change`, `retire`, `merge`, and `editorial`, plus format 2 operations `convert`, `place`, `transfer`, `split`, `subgroup`, `status`, `principle`, `retire-standard`, and the single `renumber`.
 - **`check` and `sync` concurrency:** `check` never holds its shared advisory lock while `check.sh` runs. It holds it once before, to read the pins, check that a format 2 `check.sh` is current, compare `--base` and take the generation stamp, and once after, to take the second stamp. Checks therefore overlap, and a `sync` that writes between the stamps is detected and refused. `sync` owns the canon-commit reader and generation stamp shared with `check`.
+- **`check` failure details:** `check/failure.rs` holds the one selection of the first failure line (the text after the first `FAIL: `, else the first line that is not blank) and the one description of how the script ended. An ordinary check reads them through `Outcome::failure()`: the detail is absent when nothing was printed, and a script that could not run is described without its output. `--by-rule` and `baseline` read them in `scan`, which reads a `canon check: cannot run` line before the exit, falls back to `it printed nothing`, and adds the first line that is not blank to the description.
 - **`inbox` backends and isolation:** Uses either `canon-store` or the command named by `<root>/config.toml`, never both; bad rows are isolated and refused by id. `inbox` exports `unresolved()` for `status`.
 - **Format leaf (`date`):** `format/date.rs` holds the `YYYY-MM-DD` date parser shared as a leaf by the other `format/` modules.
 
@@ -113,8 +114,9 @@ app/                 Defines one app per subject; imports composition, format, g
     write.rs         one flow: --admit and its deviation checked, the declaration, baseline and vendored copy stamped and read, the scripts run through check's scan without a lock, then under the worktree lock the stamps compared and the file written whole, or removed when empty
     rule.rs          pure: the admitted rule, whether a deviation allows it, the counts by rule and path, the rewrite that only lowers but for the admitted rule
   check/
-    mod.rs           Command, Outcome, Error, exec, as for init; CheckApp (nothing audited); the bound on listed findings; scan (shared with baseline)
+    mod.rs           Command, Outcome, Error, exec, as for init; CheckApp (nothing audited); the bound on listed findings; scan (shared with baseline); Outcome::failure and its ScriptFailure, for the surface
     base.rs          with --base: the baseline and the lock's pinned trees at the base commit, read from git objects, then compared with the working tree's under the shared lock
+    failure.rs       pure: the first failure a script printed and how it ended in words, for Outcome::failure and report.rs
     report.rs        with --by-rule: check.sh run via execute, its finding lines (scan, shared with baseline), the baseline stamped and read before it and refused as concurrent_edit if it differs from the stamp after a scan that ran to a count, then the counts
     rule.rs          pure: the ratchet for --base, and for --by-rule the finding line's grammar, the counts per rule with the baseline's total, and the bounded list
     run.rs           two flows: check (declaration, each pin measured against the canon when reachable, then the shared repository lock with the pins re-read (refused as concurrent_edit if changed) and the generation stamped, then check.sh unlocked and the declaration's problems read, then the stamp again under the lock (refused as concurrent_edit if changed)); execute, the run without the measuring or --base, for --by-rule and baseline
