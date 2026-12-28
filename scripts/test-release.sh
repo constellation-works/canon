@@ -416,7 +416,9 @@ gate_refuses_without_main() {
     history "$work/p5"
     git -C "$work/p5" update-ref -d refs/remotes/origin/main
     local said
-    ! said=$(promote "$work/p5" gate v1.1.0 2>&1) && grep -q 'no main branch' <<<"$said"
+    ! said=$(promote "$work/p5" gate v1.1.0 2>&1) && grep -q 'no main branch' <<<"$said" &&
+        grep -q 'git fetch' <<<"$said" && grep -q 'operator creates it' <<<"$said" &&
+        grep -q 'RELEASING.md' <<<"$said"
 }
 
 # What merging the promotion pull request leaves on main.
