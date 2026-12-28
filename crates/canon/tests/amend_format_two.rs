@@ -2312,6 +2312,29 @@ fn an_index_only_maximum_rule_number_exhausts_add_split_and_transfer() {
             "{error}"
         );
     }
+
+    for (rule, code) in [
+        ("R1", "rule_exists"),
+        ("R2", "rule_retired"),
+        ("R4", "rule_number_used"),
+    ] {
+        let mut named = add.clone();
+        named["rule"] = json!(rule);
+        let error = canon.refused(code, &named);
+        let message = error["error"].as_str().unwrap();
+        assert!(!message.contains("R0"), "{error}");
+        assert!(!message.contains("next free"), "{error}");
+    }
+}
+
+#[test]
+fn an_index_only_rule_number_below_the_limit_cannot_be_reused() {
+    let canon = Canon::new(|dir| reserve_index_number_without_bullet(dir, "R4", 4));
+    let add = json!({"op": "add", "standard": "STD-01", "expect_version": 3,
+        "rule": "R4", "cluster": "Subject", "text": "A subject MUST stay clear.",
+        "why": "Readers need a clear subject.", "check": "review-only",
+        "kind": "review", "origin": "direction", "changelog": "adds a rule."});
+    canon.refused("rule_number_used", &add);
 }
 
 #[test]
