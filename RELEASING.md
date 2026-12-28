@@ -134,6 +134,8 @@ Each release's `install.sh` embeds the key that signed that release, so publishe
 
 Keep `main` protected so changes require a pull request. Under **Settings → General → Pull Requests**, enable **Allow merge commits** (`allow_merge_commit`). [`scripts/release-promote.sh gate`](scripts/release-promote.sh) reads the fetched refs and uses `gh` to confirm this setting on `constellation-works/canon`. If the setting is disabled or the read fails, stop and check the setting and your GitHub access. The gate changes neither settings nor refs.
 
+Both `gate` and `verify` read the refs as last fetched, so fetch first (`git fetch origin --tags` before `gate`, `git fetch origin` before `verify`). If either refuses because `origin` has no `main` branch, fetch again and retry: the branch may simply be unfetched. If the remote still has no `main`, the operator must establish it before the first promotion: create `main` at the first release's tagged commit and protect it (pull requests only, with merge commits allowed). No task or agent creates or protects it; that setup stays with the operator.
+
 ```sh
 git fetch origin --tags &&
 scripts/release-promote.sh gate vX.Y.Z &&

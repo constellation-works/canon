@@ -31,8 +31,8 @@ remote=${REMOTE:-origin}
 release=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}") || fail "no tag $tag"
 tree=$(git rev-parse "$release^{tree}")
 main=$(git rev-parse --verify --quiet "refs/remotes/$remote/main^{commit}") ||
-    fail "$remote has no main branch; an operator creates it before the first promotion \
-(RELEASING.md)"
+    fail "$remote has no main branch; fetch first (git fetch $remote), and if the remote \
+still has no main, an operator creates it before the first promotion (RELEASING.md)"
 
 if [[ $mode == gate ]]; then
     git merge-base --is-ancestor "$release" "refs/remotes/$remote/agent-main" ||
