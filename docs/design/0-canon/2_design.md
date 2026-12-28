@@ -206,10 +206,12 @@ of every part (in format 2, the common part and each subgroup), the same bullets
 the `[Rn]` tables of the `rules.toml` index. The cluster or part the change names is used only
 to place the rule after allocation, so numbers inside a cluster need not be sequential. A
 `rules.toml` entry with no bullet still counts: it reserves its number, even though `lint`
-reports it (`index_extra`). An explicit `rule` on `add` is refused as `rule_exists` when a live
-bullet holds it (in the working tree or at `HEAD`), as `rule_retired` when a retired bullet
-holds it, and as `rule_number_used` when no bullet holds it but it is at or below the high-water
-mark — an index-only reservation, or a gap below a removed rule. Above the mark it is taken.
+reports it (`index_extra`). An explicit `rule` on `add` is checked retired first: a retired
+bullet in the working tree or at `HEAD` is refused as `rule_retired`, even when a live bullet
+holds the number in the other place — so an uncommitted `retire` of a rule still live at `HEAD`
+is already refused as `rule_retired`. Otherwise a live bullet is `rule_exists`, and no bullet at
+or below the high-water mark is `rule_number_used` — an index-only reservation, or a gap below
+a removed rule. Above the mark it is taken.
 When the mark is `R4294967295`, from any of those sources, an `add` with no rule is refused as
 `rule_number_exhausted`, and an explicit add keeps the refusal above with no next-free hint.
 

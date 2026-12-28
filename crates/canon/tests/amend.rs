@@ -982,6 +982,21 @@ fn a_retired_number_is_never_reused() {
 }
 
 #[test]
+fn explicit_add_after_an_uncommitted_retire_is_refused_as_retired() {
+    let canon = Canon::new();
+    let cluster = canon.cluster_of("STD-11", 5);
+    canon.amend(
+        json!({"op": "retire", "standard": "STD-11", "rule": "R5", "text": "Gone.",
+        "changelog": "retires R5."}),
+    );
+    // No commit: R5 is still live at HEAD, but the retired working-tree
+    // bullet is checked before the live one.
+    let mut reuse = add("STD-11", cluster.as_deref(), "Reuse.");
+    reuse["rule"] = json!("R5");
+    canon.refused("rule_retired", reuse);
+}
+
+#[test]
 fn add_takes_the_next_free_number_past_a_retired_or_pending_one() {
     let canon = Canon::new();
     let top = canon.max_rule("STD-08");
