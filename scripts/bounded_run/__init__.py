@@ -193,14 +193,20 @@ def git_run(*args, root, timeout, env=None, stdout_limit=STDOUT_LIMIT, stderr_li
     final sweep is refused while a `GitError` is already being raised, the
     result holds that error and then the refusal.
     """
-    command = " ".join(["git", *args])
+    return command_run(["git", "-C", os.fspath(root), *args], timeout=timeout, env=env,
+                       stdout_limit=stdout_limit, stderr_limit=stderr_limit)
+
+
+def command_run(argv, *, timeout, env=None, stdout_limit=STDOUT_LIMIT, stderr_limit=STDERR_LIMIT):
+    """Run a command with the same deadline, output limits and group cleanup as Git."""
+    command = " ".join(argv)
     try:
         # Files avoid a full pipe blocking Git while we observe its exit without
         # reaping it. The unreaped leader reserves the process group ID until
         # the final sweep has stopped any inherited helpers.
         with _cancellation() as pending, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
             process = subprocess.Popen(
-                ["git", "-C", os.fspath(root), *args],
+                argv,
                 stdin=subprocess.DEVNULL,
                 stdout=stdout,
                 stderr=stderr,

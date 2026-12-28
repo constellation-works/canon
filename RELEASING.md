@@ -132,7 +132,7 @@ Each release's `install.sh` embeds the key that signed that release, so publishe
 
 `main` receives only releases. Open a pull request from the exact tagged commit and merge it with a merge commit. Never push to `main` directly or promote the `agent-main` tip.
 
-Keep `main` protected so changes require a pull request. Under **Settings → General → Pull Requests**, enable **Allow merge commits** (`allow_merge_commit`). [`scripts/release-promote.sh gate`](scripts/release-promote.sh) reads the fetched refs and uses `gh` to confirm this setting on `constellation-works/canon`. If the setting is disabled or the read fails, stop and check the setting and your GitHub access. The gate changes neither settings nor refs.
+Keep `main` protected so changes require a pull request. Under **Settings → General → Pull Requests**, enable **Allow merge commits** (`allow_merge_commit`). [`scripts/release-promote.sh gate`](scripts/release-promote.sh) reads the fetched refs and uses `gh` to confirm this setting on `constellation-works/canon`. The lookup has a 10-second deadline, followed by a 0.5-second termination grace period and process cleanup. If the setting is disabled, the read fails, or it times out, stop and check the setting and your GitHub access before retrying. The gate needs Python 3 and changes neither settings nor refs.
 
 ```sh
 git fetch origin --tags &&

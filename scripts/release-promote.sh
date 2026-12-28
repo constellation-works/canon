@@ -37,9 +37,9 @@ main=$(git rev-parse --verify --quiet "refs/remotes/$remote/main^{commit}") ||
 if [[ $mode == gate ]]; then
     git merge-base --is-ancestor "$release" "refs/remotes/$remote/agent-main" ||
         fail "$tag ($release) is not on $remote/agent-main"
-    allowed=$(gh repo view github.com/constellation-works/canon \
-        --json mergeCommitAllowed --jq '.mergeCommitAllowed == true') ||
-        fail "could not read allow_merge_commit from GitHub; check gh access"
+    allowed=$(python3 "$(dirname "$0")/release-repo-setting.py") ||
+        fail "could not read allow_merge_commit from GitHub within 10 seconds; \
+check gh access and retry"
     [[ $allowed == true ]] ||
         fail "GitHub must confirm Allow merge commits (allow_merge_commit) is enabled for Canon"
     merged=$(git merge-tree --write-tree "$main" "$release") ||

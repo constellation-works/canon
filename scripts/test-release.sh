@@ -71,6 +71,8 @@ case "$1 $2" in
         case "$FAKE_MERGE" in
             unreadable) echo true; exit 1 ;;
             empty) exit 0 ;;
+            stalled) exec sleep 30 ;;
+            oversized) printf '%0200d\n' 0 ;;
             *) echo "$FAKE_MERGE" ;;
         esac ;;
     "release view")
@@ -372,7 +374,7 @@ gate_requires_merge_commits() {
     local dir=$work/setting setting said before
     history "$dir" || return 1
     before=$(git -C "$dir" show-ref) || return 1
-    for setting in false empty unreadable; do
+    for setting in false empty unreadable oversized; do
         if said=$(FAKE_MERGE=$setting promote "$dir" gate v1.1.0 2>&1); then
             echo "gate accepted $setting: $said"
             return 1
@@ -380,6 +382,30 @@ gate_requires_merge_commits() {
         [[ $said == *allow_merge_commit* && $(git -C "$dir" show-ref) == "$before" ]] ||
             { echo "unexpected refusal for $setting: $said"; return 1; }
     done
+}
+
+gate_times_out_before_merge_tree() {
+    local dir=$work/timeout said before start elapsed real_git
+    history "$dir" || return 1
+    before=$(git -C "$dir" show-ref) || return 1
+    real_git=$(command -v git)
+    mkdir -p "$dir/bin"
+    cat >"$dir/bin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == merge-tree ]]; then touch "$FAKE_GH/merge-tree-called"; fi
+exec "$REAL_GIT" "$@"
+EOF
+    chmod +x "$dir/bin/git"
+    start=$SECONDS
+    if said=$(PATH="$dir/bin:$PATH" REAL_GIT="$real_git" FAKE_MERGE=stalled \
+        promote "$dir" gate v1.1.0 2>&1); then
+        echo "gate accepted a stalled lookup: $said"
+        return 1
+    fi
+    elapsed=$((SECONDS - start))
+    [[ $elapsed -ge 10 && $elapsed -le 14 && $said == *'did not finish within 10 seconds'* &&
+       $said == *'check gh access and retry'* && ! -e "$dir/merge-tree-called" &&
+       $(git -C "$dir" show-ref) == "$before" ]]
 }
 
 gate_refuses_a_tag_off_agent_main() {
@@ -483,6 +509,7 @@ for case in fresh_tag_publishes_every_asset_with_its_notes \
     retry_of_identical_public_release_writes_nothing retry_with_different_assets_refuses \
     existing_draft_refuses promotion_body_satisfies_evidence_workflow \
     gate_passes_for_a_tag_on_agent_main gate_requires_merge_commits \
+    gate_times_out_before_merge_tree \
     gate_refuses_a_tag_off_agent_main \
     gate_refuses_main_content_the_tag_lacks gate_refuses_a_conflict gate_refuses_without_main \
     verify_passes_for_a_merge_commit_of_the_tag verify_refuses_a_squash \
