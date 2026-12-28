@@ -1179,6 +1179,94 @@ fn relay_import_files_and_picks_up_entries_for_a_format_two_canon() {
     assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
 }
 
+/// A backend's bad row stops an import, whatever it claims, unless the item it
+/// carries as closed is a valid gap under the row's own id with no source.
+#[test]
+fn an_import_passes_over_only_a_closed_gap_that_names_no_source() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let relay = relay_spool(&fx);
+    let item = |changes: Value| {
+        let mut item = serde_json::json!({
+            "id": "tok-1", "canon": "example", "kind": "gap", "rule": "new",
+            "repo": null, "at": null, "text": "t", "quote": null, "source": null,
+            "state": "open", "outcome": null, "draft": null,
+            "filed": "2026-01-05T00:00:00Z", "updated": "2026-01-05T00:00:00Z"
+        });
+        for (field, value) in changes.as_object().unwrap() {
+            item[field] = value.clone();
+        }
+        item
+    };
+    let filed = item(serde_json::json!({
+        "id": "tok-2", "kind": "correction", "quote": "q", "source": "scribe:standard-1"
+    }));
+    let list = fx.elsewhere("answers/list.json");
+    let program = fx.elsewhere("answers/backend");
+    support::write_executable(
+        &program,
+        format!("#!/bin/sh\ncat > /dev/null\ncat '{}'\n", list.display()),
+    );
+    configure_backend(&fx, &program, 30, &[]);
+    let import = |closed: Option<Value>| {
+        let mut bad = serde_json::json!({"id": "tok-1", "reason": "closed elsewhere"});
+        if let Some(closed) = closed {
+            bad["closed_item"] = closed;
+        }
+        let listing = serde_json::json!({"items": [filed.clone()], "bad": [bad]});
+        std::fs::write(&list, listing.to_string()).unwrap();
+        json(
+            &fx,
+            &dir,
+            &[
+                "inbox",
+                "import",
+                "--from=scribe",
+                "--scribe-source=relay",
+                "--scribe-root",
+                relay.to_str().unwrap(),
+            ],
+        )
+    };
+
+    for blocked in [
+        None,
+        Some(Value::Null),
+        Some(serde_json::json!({"kind": "gap"})),
+        Some(item(serde_json::json!({"id": "tok-3"}))),
+        Some(item(
+            serde_json::json!({"kind": "miss", "rule": "STD-01@1 §R2"}),
+        )),
+        Some(item(
+            serde_json::json!({"kind": "correction", "quote": "q", "source": "s"}),
+        )),
+        Some(item(serde_json::json!({"quote": "q", "source": "s"}))),
+        Some(item(serde_json::json!({"source": "s"}))),
+        Some(item(serde_json::json!({"origin": "scribe:standard-1"}))),
+    ] {
+        let (code, refused) = import(blocked.clone());
+        assert_ne!(code, 0, "{blocked:?}: {refused}");
+        assert_eq!(
+            refused["code"], "inbox_import_blocked",
+            "{blocked:?}: {refused}"
+        );
+        assert!(!relay.join("outbox").exists(), "{blocked:?}");
+    }
+
+    let (code, imported) = import(Some(item(serde_json::json!({}))));
+    assert_eq!(code, 0, "{imported}");
+    assert_eq!(imported["already"][0]["id"], "tok-2", "{imported}");
+    assert_eq!(imported["bad"].as_array().unwrap().len(), 1, "{imported}");
+    assert_eq!(imported["bad"][0]["id"], "tok-1");
+    let reason = imported["bad"][0]["reason"].as_str().unwrap();
+    assert!(reason.contains("closed elsewhere"), "{reason}");
+
+    // The listing never shows it as an item, closed or not.
+    let (_, listed) = json(&fx, &dir, &["inbox", "list", "--all"]);
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed["bad"], imported["bad"], "{listed}");
+}
+
 /// A cli import whose scribe refuses every pickup warns on each run, retries
 /// the pickup each time the entry is still active and unpicked up, and stops
 /// retrying once scribe no longer lists it.

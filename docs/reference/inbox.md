@@ -4,7 +4,7 @@ reader: Maintainers, reviewers and agents filing canon feedback, triaging inbox 
 question: How do you file, draft, resolve and import canon inbox items, and how do you configure a command backend?
 summary: Command reference for canon gap, canon inbox, importing corrections from Scribe and configuring a command backend.
 created_date: 2026-12-10
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 ---
 
 # Inbox
@@ -131,7 +131,21 @@ If a pickup cannot be noted or queued, `canon` emits a warning and keeps the fil
 
 A persistent refusal warns again on each import; entries that become inactive or picked up get no retry and no warning.
 
-While the inbox holds any bad row, its source cannot be read, so import refuses before filing anything with `inbox_import_blocked`. Do not run two imports concurrently: they can each file the same entry.
+While the inbox holds a bad row, its source cannot be read, so import refuses before filing anything with `inbox_import_blocked`. The one exception is a [closed gap](#closed-gaps), which the import passes over and reports. Do not run two imports concurrently: they can each file the same entry.
+
+#### Closed gaps
+
+A command backend can keep its own record of an item, and someone can close that record without going through `canon`. The item then still says `open`, so the backend reports it as a bad row, and may add the item it read as `closed_item` (see [Protocol 1](#process-isolation-and-protocol-1)).
+
+`inbox import` passes over a bad row only when its `closed_item` passes every item check, has the row's `id`, is a `gap`, and has no `quote` or `source`. No Scribe entry can have been filed as such an item, so nothing is filed twice. Every other bad row still refuses the import, including a closed `miss` or `correction`. The built-in store has no closed gaps: each of its bad rows refuses the import.
+
+A closed gap stays a bad row everywhere else:
+
+- `inbox import` lists it in `bad` and warns `inbox row <id> is bad: <reason>`.
+- `inbox list` shows it in `bad` with the same warning, never in `items`, whatever the filter. `status` counts it in `bad`.
+- With the Orbit adapter, `inbox show`, `inbox draft`, `inbox resolve` and `amend --item` refuse it.
+
+It needs no action for imports to run. To clear it, repair the backend's record, then record the outcome with `canon inbox resolve <ID>`. The [adapter's README](../../plugin/.orbit-plugin/README.md#a-friction-closed-in-orbit) gives the steps for the Orbit backend.
 
 ### Local Scribe CLI mode (`--scribe-source cli`)
 
@@ -159,7 +173,9 @@ A stale list means the relay has published no fresh snapshot—either its host i
 
 With `--json`, `inbox import` returns:
 
-`{"canon", "filed": [{"entry", "item", "unnoted"}], "already": [{"entry", "id", "unnoted"}], "skipped": [{"entry", "reason"}], "deferred": [{"entry", "until"}]}`
+`{"canon", "filed": [{"entry", "item", "unnoted"}], "already": [{"entry", "id", "unnoted"}], "skipped": [{"entry", "reason"}], "deferred": [{"entry", "until"}], "bad": [{"id", "reason"}]}`
+
+`bad` holds the [closed gaps](#closed-gaps) the import passed over, and is empty when there are none.
 
 With the built-in store, an imported correction's quote stays local; with a command backend, `canon` sends it in the `add` request. In either case, a draft holding it is refused (`item_quote_in_draft`).
 
@@ -187,7 +203,7 @@ There is one backend per deployment: once `[inbox]` is set, items are filed, lis
 | Request | Answer |
 |---|---|
 | `{"protocol": 1, "op": "add", "key": KEY, "item": ITEM}` (`ITEM` without `id`, with `filed` and `updated`) | `{"item": ITEM}`, the stored item with the id the command assigned |
-| `{"protocol": 1, "op": "list"}` | `{"items": [ITEM, ...], "bad": [{"id", "reason"}]}` in any order (`canon` sorts lowest id first); `bad` optional |
+| `{"protocol": 1, "op": "list"}` | `{"items": [ITEM, ...], "bad": [{"id", "reason", "closed_item"}]}` in any order (`canon` sorts lowest id first); `bad` and `closed_item` optional |
 | `{"protocol": 1, "op": "show", "id": ID}` | `{"item": ITEM}` |
 | `{"protocol": 1, "op": "draft", "expect_state": STATE, "expect_updated": TIME, "item": ITEM}` | `{"item": ITEM}`, as stored |
 | `{"protocol": 1, "op": "resolve", "expect_state": STATE, "expect_updated": TIME, "item": ITEM}` | `{"item": ITEM}`, as stored |
@@ -197,6 +213,7 @@ There is one backend per deployment: once `[inbox]` is set, items are filed, lis
 - **`ITEM`:** matches `canon inbox show --json`.
 - **`KEY`:** 64 hex digits, the SHA-256 of the sent `ITEM` without `id`, `filed`, or `updated`. Retries of the same filing send the same `KEY`. A backend that may be retried after a lost reply should be idempotent on `key`, returning the existing item instead of creating a duplicate.
 - **`ID`:** a positive decimal up to `2^63 - 1`, or a token of 1 to 64 ASCII letters, digits, `.`, `_`, `:`, or `-`, not starting with `-`. Digits with a leading zero, `0`, or numbers past `2^63 - 1` are tokens.
+- **`closed_item`:** the `ITEM`, `id` included, of a bad row whose own record in the backend is closed. Send it only when the item reads without ambiguity; otherwise leave it out, and the row blocks imports. `canon` uses it only to decide whether an import may pass over the row ([Closed gaps](#closed-gaps)). A `canon` without this field refuses a `list` answer that carries it as `inbox_backend_failed`, so upgrade `canon` before or with the backend.
 - **`expect_state` and `expect_updated`:** `draft` and `resolve` must replace the item only if its state and `updated` still match; otherwise refuse with `item_changed`. `expect_updated` is opaque—`canon` echoes `show`'s `updated` string byte for byte. Backends should change `updated` on every write (1-second timestamps let two writes in one second collide).
 
 ### Answer validation and backend errors
@@ -251,7 +268,7 @@ With `--json`, one item is:
 
 A listing (`inbox list --json`) is `{"canon", "items", "bad"}`.
 
-A stored row that fails contract checks (such as one edited by hand, or a `drafted` or `applied` row with no draft) is isolated as a **bad row**: listed in `bad` as `{"id", "reason"}` and warned regardless of filters, and refused as `item_bad` by every command that names it while other items keep working. The exception is `inbox import`, which refuses while any row is bad.
+A stored row that fails contract checks (such as one edited by hand, or a `drafted` or `applied` row with no draft) is isolated as a **bad row**: listed in `bad` as `{"id", "reason"}` and warned regardless of filters, and refused as `item_bad` by every command that names it while other items keep working. The exception is `inbox import`, which refuses while any row is bad, apart from [closed gaps](#closed-gaps).
 
 ### Refusal codes
 
@@ -267,7 +284,7 @@ A stored row that fails contract checks (such as one edited by hand, or a `draft
 | `item_quote_in_draft` | A draft contains the correction's quote (case and spacing ignored). |
 | `item_other_canon` | `amend --item` run in a canon other than the item's canon. |
 | `item_id_exhausted` | Built-in store reached the maximum decimal id (`2^63 - 1`). |
-| `inbox_import_blocked` | Inbox contains one or more bad rows, so import cannot check existing sources. |
+| `inbox_import_blocked` | Inbox contains one or more bad rows other than [closed gaps](#closed-gaps), so import cannot check existing sources. |
 | `scribe_failed`, `scribe_timeout` | Local `scribe` failed, returned malformed/truncated JSON, or exceeded its 60-second deadline. |
 | `scribe_relay_unavailable` | Relay manifest or list is missing, unreadable, malformed, wrong-tag, wrong-format, or truncated, or a pickup queue is unreadable or malformed. |
 | `scribe_relay_stale` | Valid relay list is older than 10 minutes. |

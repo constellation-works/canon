@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 status: Accepted
 feature: 0-canon
 type: design
@@ -468,7 +468,12 @@ onto an item.
 - An entry the owner can still cancel (`action.past_cancel_window` not true) is deferred:
   scribe refuses its pickup, and a later import files it, as the Orbit intake does.
 - While the inbox holds a bad row the import is refused (`inbox_import_blocked`): a bad row's
-  source cannot be read, so its entry would be filed again on every run.
+  source cannot be read, so its entry would be filed again on every run. One bad row is passed
+  over and reported instead (amended 2026-12-28): a gap with no source that the command says
+  its own record closed. The command hands canon the item it read (`closed_item`) and canon
+  checks the kind, the source and the id, so the rule stays canon's. The command vouches only
+  that its record is closed and the item is unambiguous. The row stays bad on every
+  surface, because the item's recorded state is wrong, and canon repairs no stored record.
 - Concurrent imports are not serialized: two at once can file one entry twice. Imports run
   from one routine or by hand, so no lock is kept.
 - A write names the state and the update time canon read (`expect_state`,

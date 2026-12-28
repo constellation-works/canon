@@ -206,6 +206,42 @@ with the lowest-numbered one instead of filing another. A request without a key 
 and a friction stored without a key still reads. A draft or resolve compares the item's state and
 `updated` before it writes, under a lock on this host.
 
+### A friction closed in Orbit
+
+Close an item with `canon inbox resolve`, which writes the outcome into the block. Someone who
+instead resolves the friction in Orbit and appends notes leaves a block that no longer ends the
+body and may still say `open`. The adapter never lists such a friction as an item. It is a bad row
+whose reason says that the friction is resolved in Orbit, that notes follow the block, and which
+state the block gives.
+
+The row also carries the item, as `closed_item`, when all of this holds:
+
+- the friction's Orbit status is `resolved`;
+- `canoninbox v1` appears once in the whole body, so no quoted or later block competes;
+- the body up to the end of the block is exactly what the adapter writes for that item;
+- the notes contain neither `canoninbox` nor `scribe:`, in any letter case.
+
+canon then lets `canon.intake` import past the row if the item is a gap with no source
+([Closed gaps](../../docs/reference/inbox.md#closed-gaps)), and the answer names the row in
+`imported.bad`. Any other friction with text after its block, such as an open one or a correction,
+gives no such pass, and `canon.intake` answers `inbox_import_blocked`.
+
+Whether or not a pass applies, a keyed `add` of an item read this way is refused as `item_closed`,
+naming the friction, unless a readable friction holds the same key. Nothing is filed twice.
+
+The adapter changes no stored friction by itself. To repair one, as the operator:
+
+1. Find its id and reason in `bad` from `canon inbox list`, run against the adapter's data
+   directory, or in `imported.bad`. `canon.status` gives only the count.
+2. Copy the notes elsewhere, such as a comment on the task that fixed the gap. Then replace the
+   friction's body with the same text cut after the block's closing fence (`orbit.friction`,
+   action `update`, `id` and `body`). Do not edit the block or the text above it.
+3. The block reads again, so the item lists in the state its block gives. Unless that is an end
+   state, record the outcome at once with `canon inbox resolve <id>`.
+
+These steps do not repair a damaged block: restore its JSON first. Upgrade canon with the adapter:
+an older canon refuses the inbox listing when a row carries `closed_item`.
+
 Orbit binds plugin callbacks to the calling workspace, including when `inbox_scope = "shared"`.
 Consequently `canon.status` and `canon.intake` in the canon workspace cannot see an adopter's
 frictions. To submit an adopter correction for intake, run `canon.gap` in the canon workspace,

@@ -349,11 +349,7 @@ pub(super) fn output(outcome: Outcome) -> Output {
                 items: items.iter().map(WireItem::from).collect(),
                 bad: bad.iter().map(InboxBad::from).collect(),
             };
-            let mut warnings: Vec<String> = payload
-                .bad
-                .iter()
-                .map(|bad| format!("inbox row {} is bad: {}", bad.id, bad.reason))
-                .collect();
+            let mut warnings: Vec<String> = payload.bad.iter().map(InboxBad::warning).collect();
             warnings.extend(shadowed_warning(shadowed));
             let notice = payload.items.is_empty().then(|| {
                 let scope = payload.canon.as_ref().map_or_else(
@@ -410,6 +406,7 @@ fn import_output(imported: Imported) -> Output {
         already,
         skipped,
         deferred,
+        bad,
         path,
     } = imported;
     let payload = InboxImportPayload {
@@ -444,6 +441,7 @@ fn import_output(imported: Imported) -> Output {
                 until: deferred.until,
             })
             .collect(),
+        bad: bad.iter().map(InboxBad::from).collect(),
     };
     let unnoted = payload
         .filed
@@ -455,7 +453,7 @@ fn import_output(imported: Imported) -> Output {
                 .iter()
                 .map(|linked| (&linked.entry, &linked.unnoted)),
         );
-    let warnings = unnoted
+    let mut warnings: Vec<String> = unnoted
         .filter_map(|(entry, issue)| match issue {
             None => None,
             Some(InboxUnnoted::NotNoted(why)) => Some(format!(
@@ -466,6 +464,7 @@ fn import_output(imported: Imported) -> Output {
             }
         })
         .collect();
+    warnings.extend(payload.bad.iter().map(InboxBad::warning));
     let notice = format!(
         "imported {} scribe entries for canon {} ({} filed before, {} skipped, {} deferred), in {}",
         payload.filed.len(),

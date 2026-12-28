@@ -16,6 +16,10 @@ moment can both pass the compare, a limit the friction store sets.
 the friction's body, on the line before the marker, and an `add` first looks for a friction that
 holds the key (under the same host lock) and answers with the first one stored instead of filing a
 second. A request without a key, and a friction stored without one, stay readable and supported.
+
+A friction someone resolved in Orbit with notes after its item block is a bad row, never an item:
+what the block says is no longer true. When nothing in it is ambiguous (`parse_annotated`), the row
+also carries the item as `closed_item`, and canon decides whether an import may pass over it.
 """
 
 import fcntl
@@ -37,6 +41,9 @@ FALLBACK_TAG = "docs"
 SEARCH_LIMIT = 1000
 STATUS = {"open": "open", "drafted": "triaged", "applied": "resolved", "rejected": "resolved",
           "covered": "resolved"}
+RESOLVED = "resolved"
+# How canon names a scribe entry in an item's `source`.
+SCRIBE_SOURCE = "scribe:"
 # The authoritative block ends the body, and `body` writes it after the text, which may quote a
 # marker-like fence. So a match may not have a later marker block after it.
 KEY_LABEL = "Add key: "
@@ -45,6 +52,10 @@ _ITEM_ID = re.compile(r"[A-Za-z0-9._:][A-Za-z0-9._:-]{0,63}")
 _BLOCK = re.compile(r"^(?:" + re.escape(KEY_LABEL) + r"([0-9a-f]{64})\n)?" + re.escape(MARKER)
                     + r"\n```json\n(?!.*^" + re.escape(MARKER) + r"\n```json\n)(.*)\n```\s*\Z",
                     re.S | re.M)
+# A one-line block that text follows; `parse_annotated` says when it is trusted.
+_ANNOTATED = re.compile(r"^(?:" + re.escape(KEY_LABEL) + r"([0-9a-f]{64})\n)?" + re.escape(MARKER)
+                        + r"\n```json\n(.*)\n```\n", re.M)
+UNREAD = "the friction's item block does not read"
 
 
 def main():
@@ -99,9 +110,14 @@ class Backend:
         if key is None:
             return self._file(item, None)
         with _lock():
-            for found in self._entries():
-                if found["key"] == key and found["item"] is not None:
+            keyed = [found for found in self._entries() if found["key"] == key]
+            for found in keyed:
+                if found["item"] is not None:
                     return dict(found["item"], id=found["id"])
+            if keyed:
+                # Answering with its item would present it as open; filing would duplicate it.
+                raise ToolError("item_closed", "friction %s already holds this item: %s"
+                                % (keyed[0]["id"], keyed[0]["reason"]))
             return self._file(item, key)
 
     def _file(self, item, key):
@@ -121,7 +137,11 @@ class Backend:
         return dict(stored, id=friction_id)
 
     def _entries(self):
-        """Each friction this backend stored, lowest id first: id, item (None if unread), key."""
+        """Each friction this backend stored, lowest id first.
+
+        `item` is None for a bad row, and `reason` then says why. A bad row has a `closed_item`,
+        and a `key` if it was filed with one, only when `parse_annotated` reads it.
+        """
         query = {"kind": "friction", "query": QUERY, "all": True, "limit": SEARCH_LIMIT}
         if self.scope == "shared":
             query["scope"] = "shared"
@@ -136,16 +156,27 @@ class Backend:
                 continue
             seen.add(friction_id)
             item, key = parse_keyed(text)
-            entries.append({"id": friction_id, "item": item, "key": key})
+            closed, reason = None, None
+            if item is None:
+                reason = UNREAD
+                if record.get("status") == RESOLVED:
+                    closed, key = parse_annotated(text)
+                if closed is not None:
+                    reason = ("the friction is resolved in Orbit and notes follow its item block, "
+                              "which says %s" % closed["state"])
+            entries.append({"id": friction_id, "item": item, "key": key, "closed_item": closed,
+                            "reason": reason})
         return sorted(entries, key=lambda entry: _order(entry["id"]))
 
     def list(self):
-        """Every item this backend stored and the frictions whose block does not read."""
+        """Every item this backend stored, and a bad row for each friction that is not one."""
         items, bad = [], []
         for entry in self._entries():
             if entry["item"] is None:
-                bad.append({"id": entry["id"],
-                            "reason": "the friction's item block does not read"})
+                row = {"id": entry["id"], "reason": entry["reason"]}
+                if entry["closed_item"] is not None:
+                    row["closed_item"] = dict(entry["closed_item"], id=entry["id"])
+                bad.append(row)
             else:
                 items.append(dict(entry["item"], id=entry["id"]))
         return items, bad
@@ -159,7 +190,7 @@ class Backend:
         for entry in self._entries():
             if entry["id"] == item_id:
                 if entry["item"] is None:
-                    raise ToolError("item_bad", "item %s does not read" % item_id)
+                    raise ToolError("item_bad", "item %s is bad: %s" % (item_id, entry["reason"]))
                 return entry["item"], entry["key"]
         raise ToolError("item_not_found", "no inbox item %s" % item_id)
 
@@ -292,6 +323,34 @@ def parse_keyed(text):
     except ValueError:
         return None, None
     return (item, match.group(1)) if isinstance(item, dict) else (None, None)
+
+
+def parse_annotated(text):
+    """(item, add key) of a friction body whose block is followed by notes, or (None, None).
+
+    Text after the block means someone edited the body by hand, so the block is trusted only when
+    nothing else could be the item or name its source:
+
+    - the marker appears once in the whole body, so no quoted or later block competes with it;
+    - the body up to the end of the block is byte for byte what `body` writes for that item, so
+      neither the block nor the account above it was cut, changed or quoted from another item;
+    - the notes name neither this record format nor a scribe entry.
+    """
+    text = text or ""
+    match = _ANNOTATED.search(text)
+    if not match or text.count(MARKER) != 1:
+        return None, None
+    try:
+        item = json.loads(match.group(2))
+    except ValueError:
+        return None, None
+    if not isinstance(item, dict) or item.get("state") not in tuple(STATUS):
+        return None, None
+    notes = text[match.end():].lower()
+    if (text[:match.end()] != body(item, match.group(1)) or QUERY in notes
+            or SCRIBE_SOURCE in notes):
+        return None, None
+    return item, match.group(1)
 
 
 class _lock:
