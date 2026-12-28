@@ -246,7 +246,8 @@ release-key-check:
 	sh scripts/check-installer-pubkey.sh
 
 # The release publish and promotion scripts against a fake gh and scratch
-# repositories (STD-16 R3 to R10); needs bash and Git 2.38 or later.
+# repositories (STD-16 R3 to R10). Needs bash, Git 2.38 or later, Python 3
+# (python3), openssl, sha256sum or shasum, and standard Unix utilities.
 release-test:
 	bash scripts/test-release.sh
 
