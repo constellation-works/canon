@@ -46,4 +46,4 @@ Start with [Using canon](usage.md) for the day-to-day workflow, or pick a subjec
 - [Design conventions](design/CONVENTIONS.md): how feature folders, frontmatter and decision records under `docs/design/` are laid out.
 - [Contributing](../CONTRIBUTING.md): local setup, required checks and agent workflow rules.
 - [Releasing](../RELEASING.md): operator procedure for validating, tagging and publishing a release.
-- [Documentation index](INDEX.md): generated list of the documents under `docs/` and at the repository root with their one-line summaries; it leaves out the vendored standards, the feature design folders, the root README and the agent instruction files.
+- [Documentation index](INDEX.md): generated list, with one-line summaries, of the Markdown documents at the repository root and under `docs/`, except itself, the vendored standards, the root `README.md`, the agent instruction files and the individual documents in feature folders (`docs/design/<folder>/` where the folder name starts with neither `_` nor `.`), which are represented by the single feature-board entry; archived and template design pages are included.
