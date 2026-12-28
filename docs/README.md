@@ -2,7 +2,7 @@
 type: guide
 summary: Start page for canon's documentation, organized by subject from setup and adoption through checking, authoring and maintainer guides.
 created_date: 2026-12-10
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 ---
 
 # canon documentation
@@ -46,4 +46,4 @@ Start with [Using canon](usage.md) for the day-to-day workflow, or pick a subjec
 - [Design conventions](design/CONVENTIONS.md): how feature folders, frontmatter and decision records under `docs/design/` are laid out.
 - [Contributing](../CONTRIBUTING.md): local setup, required checks and agent workflow rules.
 - [Releasing](../RELEASING.md): operator procedure for validating, tagging and publishing a release.
-- [Documentation index](INDEX.md): generated list of every document in the repository with its one-line summary.
+- [Documentation index](INDEX.md): generated list of the documents under `docs/` and at the repository root with their one-line summaries; it leaves out the vendored standards, the feature design folders, the root README and the agent instruction files.
