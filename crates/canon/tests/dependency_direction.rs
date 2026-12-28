@@ -380,3 +380,40 @@ fn check_dependency_direction_refuses_an_undeclared_import_for_every_row() {
         );
     }
 }
+
+#[test]
+fn check_dependency_direction_refuses_script_termination_in_the_check_handler() {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let root = temp.path();
+    let script = dependency_fixture(root);
+    let handler = root.join("crates/canon/src/command/check.rs");
+    fs::create_dir_all(handler.parent().unwrap()).unwrap();
+
+    // The app's accessor, the raw exit and a comment are the handler's to use.
+    fs::write(
+        &handler,
+        "// Ended::Signaled is the app's.\nfn output(outcome: Outcome) { let _ = (outcome.failure(), ended.code()); }\n",
+    )
+    .unwrap();
+    let (code, stderr) = run_dependency_direction(&temp, &script);
+    assert_eq!(code, Some(0), "{stderr}");
+
+    for source in [
+        "use canon_core::script::Ended;",
+        "use canon_core::{app::check, script::{Ended as End}};",
+        "fn why() { match ended { script::Ended::TimedOut => {} } }",
+        "fn why() { if let End::Exited(1) = ended {} }",
+        "fn why() -> u64 { canon_core::script::DEADLINE.as_secs() }",
+    ] {
+        fs::write(&handler, format!("//! Check.\n{source}\n")).unwrap();
+        let (code, stderr) = run_dependency_direction(&temp, &script);
+        assert_eq!(code, Some(1), "{source}: {stderr}");
+        for expected in [
+            format!("crates/canon/src/command/check.rs:2:{source}"),
+            "the check handler takes a script's failure from the check app's Outcome::failure"
+                .to_owned(),
+        ] {
+            assert!(stderr.contains(&expected), "{expected}\n{stderr}");
+        }
+    }
+}

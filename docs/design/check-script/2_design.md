@@ -2,7 +2,7 @@
 title: "Design: check script"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-26
+updated_date: 2026-12-27
 status: Accepted
 feature: check-script
 type: design
@@ -146,6 +146,20 @@ incomplete count as clean. `--standard` narrows the rows, not the run. The list
 under `--json` is cut at 200 findings, with `total` counting all. Through MCP it is the `check`
 tool with `by_rule`, annotated as one that may write because it runs code the client cannot see
 ([decision](../0-canon/4_decisions.md#the-mcp-surface)).
+
+The `check` app alone reads how a run failed, for every mode: the first failure line (the text
+after the first `FAIL: `, else the first line that is not blank) and how the script ended. The
+modes differ in what they do with it:
+
+| | `canon check` | `canon check --by-rule`, `canon baseline` |
+|---|---|---|
+| Exit 1 | `check_failed` after the payload, with the failure line, or none when nothing was printed | With a finding line, a count; else `check_failed` with the failure line when a `canon check: FAIL: ` line shows `check.sh` refused the run; else `check_cannot_run` |
+| `canon check: cannot run` line | Not read; the exit decides | Read before the exit: `check_cannot_run` with that line's text |
+| Any other exit but 0, a signal, the deadline, an interrupt | `check_cannot_run` after the payload, with how it ended | `check_cannot_run`, with how it ended and the first line that is not blank, when there is one |
+
+`canon check` returns its payload with these failures; the other two return the error alone.
+The MCP `check` tool follows the same split: an ordinary call returns the payload as its result
+and carries the failure only in the payload's `exit` and `lines`.
 
 Nothing is stored. A count is recomputed in seconds and a stored count goes stale at the next
 commit. The figure that is kept is the baseline (section 5), and `canon status --clones` reads

@@ -77,6 +77,8 @@ error.rs             Defines surface failures and remedies; imports no sibling m
 
 A command handler maps parsed arguments to an app's `Command`, calls `canon_core::app::<app>::exec` with the runtime and `Origin`, converts the `Outcome` into a payload, renders it, and settles the audit record (returning any `AuditWarning`). It opens no store, resolves no path, reads no environment variable, and enforces no domain rule.
 
+The `check` handler takes how the adopter's script failed from the `check` app's `Outcome::failure()` and only turns that `ScriptFailure` into the surface's `Failure`, raised after the payload; the payload's `exit` is the outcome's raw exit code. `scripts/check-dependency-direction.sh` refuses the script's termination variants and deadline in that handler.
+
 `completions` has no handler in `command/` and no app: after the global flag check, `run` calls `output/completion.rs` and returns before logging or the runtime starts, so it needs no data directory.
 
 `main` asks `canon-core` to capture the process environment once (`canon_core::capture_env()`, over `cw_app::Env::capture()`), then reads process arguments once; no environment read lives in this crate (STD-02 R7). `lib.rs` probes streams once and lets `cw-cli`'s `Terminal::decide` interpret `CANON_FORMAT`, `NO_COLOR`, `CLICOLOR_FORCE`, `TERM`, and `COLUMNS` to pick colour, width, and output mode; `cw-cli`'s logging setup reads `CANON_LOG`.

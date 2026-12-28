@@ -7,13 +7,14 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use super::failure::{ending, first_failure, first_line};
 use super::run::execute;
 use super::{ByRule, Error, FINDINGS, Finding, Outcome, Refusal, rule};
 use crate::app::resolve::RuleSets;
 use crate::composition::Ctx;
 use crate::format::baseline::{self, Entry};
 use crate::format::cite;
-use crate::script::{DEADLINE, Ended};
+use crate::script::Ended;
 use crate::worktree::{Error as WorktreeError, Stamp, Worktree};
 
 /// What one run of `check.sh` printed, read as findings.
@@ -114,7 +115,8 @@ pub(crate) fn scan(ctx: &Ctx<'_>, root: &Path) -> Result<Scanned, Error> {
         Ended::Exited(1) if rule::refused_run(&ran.lines) => {
             return Err(refused(Refusal::Failed {
                 path,
-                detail: first_failure(&ran.lines),
+                detail: first_failure(&ran.lines)
+                    .unwrap_or_else(|| "it printed nothing".to_owned()),
             }));
         }
         Ended::Exited(_) | Ended::Signaled | Ended::TimedOut | Ended::Interrupted => {
@@ -146,30 +148,9 @@ fn entries(worktree: &Worktree, seen: &Stamp) -> Result<Vec<Entry>, WorktreeErro
     }
 }
 
-/// The first failure the script printed, without its prefix, or its first
-/// line.
-fn first_failure(lines: &[String]) -> String {
-    lines
-        .iter()
-        .find_map(|line| line.split_once("FAIL: ").map(|(_, rest)| rest.to_owned()))
-        .or_else(|| first_line(lines))
-        .unwrap_or_else(|| "it printed nothing".to_owned())
-}
-
-/// The first line that is not blank.
-fn first_line(lines: &[String]) -> Option<String> {
-    lines.iter().find(|line| !line.trim().is_empty()).cloned()
-}
-
-/// How a script that did not exit 0 or 1 ended, with the first line it
-/// printed.
+/// How a script that gave no count ended, with the first line it printed.
 fn why(ended: Ended, lines: &[String]) -> String {
-    let how = match ended {
-        Ended::Exited(code) => format!("exit {code}"),
-        Ended::Signaled => "ended by a signal".to_owned(),
-        Ended::TimedOut => format!("ran past {} s and was stopped", DEADLINE.as_secs()),
-        Ended::Interrupted => "interrupted".to_owned(),
-    };
+    let how = ending(ended);
     match first_line(lines) {
         Some(line) => format!("{how}: {line}"),
         None => how,

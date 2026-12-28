@@ -15,10 +15,12 @@
 //! tree's (docs/design/check-script/2_design.md §5, "The ratchet"); with
 //! `--by-rule`, `report.rs` runs `execute`, reads the finding lines (`scan`,
 //! shared with `baseline`) and `canon.baseline`, and tallies them via
-//! `rule.rs`. Reading the canon is the `sync` app's (the lower app); running
+//! `rule.rs`. How a failed run reads (its first failure, how it ended) is
+//! `failure.rs`, for both modes. Reading the canon is the `sync` app's (the lower app); running
 //! the script is the core's `script` module.
 
 mod base;
+mod failure;
 mod report;
 mod rule;
 mod run;
@@ -214,6 +216,35 @@ pub enum Outcome {
     },
     /// The scripts ran and their findings were counted per rule.
     ByRule(ByRule),
+}
+
+impl Outcome {
+    /// How the script of a [`Self::Checked`] outcome failed; `None` when it
+    /// exited 0, and for [`Self::ByRule`], whose failures are refusals.
+    #[must_use]
+    pub fn failure(&self) -> Option<ScriptFailure> {
+        match self {
+            Self::Checked { ended, lines, .. } => failure::ordinary(*ended, lines),
+            Self::ByRule(_) => None,
+        }
+    }
+}
+
+/// How the `check.sh` of an ordinary check failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScriptFailure {
+    /// It exited 1: something is tampered with or found.
+    Failed {
+        /// The first failure it printed, or its first line that is not
+        /// blank; `None` when it printed neither.
+        detail: Option<String>,
+    },
+    /// It could not run: it exited other than 0 or 1, was stopped by a
+    /// signal or its deadline, or was interrupted.
+    CannotRun {
+        /// How it ended, without what it printed.
+        why: String,
+    },
 }
 
 /// Why a check did not run.

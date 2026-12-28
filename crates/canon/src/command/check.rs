@@ -4,10 +4,9 @@
 //! calls `app::check::exec`, and turns the `Outcome` into a payload, with
 //! the script's exit as the command's (STD-02 R2).
 
-use canon_core::app::check::{self, ByRule, Outcome};
+use canon_core::app::check::{self, ByRule, Outcome, ScriptFailure};
 use canon_core::format::lint::Severity;
 use canon_core::format::vendor::distance::Distance;
-use canon_core::script::Ended;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
@@ -177,9 +176,10 @@ pub(super) fn run<R>(
 }
 
 /// The app's outcome as the payload every output mode renders, with the
-/// script's exit as the failure the command line raises after it: 1 for
-/// findings, anything else that is not 0 as a script that cannot run.
+/// failure the app read from the script as the one the command line raises
+/// after it.
 fn output(outcome: Outcome) -> Output {
+    let script_failure = outcome.failure();
     match outcome {
         Outcome::Checked {
             root,
@@ -195,19 +195,16 @@ fn output(outcome: Outcome) -> Output {
             base,
             declaration,
         } => {
-            let failure = match ended {
-                Ended::Exited(0) => None,
-                Ended::Exited(1) => Some(Failure::Check {
+            let failure = script_failure.map(|failure| match failure {
+                ScriptFailure::Failed { detail } => Failure::Check {
                     path: path.clone(),
-                    finding: first_failure(&lines),
-                }),
-                Ended::Exited(_) | Ended::Signaled | Ended::TimedOut | Ended::Interrupted => {
-                    Some(Failure::CheckCannotRun {
-                        path: path.clone(),
-                        why: why(ended),
-                    })
-                }
-            };
+                    finding: detail,
+                },
+                ScriptFailure::CannotRun { why } => Failure::CheckCannotRun {
+                    path: path.clone(),
+                    why,
+                },
+            });
             let mut warnings = Vec::new();
             if truncated {
                 warnings.push(format!(
@@ -384,25 +381,4 @@ fn by_rule_output(report: ByRule) -> Output {
     output.notice = notice;
     output.warnings = warnings;
     output
-}
-
-/// The first failure the script printed, without its prefix.
-fn first_failure(lines: &[String]) -> Option<String> {
-    lines
-        .iter()
-        .find_map(|line| line.split_once("FAIL: ").map(|(_, rest)| rest.to_owned()))
-        .or_else(|| lines.iter().find(|line| !line.trim().is_empty()).cloned())
-}
-
-/// Why a script that did not pass or find something ended.
-fn why(ended: Ended) -> String {
-    match ended {
-        Ended::Exited(code) => format!("exit {code}"),
-        Ended::Signaled => "ended by a signal".to_owned(),
-        Ended::TimedOut => format!(
-            "ran past {} s and was stopped",
-            canon_core::script::DEADLINE.as_secs()
-        ),
-        Ended::Interrupted => "interrupted".to_owned(),
-    }
 }

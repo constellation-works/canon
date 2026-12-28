@@ -913,6 +913,15 @@ ban "$CLI/command" \
     'Store\b|Runtime::|start\(|Ctx\b|\bEnv\b' \
     "a command handler maps arguments to an app command; it receives no environment, \
 opens no store and starts no runtime"
+# How check.sh ended is the check app's to read (`Outcome::failure`): the
+# handler, a file or a directory, names no termination variant and no
+# deadline, whatever path or alias brings them in. It may still pass the
+# outcome's exit code to the payload.
+for handler in "$CLI/command/check.rs" "$CLI/command/check"; do
+  ban "$handler" \
+      '\b(Ended|Exited|Signaled|TimedOut|Interrupted|DEADLINE)\b' \
+      "the check handler takes a script's failure from the check app's Outcome::failure"
+done
 # Rendering is derived from payloads only; it never reaches back up (R1).
 ban "$CLI/output" \
     'crate::(cli|command)' \
