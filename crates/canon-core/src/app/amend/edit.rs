@@ -1005,12 +1005,12 @@ fn check_lint(
         .flat_map(|content| standard::rules(&text::lines(content)))
         .collect();
     let mut flag = |code: &'static str, message: String| {
-        problems.push(Problem {
-            standard: read.id.clone(),
+        problems.push(Problem::new(
+            read.id.clone(),
             code,
-            severity: Severity::Error,
+            Severity::Error,
             message,
-        });
+        ));
     };
     for rule in &read.committed {
         match defined.iter().find(|now| now.number == rule.number) {

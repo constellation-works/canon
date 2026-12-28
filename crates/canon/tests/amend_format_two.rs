@@ -2320,10 +2320,62 @@ fn a_standards_own_principle_limit_refuses_only_a_new_number() {
 #[test]
 fn a_principle_gap_below_the_limit_still_refuses_a_change() {
     let canon = Canon::new(|dir| renumber_by_hand(dir, "P1", 5));
-    canon.refused(
+    for op in ["change", "retire"] {
+        canon.refused(
+            "canon_invalid",
+            &json!({"op": op, "standard": "STD-01", "expect_version": 3,
+                "principle": "P5", "text": "History is read often.",
+                "changelog": "rewords a principle."}),
+        );
+    }
+}
+
+/// Move rule `from` to `number` in the text, the index and the prose, so the
+/// missing number is a rule gap and the new number still has its entries.
+fn renumber_rule(dir: &Path, from: &str, number: u32) {
+    let standard = dir.join("standards/STD-01-commit-messages");
+    let letter = &from[..1];
+    let next = format!("{letter}{number}");
+    edit(
+        &standard.join("STD-01.md"),
+        &format!("**{from}.**"),
+        &format!("**{next}.**"),
+    );
+    edit(
+        &standard.join("rules.toml"),
+        &format!("[{from}]"),
+        &format!("[{next}]"),
+    );
+    edit(
+        &standard.join("why.md"),
+        &format!("**{from}.**"),
+        &format!("**{next}.**"),
+    );
+    edit(
+        &standard.join("checks.md"),
+        &format!("| {from} |"),
+        &format!("| {next} |"),
+    );
+}
+
+#[test]
+fn an_existing_rule_gap_refuses_a_principle_change_at_the_number_limit() {
+    let canon = Canon::new(|dir| {
+        renumber_by_hand(dir, "P1", u32::MAX);
+        renumber_rule(dir, "R1", 5);
+    });
+    let error = canon.refused(
         "canon_invalid",
         &json!({"op": "change", "standard": "STD-01", "expect_version": 3,
-            "principle": "P5", "text": "History is read often.",
+            "principle": "P4294967295", "text": "History is read often.",
             "changelog": "rewords a principle."}),
+    );
+    let message = error["error"].as_str().unwrap();
+    assert!(message.contains("R1 is not defined"), "{error}");
+    assert!(
+        !canon
+            .read("STD-01-commit-messages/STD-01.md")
+            .contains("History is read often."),
+        "a refused change wrote"
     );
 }

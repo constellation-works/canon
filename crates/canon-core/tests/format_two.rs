@@ -1088,3 +1088,42 @@ fn a_python_script_is_a_script_in_format_two_and_other_names_are_not() {
     assert!(codes(&unused).contains(&"script_unused"));
     assert!(codes(&other).contains(&"layout_extra"));
 }
+
+#[test]
+fn a_rule_gap_records_whether_the_missing_numbers_are_rules_or_principles() {
+    let (config, mut tree) = fixture();
+    let main = format!("{STD01}/STD-01.md");
+    edit(&mut tree, &main, "- **P1.**", "- **P3.**");
+    edit(&mut tree, &facts(STD01), "[P1]", "[P3]");
+    edit(&mut tree, &main, "- **R3.**", "- **R5.**");
+    edit(&mut tree, &facts(STD01), "[R3]", "[R5]");
+    edit(
+        &mut tree,
+        &format!("{STD01}/why.md"),
+        "- **R3.**",
+        "- **R5.**",
+    );
+    edit(&mut tree, &format!("{STD01}/checks.md"), "| R3 |", "| R5 |");
+    let report = lint::canon(&config, &tree);
+    let gaps: Vec<&Problem> = report
+        .problems
+        .iter()
+        .filter(|problem| problem.code == "rule_gap")
+        .collect();
+    let series = |marker: &str| {
+        gaps.iter()
+            .find(|problem| problem.message.contains(marker))
+            .map(|problem| problem.series)
+    };
+    assert_eq!(series("P1 to P2"), Some(Some(lint::GapSeries::Principle)));
+    assert_eq!(series("R3 is"), Some(Some(lint::GapSeries::Rule)));
+    assert!(
+        gaps.iter()
+            .any(|problem| problem.principle_number_gap() && problem.message.contains("P1 to P2"))
+    );
+    assert!(gaps.iter().any(|problem| {
+        !problem.principle_number_gap()
+            && problem.series == Some(lint::GapSeries::Rule)
+            && problem.message.contains("R3 is")
+    }));
+}

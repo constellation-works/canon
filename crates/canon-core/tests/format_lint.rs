@@ -736,6 +736,9 @@ fn a_small_rule_gap_names_its_one_number() {
         rule_gap_messages(&report),
         vec!["STD-01: R3 is not defined; a number is retired in place, never removed"]
     );
+    assert!(report.problems.iter().any(|problem| {
+        problem.code == "rule_gap" && problem.series == Some(lint::GapSeries::Rule)
+    }));
 }
 
 #[test]

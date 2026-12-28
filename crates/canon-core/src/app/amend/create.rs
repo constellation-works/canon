@@ -323,12 +323,12 @@ pub(super) fn check_lint(
         .collect();
     let main = files.text(&format!("{id}.md")).unwrap_or_default();
     if verbatim.iter().any(|text| !main.contains(text)) {
-        problems.push(Problem {
-            standard: id.to_owned(),
-            code: "text_not_verbatim",
-            severity: Severity::Error,
-            message: format!("{id}: a rule's text did not land verbatim"),
-        });
+        problems.push(Problem::new(
+            id,
+            "text_not_verbatim",
+            Severity::Error,
+            format!("{id}: a rule's text did not land verbatim"),
+        ));
     }
     if let Some(first) = problems.first() {
         return Err(Error::Unclean {

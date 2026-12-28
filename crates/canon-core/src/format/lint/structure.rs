@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    Findings, PROSE_FILES, Report, RuleEntryContext, Standard, lint_budget, lint_changelog,
-    lint_frontmatter, lint_rule_entry, lint_rule_gaps, stamp_problems,
+    Findings, GapSeries, PROSE_FILES, Report, RuleEntryContext, Standard, lint_budget,
+    lint_changelog, lint_frontmatter, lint_rule_entry, lint_rule_gaps, stamp_problems,
 };
 use crate::format::adopt::{self, Citation};
 use crate::format::config::{Canon, Retired};
@@ -1168,10 +1168,11 @@ fn read_principles(tree: &Tree, report: &mut Report) -> Option<Principles> {
 /// Check that each rule and principle number is defined once, in one file,
 /// with no gap over every part of the standard.
 fn numbering(findings: &mut Findings<'_>, id: &str, main: &str, parts: &[Part]) {
-    for letter in ['R', 'P'] {
+    for series in [GapSeries::Rule, GapSeries::Principle] {
+        let letter = series.marker();
         let mut places: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
         for part in parts {
-            let bullets = if letter == 'R' {
+            let bullets = if series == GapSeries::Rule {
                 &part.rules
             } else {
                 &part.principles
@@ -1203,8 +1204,8 @@ fn numbering(findings: &mut Findings<'_>, id: &str, main: &str, parts: &[Part]) 
         }
         let seen: BTreeSet<u32> = places.keys().copied().collect();
         if !seen.is_empty() {
-            lint_rule_gaps(findings, id, letter, &seen);
-        } else if letter == 'R' && !main.is_empty() {
+            lint_rule_gaps(findings, id, series, &seen);
+        } else if series == GapSeries::Rule && !main.is_empty() {
             findings.error(
                 "rules_missing",
                 format!("{id}: no ## Rules section of its parts defines a rule"),
