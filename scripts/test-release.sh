@@ -70,8 +70,20 @@ case "$1 $2" in
            $6 == --jq && $7 == '.mergeCommitAllowed == true' ]] || exit 2
         case "$FAKE_MERGE" in
             unreadable) echo true; exit 1 ;;
+            auth-error)
+                echo "gh: To get started with GitHub CLI, please run: gh auth login" >&2
+                exit 1 ;;
+            killed)
+                echo "about to die" >&2
+                kill -9 "$$" ;;
+            killed-quiet)
+                kill -9 "$$" ;;
             empty) exit 0 ;;
             stalled) exec sleep 30 ;;
+            stalled-ready)
+                printf 'ready\n' >"$FAKE_GH/gh-ready.tmp"
+                mv "$FAKE_GH/gh-ready.tmp" "$FAKE_GH/gh-ready"
+                exec sleep 30 ;;
             oversized) printf '%0200d\n' 0 ;;
             *) echo "$FAKE_MERGE" ;;
         esac ;;
@@ -379,9 +391,135 @@ gate_requires_merge_commits() {
             echo "gate accepted $setting: $said"
             return 1
         fi
-        [[ $said == *allow_merge_commit* && $(git -C "$dir" show-ref) == "$before" ]] ||
+        [[ $said == *allow_merge_commit* && $said != *'within 10 seconds'* &&
+           $(git -C "$dir" show-ref) == "$before" ]] ||
             { echo "unexpected refusal for $setting: $said"; return 1; }
+        if [[ $setting == unreadable ]]; then
+            [[ $said == *'exited 1'* && $said == *'no error output'* ]] ||
+                { echo "missing exit detail for $setting: $said"; return 1; }
+        fi
     done
+}
+
+gate_reports_gh_failure_details() {
+    local dir=$work/gh-fail before said status
+    history "$dir" || return 1
+    before=$(git -C "$dir" show-ref) || return 1
+
+    status=0
+    said=$(FAKE_MERGE=auth-error promote "$dir" gate v1.1.0 2>&1) || status=$?
+    [[ $status -eq 1 && $said == *'exited 1'* &&
+       $said == *'gh auth login'* &&
+       $said == *allow_merge_commit* &&
+       $said == *'check gh access and retry'* &&
+       $said != *'within 10 seconds'* &&
+       $(git -C "$dir" show-ref) == "$before" ]] ||
+        { echo "unexpected auth-error refusal (status $status): $said"; return 1; }
+
+    status=0
+    said=$(FAKE_MERGE=killed promote "$dir" gate v1.1.0 2>&1) || status=$?
+    [[ $status -eq 1 && $said == *'terminated by signal 9 (SIGKILL)'* &&
+       $said == *'about to die'* &&
+       $said == *allow_merge_commit* &&
+       $said == *'check gh access and retry'* &&
+       $said != *'within 10 seconds'* &&
+       $(git -C "$dir" show-ref) == "$before" ]] ||
+        { echo "unexpected killed refusal (status $status): $said"; return 1; }
+
+    status=0
+    said=$(FAKE_MERGE=killed-quiet promote "$dir" gate v1.1.0 2>&1) || status=$?
+    [[ $status -eq 1 && $said == *'terminated by signal 9 (SIGKILL)'* &&
+       $said == *'no error output'* &&
+       $said != *'within 10 seconds'* &&
+       $(git -C "$dir" show-ref) == "$before" ]] ||
+        { echo "unexpected killed-quiet refusal (status $status): $said"; return 1; }
+}
+
+gate_preserves_cancellation_exit_status() {
+    local dir=$work/cancel before real_git real_python
+    history "$dir" || return 1
+    before=$(git -C "$dir" show-ref) || return 1
+    real_git=$(command -v git)
+    real_python=$(command -v python3)
+    mkdir -p "$dir/bin"
+    cat >"$dir/bin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == merge-tree ]]; then touch "$FAKE_GH/merge-tree-called"; fi
+exec "$REAL_GIT" "$@"
+EOF
+    cat >"$dir/bin/python3" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$$" >"$FAKE_GH/helper.pid.tmp"
+mv "$FAKE_GH/helper.pid.tmp" "$FAKE_GH/helper.pid"
+exec "$REAL_PYTHON" "$@"
+EOF
+    chmod +x "$dir/bin/git" "$dir/bin/python3"
+    python3 - "$root" "$work" "$dir" "$real_git" "$real_python" "$before" <<'PY'
+import contextlib
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+root, work, dir_path = map(Path, sys.argv[1:4])
+real_git, real_python, before = sys.argv[4:7]
+pid_file = dir_path / "helper.pid"
+ready_file = dir_path / "gh-ready"
+env = {
+    **os.environ,
+    "PATH": f"{dir_path}/bin:{work}/bin:{os.environ['PATH']}",
+    "REAL_GIT": real_git,
+    "REAL_PYTHON": real_python,
+    "FAKE_GH": str(dir_path),
+    "FAKE_MERGE": "stalled-ready",
+}
+helper_pid = None
+proc = subprocess.Popen(
+    ["bash", str(root / "scripts/release-promote.sh"), "gate", "v1.1.0"],
+    cwd=dir_path, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+)
+try:
+    deadline = time.monotonic() + 5.0
+    while not (pid_file.exists() and ready_file.exists()):
+        if proc.poll() is not None:
+            raise AssertionError(f"gate exited early ({proc.returncode}): {proc.stderr.read()}")
+        if time.monotonic() >= deadline:
+            raise AssertionError("fake gh did not start within 5 seconds")
+        time.sleep(0.02)
+    helper_pid = int(pid_file.read_text(encoding="utf-8").strip())
+    os.kill(helper_pid, signal.SIGTERM)
+    out, err = proc.communicate(timeout=5)
+finally:
+    if proc.poll() is None:
+        if helper_pid is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(helper_pid, signal.SIGTERM)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=2)
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+expected = 128 + signal.SIGTERM.value
+if proc.returncode != expected:
+    raise AssertionError(
+        f"exit {proc.returncode}, expected {expected}: stdout={out!r} stderr={err!r}"
+    )
+if f"cancelled by signal {signal.SIGTERM.value}" not in err:
+    raise AssertionError(f"missing cancellation message: {err!r}")
+if "within 10 seconds" in err or "allow_merge_commit" in err:
+    raise AssertionError(f"cancellation swallowed into refusal: {err!r}")
+if (dir_path / "merge-tree-called").exists():
+    raise AssertionError("merge-tree was called after cancellation")
+refs = subprocess.run(
+    [real_git, "-C", str(dir_path), "show-ref"],
+    check=True, capture_output=True, text=True,
+)
+if refs.stdout.strip() != before.strip():
+    raise AssertionError(f"refs changed: {refs.stdout!r}")
+PY
 }
 
 gate_times_out_before_merge_tree() {
@@ -511,6 +649,7 @@ for case in fresh_tag_publishes_every_asset_with_its_notes \
     retry_of_identical_public_release_writes_nothing retry_with_different_assets_refuses \
     existing_draft_refuses promotion_body_satisfies_evidence_workflow \
     gate_passes_for_a_tag_on_agent_main gate_requires_merge_commits \
+    gate_reports_gh_failure_details gate_preserves_cancellation_exit_status \
     gate_times_out_before_merge_tree \
     gate_refuses_a_tag_off_agent_main \
     gate_refuses_main_content_the_tag_lacks gate_refuses_a_conflict gate_refuses_without_main \
