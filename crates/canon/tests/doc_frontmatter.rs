@@ -285,23 +285,57 @@ fn decision_lines_are_required_only_for_new_or_changed_entries() {
     git(&temp, &["commit", "-q", "-m", "legacy entries"]);
     let edit = |body: &str| document("kit", body).replace("2026-02-01", "2026-03-01");
     let valid = "## New\n\n**Principles:** CP-2 over CP-3\n\n- Cost: extra storage.";
+    let tab_valid = "##\tTab valid\n\n**Principles:** CP-1\n\n- Cost: small.";
+    let fence_comment =
+        "## Fence comment\n\n```md\n<!--\n```\n\n**Principles:** CP-1\n\n- Cost: real.";
+    let comment_fence =
+        "## Comment fence\n\n<!--\n```md\n-->\n\n**Principles:** CP-1\n\n- Cost: real.";
     fs::write(file("_templates"), document("_templates", legacy)).unwrap();
     fs::write(
         file("kit"),
-        edit(&format!("{legacy}\n\n{valid}\n\n## Task References\n")),
+        edit(&format!(
+            "{legacy}\n\n{valid}\n\n{tab_valid}\n\n## Task References\n"
+        )),
     )
     .unwrap();
     fs::write(
         file("fresh"),
-        document("fresh", &valid.replace("- Cost:", "**Cost:**")),
+        document(
+            "fresh",
+            &format!(
+                "{}\n\n<!--\n## Commented heading\n-->\n\n{fence_comment}\n\n\
+                 {comment_fence}\n\n##\tTask References\n",
+                valid
+                    .replace("CP-3", "CP-3 <!-- note -->")
+                    .replace("- Cost:", "**Cost:**")
+            ),
+        ),
     )
     .unwrap();
     let (code, _, stderr) = run_check(&temp, &script);
     assert_eq!(code, 0, "{stderr}");
 
     fs::write(
+        file("0-canon"),
+        document(
+            "0-canon",
+            &format!("{legacy}\n\n##\tTab after legacy\n\nNo fields."),
+        )
+        .replace("2026-02-01", "2026-03-01"),
+    )
+    .unwrap();
+    fs::write(
         file("fresh"),
-        document("fresh", "## No principles\n\n- Cost: storage."),
+        document(
+            "fresh",
+            &format!(
+                "## No principles\n\n- Cost: storage.\n\n{valid}\n\n\
+                 ##\tTab after valid\n\nNo fields.\n\n\
+                 ## Commented fields\n\n<!--\n**Principles:** CP-1\n- Cost: hidden.\n-->\n\n\
+                 ## Inline comment fields\n\n<!-- **Principles:** CP-1 -->\n\
+                 **Principles:** <!-- CP-2 -->\n<!-- - Cost: hidden. -->"
+            ),
+        ),
     )
     .unwrap();
     let changed = "## Legacy\n\n**Superseded by:** Later\n\nEdited.";
@@ -318,7 +352,15 @@ fn decision_lines_are_required_only_for_new_or_changed_entries() {
     let (code, _, stderr) = run_check(&temp, &script);
     assert_eq!(code, 1, "{stderr}");
     for (slug, heading, field) in [
+        ("0-canon", "Tab after legacy", "Principles:"),
+        ("0-canon", "Tab after legacy", "Cost:"),
         ("fresh", "No principles", "Principles:"),
+        ("fresh", "Tab after valid", "Principles:"),
+        ("fresh", "Tab after valid", "Cost:"),
+        ("fresh", "Commented fields", "Principles:"),
+        ("fresh", "Commented fields", "Cost:"),
+        ("fresh", "Inline comment fields", "Principles:"),
+        ("fresh", "Inline comment fields", "Cost:"),
         ("kit", "Legacy", "Principles:"),
         ("kit", "Legacy", "Cost:"),
         ("kit", "No cost", "Cost:"),
@@ -337,7 +379,7 @@ fn decision_lines_are_required_only_for_new_or_changed_entries() {
             .lines()
             .filter(|line| line.contains("4_decisions.md"))
             .count(),
-        5,
+        13,
         "{stderr}"
     );
 }

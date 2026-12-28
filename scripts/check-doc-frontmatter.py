@@ -632,18 +632,48 @@ def renamed_from(base, rels):
     return moved
 
 
+def _strip_html_comments(line, in_comment):
+    """Remove HTML comment spans from `line`, carrying open state across lines."""
+    out = []
+    pos = 0
+    while pos < len(line):
+        if in_comment:
+            end = line.find("-->", pos)
+            if end == -1:
+                return "".join(out), True
+            pos = end + 3
+            in_comment = False
+        else:
+            start = line.find("<!--", pos)
+            if start == -1:
+                out.append(line[pos:])
+                break
+            out.append(line[pos:start])
+            # CommonMark also accepts `<!-->` and `<!--->` as closed comments.
+            if line.startswith("<!-->", start):
+                pos = start + 5
+            elif line.startswith("<!--->", start):
+                pos = start + 6
+            else:
+                pos = start + 4
+                in_comment = True
+    return "".join(out), in_comment
+
+
 def decision_entries(body):
-    """Yield the heading, complete entry and prose outside fenced examples."""
+    """Yield the heading, complete entry and prose outside fences and HTML comments."""
     heading = None
     lines = []
     prose = []
     fence = None
+    in_comment = False
     for line in body.splitlines():
         content = re.sub(r"^ {0,3}", "", line)
-        if fence is None and content.startswith("## "):
+        if fence is None and not in_comment and (match := re.match(r"^##(?:[ \t]+(.*))?$", content)):
             if heading is not None:
                 yield heading, "\n".join(lines).rstrip("\n"), prose
-            heading = content.rstrip()
+            title = (match[1] or "").strip(" \t")
+            heading = f"## {title}" if title else "##"
             lines = []
             prose = []
             continue
@@ -651,10 +681,13 @@ def decision_entries(body):
         if fence is not None:
             if content.startswith(fence) and not content.rstrip().strip(fence[0]):
                 fence = None
-        elif match := re.match(r"^(`{3,}|~{3,})", content):
+        elif not in_comment and content.startswith((" ", "\t")):
+            continue
+        elif not in_comment and (match := re.match(r"^(`{3,}|~{3,})", content)):
             fence = match[1]
         else:
-            prose.append(content)
+            visible, in_comment = _strip_html_comments(content, in_comment)
+            prose.append(re.sub(r"^ {0,3}", "", visible))
     if heading is not None:
         yield heading, "\n".join(lines).rstrip("\n"), prose
 
