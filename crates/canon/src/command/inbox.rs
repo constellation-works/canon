@@ -1,4 +1,4 @@
-//! The `inbox` command: list, show, draft and resolve inbox items. Each
+//! The `inbox` command: list, show, import, draft and resolve inbox items. Each
 //! handler maps its arguments to the `inbox` app's `Command`, calls
 //! `app::inbox::exec`, and turns the `Outcome` into a payload (STD-02 R2).
 
@@ -22,9 +22,9 @@ pub(super) const INBOX_EXAMPLES: &str = "\
 Examples:
   canon inbox list
   canon inbox show 1
+  canon inbox import --from scribe
   canon inbox draft 1 --input change.json
   canon inbox resolve 1 --applied STD-01@2
-  canon inbox import --from scribe
 
 An item is open, then drafted when a change is attached, then applied,
 rejected or covered. canon amend --item writes a drafted change; resolve
@@ -90,15 +90,15 @@ pub(crate) enum InboxCommand {
     /// Show one inbox item
     #[command(after_help = SHOW_EXAMPLES)]
     Show(InboxShowArgs),
+    /// File each new scribe standard entry once, as a correction
+    #[command(after_help = IMPORT_EXAMPLES)]
+    Import(InboxImportArgs),
     /// Attach an amend input to an open or drafted item
     #[command(after_help = DRAFT_EXAMPLES)]
     Draft(InboxDraftArgs),
     /// Record an item's outcome: applied, rejected or covered
     #[command(after_help = RESOLVE_EXAMPLES)]
     Resolve(InboxResolveArgs),
-    /// File each new scribe standard entry once, as a correction
-    #[command(after_help = IMPORT_EXAMPLES)]
-    Import(InboxImportArgs),
 }
 
 /// Arguments to `inbox list`, and the `inbox_list` tool's input.

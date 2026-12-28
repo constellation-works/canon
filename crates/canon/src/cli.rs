@@ -37,7 +37,7 @@ const GROUPS: &[Group<'_>] = &[
         commands: &["init", "setup", "completions", "help"],
     },
     Group {
-        heading: "Canon",
+        heading: "Author",
         commands: &["lint", "status", "amend"],
     },
     Group {
@@ -46,14 +46,10 @@ const GROUPS: &[Group<'_>] = &[
     },
     Group {
         heading: "Review",
-        commands: &["baseline", "resolve"],
+        commands: &["baseline", "resolve", "gap", "inbox"],
     },
     Group {
-        heading: "Inbox",
-        commands: &["gap", "inbox"],
-    },
-    Group {
-        heading: "Agents",
+        heading: "Integration",
         commands: &["mcp"],
     },
 ];
