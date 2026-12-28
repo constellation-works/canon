@@ -2,7 +2,7 @@
 type: policy
 summary: How to report a security problem in canon privately, what the report may cover, and the limits the tool knowingly has.
 created_date: 2026-11-25
-updated_date: 2026-12-14
+updated_date: 2026-12-28
 ---
 
 # Security
@@ -25,10 +25,12 @@ SQLite inbox store `store.db` and its `store.db-wal` and `store.db-shm`
 files, the advisory lock files `setup.lock` and `amend-<key>.lock`, the
 operator's `config.toml`, and the `canons/` git mirrors), the child
 processes it starts (the checkout's `check.sh` under `sh`, the configured
-inbox backend command, the scribe program, and `git`: `fetch` and `sync`'s
-publication check run it with your profile; every other `git` call runs
-sealed, with no system or global configuration and no hooks), and the MCP
-server it runs on stdin and stdout (`canon mcp`).
+inbox backend command, the scribe program, and `git`), and the MCP server
+it runs on stdin and stdout (`canon mcp`).
+
+The `fetch` command, the first fetch by `adopt` and the publication check
+by `sync` run Git with your profile. Every other `git` call runs sealed,
+with no system or global configuration and no hooks.
 
 Out of scope, and reported where they live:
 
@@ -44,8 +46,9 @@ A change that knowingly leaves a limit lists it here in the same change.
 
 - **One local user.** `canon` acts with the authority of the user who
   runs it and trusts that user. It opens no network socket of its own;
-  its built-in network operations use `git` children: `fetch` clones or
-  updates mirrors, and `sync` checks whether the selected commit is
+  its built-in network operations use `git` children. The `fetch` command
+  clones or updates mirrors. When adding IDs, `adopt` fetches the canon
+  if no mirror exists. The `sync` command checks whether the selected commit is
   published at its canon URL. Its data directory is checked to be
   owner-only on every read and write; it is not built for a directory
   other users can write.
@@ -69,10 +72,11 @@ A change that knowingly leaves a limit lists it here in the same change.
   canon treats the spool's scribe snapshot as the source of owner quotes.
   Use a spool written only by the trusted relay and its consumers. The CLI
   chooses the spool root and canon refuses symbolic links below that root.
-- **Networked git calls use your git profile.** `fetch` and `sync`'s
-  publication check run `git` with your git configuration, credential
-  helpers, ssh agent and proxies. `fetch` keeps clones under `canons/`,
-  and a mirror whose origin is not the declared canon URL is refused.
+- **Networked git calls use your git profile.** The `fetch` command, the
+  first fetch by `adopt` and the publication check by `sync` run `git`
+  with your git configuration, credential helpers, ssh agent and proxies.
+  Canon stores mirrors under `canons/` and refuses a mirror whose origin
+  differs from the declared canon URL.
 - **No encryption at rest.** The database and the audit log are plain
   files; anyone who can read the data directory can read them.
 - **The MCP server trusts its client.** It serves whatever process launched
