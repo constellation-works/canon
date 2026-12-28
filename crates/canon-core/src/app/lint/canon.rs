@@ -212,12 +212,12 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
 pub(crate) fn adopter_problems(adopt: &Adopt, worktree: &Worktree) -> Vec<Problem> {
     match adopter_record(adopt, worktree) {
         Ok(problems) => problems,
-        Err(err) => vec![Problem {
-            standard: "adopt".to_owned(),
-            code: err.code(),
-            severity: Severity::Error,
-            message: err.to_string(),
-        }],
+        Err(err) => vec![Problem::new(
+            "adopt",
+            err.code(),
+            Severity::Error,
+            err.to_string(),
+        )],
     }
 }
 
@@ -298,16 +298,16 @@ fn adopter_record<Src: Files>(adopt: &Adopt, files: &Src) -> Result<Vec<Problem>
             Ok(text) => {
                 problems.extend(adopter::baseline(adopt, text));
             }
-            Err(err) => problems.push(Problem {
-                standard: "adopt".to_owned(),
-                code: "baseline_malformed",
-                severity: Severity::Error,
-                message: format!(
+            Err(err) => problems.push(Problem::new(
+                "adopt",
+                "baseline_malformed",
+                Severity::Error,
+                format!(
                     "{}: is not valid UTF-8 (invalid byte at offset {})",
                     baseline::FILE,
                     err.valid_up_to()
                 ),
-            }),
+            )),
         }
     }
     Ok(problems)
@@ -335,12 +335,12 @@ fn decision_paths(adopt: &Adopt) -> Vec<String> {
 /// The problem for a well-formed `path` that names no directory beneath
 /// the root; `status` reports it too.
 pub(crate) fn missing(path: &str) -> Problem {
-    Problem {
-        standard: "canon".to_owned(),
-        code: "layout_missing",
-        severity: Severity::Error,
-        message: format!("canon.toml: path {path:?} names no directory beneath the canon root"),
-    }
+    Problem::new(
+        "canon",
+        "layout_missing",
+        Severity::Error,
+        format!("canon.toml: path {path:?} names no directory beneath the canon root"),
+    )
 }
 
 /// The directory `[canon] path` names, when the declaration parses.
@@ -355,15 +355,15 @@ fn text(bytes: Vec<u8>) -> Result<String, Report> {
     String::from_utf8(bytes).map_err(|err| {
         let offset = err.utf8_error().valid_up_to();
         let mut report = Report::default();
-        report.problems.push(Problem {
-            standard: "canon".to_owned(),
-            code: "config_invalid",
-            severity: Severity::Error,
-            message: format!(
+        report.problems.push(Problem::new(
+            "canon",
+            "config_invalid",
+            Severity::Error,
+            format!(
                 "{}: is not valid UTF-8 (invalid byte at offset {offset})",
                 config::FILE
             ),
-        });
+        ));
         report
     })
 }

@@ -47,6 +47,28 @@ pub enum Severity {
     Note,
 }
 
+/// Which numbered list a `rule_gap` names.
+///
+/// The public code stays `rule_gap`. A caller tells a principle-number gap
+/// from a rule-number gap by this series, not by [`Problem::message`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GapSeries {
+    /// Rule numbers, `Rn`.
+    Rule,
+    /// A standard's own principle numbers, `Pn`.
+    Principle,
+}
+
+impl GapSeries {
+    /// The marker a gap sentence renders: `R` or `P`.
+    fn marker(self) -> char {
+        match self {
+            Self::Rule => 'R',
+            Self::Principle => 'P',
+        }
+    }
+}
+
 /// One problem the lint found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
@@ -58,6 +80,36 @@ pub struct Problem {
     pub severity: Severity,
     /// One line saying what is wrong.
     pub message: String,
+    /// The numbered list a `rule_gap` names. `None` for every other code.
+    pub series: Option<GapSeries>,
+}
+
+impl Problem {
+    /// A problem that is not a number gap.
+    pub(crate) fn new(
+        standard: impl Into<String>,
+        code: &'static str,
+        severity: Severity,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            standard: standard.into(),
+            code,
+            severity,
+            message: message.into(),
+            series: None,
+        }
+    }
+
+    /// Whether this is a principle-number `rule_gap`.
+    ///
+    /// [`Self::message`] is not read. A sentence that names `P` does not make
+    /// a rule-number gap a principle gap, and a sentence that does not name
+    /// `P` does not hide one.
+    #[must_use]
+    pub fn principle_number_gap(&self) -> bool {
+        self.code == "rule_gap" && self.series == Some(GapSeries::Principle)
+    }
 }
 
 /// What the lint read: the standards it found, and every problem.
@@ -132,13 +184,21 @@ impl Findings<'_> {
         self.push(code, Severity::Note, message);
     }
 
-    /// Record a problem.
+    /// Record a problem that is not a number gap.
     fn push(&mut self, code: &'static str, severity: Severity, message: String) {
+        self.problems
+            .push(Problem::new(self.standard.clone(), code, severity, message));
+    }
+
+    /// Record a `rule_gap` in `series`. The sentence is rendered from `series`;
+    /// it is not what a caller uses to tell the two lists apart.
+    fn gap(&mut self, series: GapSeries, message: String) {
         self.problems.push(Problem {
             standard: self.standard.clone(),
-            code,
-            severity,
+            code: "rule_gap",
+            severity: Severity::Error,
             message,
+            series: Some(series),
         });
     }
 }
@@ -187,15 +247,17 @@ pub(crate) fn canon_without_adopt(config: &str, tree: &Tree) -> (Report, Option<
 pub(crate) fn adopt_problems(adopt: &Adopt) -> Vec<Problem> {
     adopt::lint(adopt)
         .into_iter()
-        .map(|finding| Problem {
-            standard: "adopt".to_owned(),
-            code: finding.code,
-            severity: if finding.warning {
-                Severity::Warning
-            } else {
-                Severity::Error
-            },
-            message: finding.message,
+        .map(|finding| {
+            Problem::new(
+                "adopt",
+                finding.code,
+                if finding.warning {
+                    Severity::Warning
+                } else {
+                    Severity::Error
+                },
+                finding.message,
+            )
         })
         .collect()
 }
@@ -548,7 +610,7 @@ fn lint_rule_numbers(
         }
     }
     if !seen.is_empty() {
-        lint_rule_gaps(findings, id, 'R', &seen);
+        lint_rule_gaps(findings, id, GapSeries::Rule, &seen);
     } else if !main.is_empty() {
         findings.error(
             "rules_missing",
@@ -558,12 +620,14 @@ fn lint_rule_numbers(
     seen
 }
 
-/// Report each run of numbers that no rule (`letter` `R`) or principle
-/// (`P`) defines: below the lowest, or between two defined ones. One problem
-/// per run, so the work and the report follow the defined rules, not the
-/// size of the gaps: a typo such as `R100000000` yields one problem naming
-/// the run it opens.
-fn lint_rule_gaps(findings: &mut Findings<'_>, id: &str, letter: char, seen: &BTreeSet<u32>) {
+/// Report each run of numbers that no rule ([`GapSeries::Rule`]) or principle
+/// ([`GapSeries::Principle`]) defines: below the lowest, or between two defined
+/// ones. One problem per run, so the work and the report follow the defined
+/// numbers, not the size of the gaps: a typo such as `R100000000` yields one
+/// problem naming the run it opens. The series is stored on the problem; the
+/// sentence only renders it.
+fn lint_rule_gaps(findings: &mut Findings<'_>, id: &str, series: GapSeries, seen: &BTreeSet<u32>) {
+    let letter = series.marker();
     let mut below = 0;
     for &number in seen {
         if number - below > 1 {
@@ -573,8 +637,8 @@ fn lint_rule_gaps(findings: &mut Findings<'_>, id: &str, letter: char, seen: &BT
             } else {
                 format!("{letter}{first} to {letter}{last} are")
             };
-            findings.error(
-                "rule_gap",
+            findings.gap(
+                series,
                 format!("{id}: {missing} not defined; a number is retired in place, never removed"),
             );
         }

@@ -465,12 +465,12 @@ fn citations(
     let mut notes = Vec::new();
     let candidates = repository.citing_paths(commit)?;
     if candidates.incomplete {
-        notes.push(lint::Problem {
-            standard: "adopt".to_owned(),
-            code: "citation_scan_incomplete",
-            severity: lint::Severity::Warning,
-            message: "citation scan incomplete: tracked blobs are unavailable locally".to_owned(),
-        });
+        notes.push(lint::Problem::new(
+            "adopt",
+            "citation_scan_incomplete",
+            lint::Severity::Warning,
+            "citation scan incomplete: tracked blobs are unavailable locally",
+        ));
     }
     for file in candidates.paths {
         if file.starts_with(&vendored) || file == config::FILE {

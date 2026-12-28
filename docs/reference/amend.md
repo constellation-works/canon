@@ -393,7 +393,10 @@ Lint findings outside the amended standard are not held against a change in a fo
 canon. In a format 2 canon, an edit is also refused for an error elsewhere that the canon did
 not have before the change. One error inside the amended standard is excepted: once it holds
 `P4294967295`, the `rule_gap` it already has among its principles does not refuse a `change`
-or `retire` of one of them. `lint` still reports it.
+or `retire` of one of them. Amend reads that from the lint's record of a principle-number gap,
+not from the wording of the `rule_gap` sentence, and the code stays `rule_gap`. `lint` still
+reports it. A rule-number gap, and a principle-number gap the edit itself introduces, still
+refuse publication.
 
 Its problems can also come from `amend`'s own checks: `rule_removed` (a rule at `HEAD` is
 missing from the result), `rule_unretired` (a retired rule is live again) and

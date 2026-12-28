@@ -156,11 +156,12 @@ pub(super) fn principle(
     draft.put_lines(&file, &lines);
     draft.seal(&book, &facts);
     // A standard that holds the largest principle number cannot be free of
-    // gaps, so the `P` gap it already has does not stop a change or a retire.
+    // gaps, so a principle-number gap it already has does not stop a change
+    // or a retire. The series is the lint's record of which numbers are
+    // missing; the rendered sentence is not read.
     let limit = op != Op::Add && highest == u32::MAX;
-    let gap = format!("{id}: P");
     let files = draft.publish_over(&[&book], &[], |problem| {
-        limit && problem.code == "rule_gap" && problem.message.starts_with(&gap)
+        limit && problem.principle_number_gap()
     })?;
     Ok(draft.amended(op, &book, vec![format!("P{number}")], files, Vec::new()))
 }

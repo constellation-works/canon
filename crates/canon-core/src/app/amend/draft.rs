@@ -199,8 +199,14 @@ impl Draft {
             .into_iter()
             .filter(|problem| problem.severity == Severity::Error)
             .filter(|problem| {
-                !before.contains(problem)
-                    || (affected.contains(problem.standard.as_str()) && !standing(problem))
+                let existed = before.contains(problem);
+                let edited = affected.contains(problem.standard.as_str());
+                Hold {
+                    existed,
+                    affected: edited,
+                    standing: existed && edited && standing(problem),
+                }
+                .blocks()
             })
             .collect();
         for book in books {
@@ -283,12 +289,12 @@ impl Draft {
         let now = self.parts(book);
         let mut problems = Vec::new();
         let mut flag = |code: &'static str, message: String| {
-            problems.push(Problem {
-                standard: book.id.clone(),
+            problems.push(Problem::new(
+                book.id.clone(),
                 code,
-                severity: Severity::Error,
+                Severity::Error,
                 message,
-            });
+            ));
         };
         for rule in committed.iter().flat_map(|part| &part.rules) {
             let found = now
@@ -477,5 +483,31 @@ impl Book {
             from_version: self.head_version,
             to_version: self.to_version,
         }
+    }
+}
+
+/// Whether one lint error is held against a change.
+///
+/// A problem the working tree did not already have is held. So is a problem
+/// in a standard the change edits, unless `standing` exempts it. The
+/// exemption is how a principle-number gap already present at the largest
+/// principle number does not refuse a change or a retire; a new gap is held
+/// even when that exemption would accept it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Hold {
+    /// The working tree already reported this same problem.
+    pub(super) existed: bool,
+    /// The problem names a standard this change edits.
+    pub(super) affected: bool,
+    /// The change exempts this problem. Read only when it already existed
+    /// in a standard this change edits.
+    pub(super) standing: bool,
+}
+
+impl Hold {
+    /// Whether publication must refuse because of this problem.
+    #[must_use]
+    pub(super) fn blocks(self) -> bool {
+        !self.existed || (self.affected && !self.standing)
     }
 }

@@ -3,6 +3,7 @@
 
 mod change;
 mod convert;
+mod gap;
 mod shape;
 #[cfg(unix)]
 mod write;

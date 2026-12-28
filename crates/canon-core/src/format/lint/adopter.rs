@@ -25,12 +25,7 @@ pub const DECLINED_RECORD: &str = "# canon declined:";
 
 /// One problem under `adopt`.
 fn problem(code: &'static str, severity: Severity, message: String) -> Problem {
-    Problem {
-        standard: ADOPT.to_owned(),
-        code,
-        severity,
-        message,
-    }
+    Problem::new(ADOPT, code, severity, message)
 }
 
 /// Each profile key the record names (in `profile`, a decline's
