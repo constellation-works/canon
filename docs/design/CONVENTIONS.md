@@ -5,7 +5,7 @@ status: Accepted
 type: design
 summary: How a feature's design docs under docs/design/ are laid out, what their frontmatter carries, and what earns a decision entry.
 created_date: 2026-09-26
-updated_date: 2026-12-21
+updated_date: 2026-12-28
 ---
 
 # Design Doc Conventions
@@ -98,6 +98,13 @@ also carries a `**Principles:**` line naming the canon principles that decided
 it and any principle traded off (STD-06 R16). Everything else is design prose
 in `2_design.md`. A departure from an adopted constellation standard is always
 a decision entry, citing `STD-nn@<version> §Rn`.
+
+With a Git base available, `make docs-check` checks each new or changed
+`##` entry in `docs/design/*/4_decisions.md`, including superseded entries.
+Put a `CP-<n>` token on the `**Principles:**` line and give the entry a
+`Cost:` line, as in the template. The check skips unchanged entries,
+`## Task References` and the templates. Reviewers judge the trade-off and
+whether the cost is meaningful.
 
 A superseded entry stays in place (STD-06 R11). Its first line under the title
 is the bold label `**Superseded by:**` followed by a link to the successor's

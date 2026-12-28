@@ -17,6 +17,11 @@ templates included) carries `title`, `owner`, `created_date`,
 `updated_date`, `status`, `feature`, `doc_role` and `summary` (the dates as
 R29 above), and `status` is `Draft`, `Accepted` or `Deprecated`.
 
+STD-06 R10 and R16: compare decision entries with the same Git base as
+the date check. Each new or edited entry needs a Cost line and a Principles
+line naming a CP number. Skip templates, Task References and unchanged
+entries. The no-base skip below covers both comparisons.
+
 STD-09@9 §R29 requires `updated_date` to record the date of the latest
 content edit, and further edits on the same day leave that date unchanged
 (v9 replaced v8's change-on-every-edit wording). For each covered document
@@ -63,6 +68,7 @@ returns and newlines in breach paths or diagnostics are shown as `\\r` and
 `\\n`, keeping each breach on one physical line.
 """
 
+from collections import Counter
 from pathlib import Path
 import datetime
 import re
@@ -136,6 +142,7 @@ NUMBERED_FIELDS = (
 )
 STATUSES = {"Draft", "Accepted", "Deprecated"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+DECISIONS = re.compile(r"docs/design/(?!_templates/)[^/]+/4_decisions\.md")
 
 
 def _today_env():
@@ -625,6 +632,48 @@ def renamed_from(base, rels):
     return moved
 
 
+def decision_entries(body):
+    """Yield the heading, complete entry and prose outside fenced examples."""
+    heading = None
+    lines = []
+    prose = []
+    fence = None
+    for line in body.splitlines():
+        content = re.sub(r"^ {0,3}", "", line)
+        if fence is None and content.startswith("## "):
+            if heading is not None:
+                yield heading, "\n".join(lines).rstrip("\n"), prose
+            heading = content.rstrip()
+            lines = []
+            prose = []
+            continue
+        lines.append(line)
+        if fence is not None:
+            if content.startswith(fence) and not content.rstrip().strip(fence[0]):
+                fence = None
+        elif match := re.match(r"^(`{3,}|~{3,})", content):
+            fence = match[1]
+        else:
+            prose.append(content)
+    if heading is not None:
+        yield heading, "\n".join(lines).rstrip("\n"), prose
+
+
+def check_decisions(rel, old_body, new_body, fail):
+    """Compare complete entries so a neighbouring edit leaves legacy text alone."""
+    base = Counter((title, text) for title, text, _ in decision_entries(old_body))
+    for title, text, prose in decision_entries(new_body):
+        if title == "## Task References":
+            continue
+        if base[title, text]:
+            base[title, text] -= 1
+            continue
+        if not any(re.match(r"^\*\*Principles:\*\*.*\bCP-\d+\b", line) for line in prose):
+            fail(rel, f"{title}: missing **Principles:** with a CP-<n> token (STD-06 R16)")
+        if not any(re.match(r"^(?:[-*+]\s+)?(?:Cost:|\*\*Cost:\*\*)", line) for line in prose):
+            fail(rel, f"{title}: missing Cost: line (STD-06 R10)")
+
+
 def check_content_edits(paths, fail):
     """STD-09@9 §R29: a body edit against the base needs the latest edit's date.
 
@@ -654,10 +703,14 @@ def check_content_edits(paths, fail):
         except GitError as err:
             fail(rel, f"git cannot read the base version: {err} (STD-09 R29)")
             continue
-        if old is None:
-            continue  # a new document
         new = path.read_bytes()
-        old_body, new_body = body_of(old), body_of(new)
+        old_body, new_body = body_of(old or b""), body_of(new)
+        if DECISIONS.fullmatch(rel) and new_body is not None:
+            previous = old_body if DECISIONS.fullmatch(moved.get(rel, rel)) else None
+            if previous != new_body:
+                check_decisions(
+                    rel, (previous or b"").decode("utf-8", "replace"), new_body.decode("utf-8"), fail
+                )
         if old_body is None or new_body is None or old_body == new_body:
             continue
         try:

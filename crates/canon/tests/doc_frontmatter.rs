@@ -263,6 +263,86 @@ fn run_check(temp: &cw_testkit::TempRoot, script: &std::path::Path) -> (i32, Str
 }
 
 #[test]
+fn decision_lines_are_required_only_for_new_or_changed_entries() {
+    let (temp, script) = base_repo();
+    let docs = temp.path().join("docs/design");
+    let file = |slug: &str| docs.join(slug).join("4_decisions.md");
+    let document = |slug: &str, body: &str| {
+        format!(
+            "---\ntitle: Decisions\nowner: team\nstatus: Accepted\nfeature: {slug}\n\
+             doc_role: decisions\ntype: design\nsummary: Decision log.\ncreated_date: 2026-01-01\n\
+             updated_date: 2026-02-01\n---\n\n# Decisions\n\n{body}\n"
+        )
+    };
+    let legacy = "## Legacy\n\nOld text.";
+    for slug in ["kit", "0-canon", "_templates", "fresh"] {
+        fs::create_dir_all(docs.join(slug)).unwrap();
+    }
+    for slug in ["kit", "0-canon"] {
+        fs::write(file(slug), document(slug, legacy)).unwrap();
+    }
+    git(&temp, &["add", "docs/design"]);
+    git(&temp, &["commit", "-q", "-m", "legacy entries"]);
+    let edit = |body: &str| document("kit", body).replace("2026-02-01", "2026-03-01");
+    let valid = "## New\n\n**Principles:** CP-2 over CP-3\n\n- Cost: extra storage.";
+    fs::write(file("_templates"), document("_templates", legacy)).unwrap();
+    fs::write(
+        file("kit"),
+        edit(&format!("{legacy}\n\n{valid}\n\n## Task References\n")),
+    )
+    .unwrap();
+    fs::write(
+        file("fresh"),
+        document("fresh", &valid.replace("- Cost:", "**Cost:**")),
+    )
+    .unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 0, "{stderr}");
+
+    fs::write(
+        file("fresh"),
+        document("fresh", "## No principles\n\n- Cost: storage."),
+    )
+    .unwrap();
+    let changed = "## Legacy\n\n**Superseded by:** Later\n\nEdited.";
+    let costless =
+        "## No cost\n\n**Principles:** CP-1\n\n  ```md\n## Sample\n- Cost: example\n  ```";
+    let malformed = "## Bad token\n\n**Principles:** CP-1x\n\n- Cost: extra work.";
+    fs::write(
+        file("kit"),
+        edit(&format!(
+            "{changed}\n\n{costless}\n\n{malformed}\n\n{valid}"
+        )),
+    )
+    .unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    for (slug, heading, field) in [
+        ("fresh", "No principles", "Principles:"),
+        ("kit", "Legacy", "Principles:"),
+        ("kit", "Legacy", "Cost:"),
+        ("kit", "No cost", "Cost:"),
+        ("kit", "Bad token", "Principles:"),
+    ] {
+        let entry = format!("docs/design/{slug}/4_decisions.md: ## {heading}:");
+        assert!(
+            stderr
+                .lines()
+                .any(|line| line.contains(&entry) && line.contains(field)),
+            "{stderr}"
+        );
+    }
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|line| line.contains("4_decisions.md"))
+            .count(),
+        5,
+        "{stderr}"
+    );
+}
+
+#[test]
 fn check_doc_frontmatter_requires_updated_date_with_a_content_edit() {
     let (temp, script) = base_repo();
     let guide = temp.path().join("docs/guide.md");
