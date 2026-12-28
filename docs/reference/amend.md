@@ -122,19 +122,23 @@ a cluster need not be sequential. When the mark is `R4294967295`, from any of th
 `add` with no `rule` — like a `split`, or a `transfer` into the standard — is refused as
 `rule_number_exhausted`.
 
-An explicit `rule` on `add` is judged against the same mark:
+An explicit `rule` on `add` is judged against the same mark, retired first:
 
 | The named number | Result |
 |---|---|
+| A retired bullet holds it, in the working tree or at `HEAD` | Refused as `rule_retired` |
 | A live bullet holds it, in the working tree or at `HEAD` | Refused as `rule_exists` |
-| A retired bullet holds it | Refused as `rule_retired` |
 | No bullet holds it, but it is at or below the mark — an index-only reservation in `rules.toml`, or a gap below the highest used | Refused as `rule_number_used` |
 | Above the mark | Taken |
 
+The retired check runs first. A retired bullet in either place is refused as `rule_retired`
+even when a live bullet holds the same number in the other place. So an uncommitted `retire`
+of a rule still live at `HEAD` already makes an explicit `add` of that number `rule_retired`.
+
 At the limit an explicit add keeps its refusal from the table, with no next-free hint: a live
-`R1` is `rule_exists`, a retired number is `rule_retired`, and an index-only number at or below
-`R4294967295` is `rule_number_used`. Below the limit an index-only number is refused the same
-way, never `rule_exists`: only a bullet makes a rule exist.
+`R1` is `rule_exists`, a retired number is `rule_retired` even if a live bullet also holds it,
+and an index-only number at or below `R4294967295` is `rule_number_used`. Below the limit an
+index-only number is refused the same way, never `rule_exists`: only a bullet makes a rule exist.
 
 ### Versions and pending changes
 
@@ -377,8 +381,8 @@ Each refusal before the first write writes nothing.
 | `rule_incomplete` | A new rule has no `why` or no `check` |
 | `origin_required` | A new rule has no `origin` |
 | `check_required` | A new rule has no `kind` |
-| `rule_exists` | An `add` names a `rule` a live bullet holds, in the working tree or at `HEAD` |
-| `rule_retired` | An `add` names a `rule` a retired bullet holds; also, another op names a retired rule |
+| `rule_retired` | An `add` names a `rule` a retired bullet holds, in the working tree or at `HEAD` (checked before `rule_exists`); also, another op names a retired rule |
+| `rule_exists` | An `add` names a `rule` a live bullet holds, in the working tree or at `HEAD`, with no retired bullet holding it |
 | `rule_number_used` | An `add` names a `rule` at or below the standard-wide high-water mark that no bullet holds — held only in the `rules.toml` index, or a gap below the highest used (see [Rule numbering](#rule-numbering)) |
 | `rule_number_exhausted` | An `add` without a `rule`, a `split`, or a `transfer` into the standard needs a new number after `R4294967295` is used, retired, at `HEAD`, or held only in the `rules.toml` index |
 | `merge_invalid` | A merge's rule or absorbed rules are not live rules of the standard, each named once; it absorbs nothing; or they are in different parts |
