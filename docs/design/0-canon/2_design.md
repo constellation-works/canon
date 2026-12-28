@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 status: Accepted
 feature: 0-canon
 type: design
@@ -194,11 +194,24 @@ nothing.
 | Op | Does | Bumps the version |
 |---|---|---|
 | `create` | A new standard from `_template/` at version 1, with the next free id. With `from`, a copy of a standard in another canon at a named commit, every rule `seeded` | — |
-| `add` | A new rule with the next free number in its cluster | Yes |
+| `add` | A new rule with the next standard-wide number: one past the highest number the standard has used | Yes |
 | `change` | New text for a rule | Yes |
 | `retire` | The bullet reads `*Retired in vN.*`; the number stays | Yes |
 | `merge` | One rule takes new text; the rules it absorbs are retired with `merged_into` | Yes |
 | `editorial` | Wording, `binds`, a moved example | No |
+
+**Rule numbering is standard-wide, not per cluster.** An `add` that names no rule takes one
+past the standard's high-water mark: the highest number among the rule bullets in the Markdown
+of every part (in format 2, the common part and each subgroup), the same bullets at `HEAD`, and
+the `[Rn]` tables of the `rules.toml` index. The cluster or part the change names is used only
+to place the rule after allocation, so numbers inside a cluster need not be sequential. A
+`rules.toml` entry with no bullet still counts: it reserves its number, even though `lint`
+reports it (`index_extra`). An explicit `rule` on `add` is refused as `rule_exists` when a live
+bullet holds it (in the working tree or at `HEAD`), as `rule_retired` when a retired bullet
+holds it, and as `rule_number_used` when no bullet holds it but it is at or below the high-water
+mark — an index-only reservation, or a gap below a removed rule. Above the mark it is taken.
+When the mark is `R4294967295`, from any of those sources, an `add` with no rule is refused as
+`rule_number_exhausted`, and an explicit add keeps the refusal above with no next-free hint.
 
 What is new against `standards.amend`:
 
@@ -219,7 +232,8 @@ What is new against `standards.amend`:
 Today's refusal codes are kept (`version_conflict`, `rule_exists`, `rule_retired`,
 `unknown_rule`, `unknown_cluster`, `canon_invalid`, `concurrent_edit` and the rest). New ones:
 `origin_required`, `check_required`, `merge_invalid`, `format_unsupported`, `rule_number_used`
-(an explicit number on `add` at or below the highest used), `source_not_found` (a `from`
+(an explicit number on `add` at or below the highest used, including one held only in the
+`rules.toml` index), `source_not_found` (a `from`
 that cannot be read) and `rollback_failed` (a write failed
 and putting back failed too, so the tree may hold part of the change). A refusal before the
 first write — validation, a version or lock check, or the recheck that no file changed while

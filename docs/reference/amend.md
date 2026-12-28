@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations), i
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 ---
 
 # Amend
@@ -68,7 +68,7 @@ canon](#in-a-format-2-canon) lists the ops format 2 adds.
 | `op` | Does | Needs |
 |---|---|---|
 | `create` | Format 1 only: a new standard from `_template/` at version 1, or with `from` a copy of another canon's format 1 standard | `slug`, `title`, `summary`, `changelog`, `rules`; with `from`, `changelog` |
-| `add` | A new rule, numbered after every number the standard has used | `standard`, `expect_version`, `cluster` (when the standard has clusters; in format 2, the part the rule joins), `text`, `why`, `check`, `kind`, `origin`, `changelog` |
+| `add` | A new rule, numbered one past the standard-wide high-water mark (see [Rule numbering](#rule-numbering)) | `standard`, `expect_version`, `cluster` (when the standard has clusters; in format 2, the part the rule joins), `text`, `why`, `check`, `kind`, `origin`, `changelog` |
 | `change` | A rule's normative text, and any other part given | `standard`, `expect_version`, `rule`, `text`, `changelog` |
 | `retire` | Retires a rule; its number is never reused | `standard`, `expect_version`, `rule`, `text` (the retired bullet's text), `changelog` |
 | `merge` | `rule` takes new text; each rule in `absorbs` is retired into it, with `merged_into` | `standard`, `expect_version`, `rule`, `absorbs`, `text`, `changelog` |
@@ -101,6 +101,38 @@ canon](#in-a-format-2-canon) lists the ops format 2 adds.
 
 `retire` takes none of these facts. It keeps the rule's existing facts and refuses any
 explicit `kind`, `script`, `partial`, `origin` or `refs` as `invalid_input`, writing nothing.
+
+### Rule numbering
+
+Rule numbers are one standard-wide sequence, not numbered per cluster or per part. The
+high-water mark is the highest `Rn` among:
+
+- every rule bullet in the Markdown of every part in the working tree (in format 2, the common
+  part and each subgroup);
+- the same bullets at `HEAD`; and
+- every `[Rn]` table of the standard's `rules.toml` index.
+
+A retired bullet keeps its number in the mark. A `rules.toml` entry with no bullet counts too:
+it reserves its number even though `lint` reports it (`index_extra`). The generated `INDEX.md`
+is not a source: the mark reads `rules.toml`, not the listing. An `add` that names no `rule`
+takes one past the mark. The `cluster` (and, in format 2, the part) the change names is used
+only to place the rule after that allocation, so numbers inside a cluster need not be
+sequential. When the mark is `R4294967295`, from any of those sources, an `add` with no `rule`
+— like a `split`, or a `transfer` into the standard — is refused as `rule_number_exhausted`.
+
+An explicit `rule` on `add` is judged against the same mark:
+
+| The named number | Result |
+|---|---|
+| A live bullet holds it, in the working tree or at `HEAD` | Refused as `rule_exists` |
+| A retired bullet holds it | Refused as `rule_retired` |
+| No bullet holds it, but it is at or below the mark — an index-only reservation in `rules.toml`, or a gap below the highest used | Refused as `rule_number_used` |
+| Above the mark | Taken |
+
+At the limit an explicit add keeps its refusal from the table, with no next-free hint: a live
+`R1` is `rule_exists`, a retired number is `rule_retired`, and an index-only number at or below
+`R4294967295` is `rule_number_used`. Below the limit an index-only number is refused the same
+way, never `rule_exists`: only a bullet makes a rule exist.
 
 ### Versions and pending changes
 
@@ -343,10 +375,10 @@ Each refusal before the first write writes nothing.
 | `rule_incomplete` | A new rule has no `why` or no `check` |
 | `origin_required` | A new rule has no `origin` |
 | `check_required` | A new rule has no `kind` |
-| `rule_exists` | An `add` names a `rule` that exists |
-| `rule_retired` | The rule is retired |
-| `rule_number_used` | An `add` names a `rule` at or below the highest number the standard has used |
-| `rule_number_exhausted` | An `add` without a `rule`, a `split`, or a `transfer` into the standard needs a new number after `R4294967295` is used or retired |
+| `rule_exists` | An `add` names a `rule` a live bullet holds, in the working tree or at `HEAD` |
+| `rule_retired` | An `add` names a `rule` a retired bullet holds; also, another op names a retired rule |
+| `rule_number_used` | An `add` names a `rule` at or below the standard-wide high-water mark that no bullet holds — held only in the `rules.toml` index, or a gap below the highest used (see [Rule numbering](#rule-numbering)) |
+| `rule_number_exhausted` | An `add` without a `rule`, a `split`, or a `transfer` into the standard needs a new number after `R4294967295` is used, retired, at `HEAD`, or held only in the `rules.toml` index |
 | `merge_invalid` | A merge's rule or absorbed rules are not live rules of the standard, each named once; it absorbs nothing; or they are in different parts |
 
 #### Standards and their ids
