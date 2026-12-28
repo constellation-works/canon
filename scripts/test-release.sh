@@ -294,6 +294,64 @@ for label, candidate, expected in (
 PY
 }
 
+# Run the operator's Bash blocks verbatim, with only the documented placeholder
+# filled in. A missing or renamed block must not silently pass.
+procedure() {
+    local block
+    block=$(awk -v marker="# $1" '
+        $0 == "   " marker { found=1; next }
+        found && /^   ```$/ { exit }
+        found { sub(/^   /, ""); print }
+    ' "$root/RELEASING.md") || return 1
+    [[ -n $block ]] || { echo "missing release step: $1" >&2; return 1; }
+    # Pass stubs explicitly. Some versions of Bash ignore exported functions.
+    shift
+    bash -c "$(declare -f "$@")
+${block//X.Y.Z/1.2.3}"
+}
+
+baseline_uses_the_published_tag() (
+    local dir=$work/baseline selected
+    history "$dir" && cd "$dir" && git tag v1.2.0 || return 1
+    # The newer tag exists locally but its release never published.
+    gh() {
+        case "$*" in
+            "api --hostname github.com repos/constellation-works/canon/releases/latest --jq "*)
+                echo v1.1.0 ;;
+            "api --hostname github.com repos/constellation-works/canon/git/ref/tags/v1.1.0 --jq .object.sha")
+                echo "$published" ;;
+            *) return 1 ;;
+        esac
+    }
+    export published
+    published=$(git rev-parse refs/tags/v1.1.0) || return 1
+    selected=$(procedure "Compatibility baseline" gh) && [[ $selected == v1.1.0 ]] &&
+        git tag -f v1.1.0 HEAD^ && ! procedure "Compatibility baseline" gh &&
+        git tag -d v1.1.0 && ! procedure "Compatibility baseline" gh
+)
+
+registry_requires_an_exact_version() (
+    local result
+    curl() {
+        [[ $* == *"--max-time 10 "* &&
+           ${!#} == "https://registry.npmjs.org/@orbit-tools%2fcanon/1.2.3" ]] || return 1
+        echo lookup >>"$calls"
+        [[ $answer != unavailable ]] || return 22
+        echo "$answer"
+    }
+    sleep() { :; }
+    export calls="$work/lookups" answer
+    for answer in unavailable '' '{"name":"@orbit-tools/canon","version":"1.2.30"}' \
+        '{"name":"other","version":"1.2.3"}'; do
+        : >"$calls"
+        ! result=$(procedure "Public npm version" curl sleep 2>&1) &&
+            [[ $result == *"not confirmed"* && $(wc -l <"$calls") -eq 10 ]] || return 1
+    done
+    answer='{"name":"@orbit-tools/canon","version":"1.2.3"}'
+    : >"$calls"
+    procedure "Public npm version" curl sleep && [[ $(wc -l <"$calls") -eq 1 ]]
+)
+
 gate_passes_for_a_tag_on_agent_main() {
     history "$work/p1"
     promote "$work/p1" gate v1.1.0
@@ -406,6 +464,8 @@ for case in fresh_tag_publishes_every_asset_with_its_notes \
     check "$case" "$case"
 done
 if [[ ${1:-} != --skip-isolation-regression ]]; then
+    check baseline_uses_the_published_tag baseline_uses_the_published_tag
+    check registry_requires_an_exact_version registry_requires_an_exact_version
     check inherited_git_environment_leaves_caller_untouched \
         inherited_git_environment_leaves_caller_untouched
 fi
