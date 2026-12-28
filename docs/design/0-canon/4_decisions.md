@@ -1062,6 +1062,9 @@ core for no change in behaviour.
 
 **Recorded:** 2026-12-28
 **Code anchors:** `RELEASING.md`; `scripts/release-promote.sh`
+**Principles:** CP-1 and CP-3 over CP-4: a published tag is not moved and no empty
+promotion merge is staged, so the ordinary promotion flow resumes with the next
+release at the price of cutting it.
 
 When a remote has no `main` and its first published release tags a root commit,
 there is no parent at which to create `main` for a promotion pull request. Creating
@@ -1072,8 +1075,15 @@ For this case only, waive STD-16@3 §R8 and §R10: skip the root release's promo
 gate, pull request, merge and verification. Cut a new release from a validated
 descendant, create and protect `main` at that tag's first parent, and promote the
 new release using the ordinary procedure. A candidate not yet published must instead
-gain a parent before it is tagged. The cost is that the root release is published
-without promotion; the next release restores the normal promotion history.
+gain a parent before it is tagged.
+
+Rejected: creating `main` at the root tag, which leaves no commits to merge, and
+moving the published tag, which would change the release identity.
+
+### Consequences
+
+- Cost: the root release is published without promotion, and the normal promotion
+  history begins only with the next release.
 
 ## Upkeep, health and foresight are removed
 
