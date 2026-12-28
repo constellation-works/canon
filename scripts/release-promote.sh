@@ -37,9 +37,13 @@ still has no main, an operator creates it before the first promotion (RELEASING.
 if [[ $mode == gate ]]; then
     git merge-base --is-ancestor "$release" "refs/remotes/$remote/agent-main" ||
         fail "$tag ($release) is not on $remote/agent-main"
-    allowed=$(python3 "$(dirname "$0")/release-repo-setting.py") ||
-        fail "could not read allow_merge_commit from GitHub within 10 seconds; \
-check gh access and retry"
+    setting_status=0
+    allowed=$(python3 "$(dirname "$0")/release-repo-setting.py") || setting_status=$?
+    if (( setting_status > 128 )); then
+        exit "$setting_status"
+    fi
+    (( setting_status == 0 )) ||
+        fail "could not read allow_merge_commit from GitHub; check gh access and retry"
     [[ $allowed == true ]] ||
         fail "GitHub must confirm Allow merge commits (allow_merge_commit) is enabled for Canon"
     merged=$(git merge-tree --write-tree "$main" "$release") ||
