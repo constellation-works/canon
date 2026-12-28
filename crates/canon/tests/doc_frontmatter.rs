@@ -309,9 +309,10 @@ fn check_doc_frontmatter_requires_updated_date_with_a_content_edit() {
     assert!(!stdout.contains("skip"), "{stdout}");
 }
 
-/// A body edit keeps a date within a day of today (the recorded deviation from
-/// STD-09@8 §R29 and STD-06@8 §R4 in `docs/design/kit/4_decisions.md`), a
-/// future date never passes, and only a frontmatter-only change moves one back.
+/// A body edit keeps a date within a day of UTC today (STD-09@9 §R29's
+/// same-day rule, with the recorded STD-06@8 §R4 and time-zone deviations in
+/// `docs/design/kit/4_decisions.md`), a future date never passes, and only a
+/// frontmatter-only change moves one back.
 #[test]
 fn check_doc_frontmatter_accepts_a_same_day_edit_and_refuses_a_future_date() {
     let (temp, script) = base_repo();

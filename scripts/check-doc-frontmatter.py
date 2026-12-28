@@ -17,17 +17,26 @@ templates included) carries `title`, `owner`, `created_date`,
 `updated_date`, `status`, `feature`, `doc_role` and `summary` (the dates as
 R29 above), and `status` is `Draft`, `Accepted` or `Deprecated`.
 
-STD-09 R29 also requires `updated_date` to change with every content edit.
-For each covered document whose body (everything after the closing `---` of
-the frontmatter) differs from the base, `updated_date` must differ from the
-base value and not precede it, with one exception: a base value within a day
-of today (UTC, or `CHECK_DOC_FRONTMATTER_TODAY`) may stay unchanged, since a
-second edit on the day of the last one already carries its date. That
-exception is a recorded deviation from STD-09@8 §R29 and STD-06@8 §R4
-(`docs/design/kit/4_decisions.md`, declared in `canon.toml`). No
-`created_date` or `updated_date` may be later than tomorrow, so no edit passes
-on an invented date; a frontmatter-only change, unchecked here, can correct
-one. The base is the merge base of `HEAD` with
+STD-09@9 §R29 requires `updated_date` to record the date of the latest
+content edit, and further edits on the same day leave that date unchanged
+(v9 replaced v8's change-on-every-edit wording). For each covered document
+whose body (everything after the closing `---` of the frontmatter) differs
+from the base, this check allows `updated_date` to stay at the base value
+only when that value is within a day of today (UTC, or
+`CHECK_DOC_FRONTMATTER_TODAY`): yesterday, today or tomorrow in UTC. A date
+has no time of day and a writer's local date can be a day either side of
+UTC, so that UTC window is the gate's test for a further edit on the day of
+the last one, which already carries its date; outside the window an
+unchanged date is refused, and any earlier date is refused. Two points
+remain recorded deviations (`docs/design/kit/4_decisions.md`, declared in
+`canon.toml`): STD-06@8 §R4 still requires `updated_date` to change with
+every content edit, so keeping the base date inside the window deviates
+from it for numbered design docs; and the window is measured against UTC
+today rather than the writer's local date, a time-zone slack from
+STD-09@9 §R29 (the same-day unchanged date itself is what STD-09@9 §R29
+requires, not a deviation). No `created_date` or `updated_date` may be
+later than tomorrow (UTC), so no edit passes on an invented date; a
+frontmatter-only change, unchecked here, can correct one. The base is the merge base of `HEAD` with
 `origin/agent-main`, else with local `agent-main`; the working tree is
 compared, so committed, staged, unstaged and untracked edits all count. When
 neither ref resolves, or the script's root is not a git work tree root, one
@@ -47,7 +56,7 @@ signal number without a verdict. A frontmatter-only change, a
 document new against the base and a body equal to the base's are not checked.
 Limit: the check requires a changed or current date, not the correct one: a
 date in the past that differs from the base passes, and the one-day slack lets
-an edit keep yesterday's date.
+an edit keep yesterday's (UTC) date.
 
 Prints one line per breach and exits 1 when there is one. Embedded carriage
 returns and newlines in breach paths or diagnostics are shown as `\\r` and
@@ -617,9 +626,15 @@ def renamed_from(base, rels):
 
 
 def check_content_edits(paths, fail):
-    """STD-09 R29: a body edit against the base needs a changed, not earlier, `updated_date`.
+    """STD-09@9 §R29: a body edit against the base needs the latest edit's date.
 
-    A Git failure fails the check, never passes it: an unreadable base is not a new document.
+    The base `updated_date` may stay unchanged only within a day of UTC
+    today (yesterday, today or tomorrow in UTC, or
+    `CHECK_DOC_FRONTMATTER_TODAY`), the gate's test for a further edit on
+    the same day; an earlier date is refused. The module docstring carries
+    the continuing STD-06@8 §R4 and time-zone deviations from that window.
+    A Git failure fails the check, never passes it: an unreadable base is
+    not a new document.
     """
     try:
         base = _base_commit()

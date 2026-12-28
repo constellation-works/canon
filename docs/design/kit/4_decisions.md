@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-27
+updated_date: 2026-12-28
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -111,29 +111,47 @@ vendored files, breaks the vendoring check and the rule never to edit them.
 
 ## A content edit may keep a date within a day of today
 
-**Recorded:** 2026-12
+**Recorded:** 2026-12 (restated 2026-12-28 for STD-09@9)
 **Code anchors:** `scripts/check-doc-frontmatter.py::check_content_edits`; `canon.toml` `[[adopt.deviation]]`
 
 ### Context
 
-STD-09@8 §R29 and STD-06@8 §R4 require `updated_date` to change with every
-content edit. The date has no time of day, so a second edit on the day of
-the last one has no new true date to take. A gate that refused every
-unchanged date passed such an edit only with an invented one. Writers also
-date documents on either side of UTC.
+STD-09@9 §R29 requires `updated_date` to record the date of the latest
+content edit, and further edits on the same day leave that date unchanged.
+The same-day sentence is new in v9: STD-09@8 §R29 required the date to
+change with every content edit, although a date has no time of day, so a
+second edit on the day of the last one had no new true date to take and a
+gate that refused every unchanged date passed such an edit only with an
+invented one. STD-06@8 §R4 still carries the old wording for numbered
+design docs: `updated_date` changes with every content edit. Writers also
+date documents on either side of UTC, so the local date of an edit can be
+a day ahead of or behind the UTC date for the same moment.
 
 ### Decision
 
-Deviation from STD-09@8 §R29 and STD-06@8 §R4 for the date window only: a
-document whose body differs from the base may keep the base's
-`updated_date` when that date is yesterday, today or tomorrow in UTC. The day
-on either side is for time zones only: a writer ahead of or behind UTC has a
-different date for the same moment.
-`CHECK_DOC_FRONTMATTER_TODAY` replaces today for a test. Where a base ref
-resolves, the content-edit check refuses an unchanged date outside the window,
-and a date earlier than the base's inside or outside it. The script refuses
-any `created_date` or `updated_date` after tomorrow. The alternative,
-refusing every unchanged date, leaves a same-day edit no honest way to pass.
+No deviation from STD-09@9 §R29 for the same-day case: a document whose
+body differs from the base may keep the base's `updated_date`, as
+STD-09@9 §R29 requires for a further edit on the same day. The gate has
+no time of day and no writer time zone, so it tests "same day" against
+UTC: the base date may stay unchanged when it is yesterday, today or
+tomorrow in UTC, and outside that window an unchanged date is refused.
+`CHECK_DOC_FRONTMATTER_TODAY` replaces today for a test. A date earlier
+than the base's is refused inside and outside the window. The script
+refuses any `created_date` or `updated_date` after tomorrow in UTC. The
+alternative, refusing every unchanged date, leaves a same-day edit no
+honest way to pass and contradicts STD-09@9 §R29.
+
+Two deviations remain, both for the date window only, and both are
+declared in `canon.toml`:
+
+- STD-06@8 §R4, for numbered design docs: a content edit may keep the
+  base date inside the UTC window, although §R4 still asks the date to
+  change with every content edit.
+- Time zone, from STD-09@9 §R29: the window is measured against UTC
+  today, not the writer's local edit date, so a base date of UTC
+  yesterday or tomorrow passes unchanged when it is the writer's today.
+  The day on either side is for time zones only: a writer ahead of or
+  behind UTC has a different date for the same moment.
 
 **Principles:** CP-1 over CP-8: a true date matters more than a gate that
 catches every unchanged one.
@@ -141,11 +159,14 @@ catches every unchanged one.
 ### Consequences
 
 - The script cannot tell a second edit on one day from a first edit on the
-  next, so an edit a day after the last one passes with yesterday's date.
+  next, so an edit a day after the last one passes with yesterday's (UTC)
+  date kept.
 - Cost: inside the window, a writer who forgets to move the date is not
   told.
-- If a second repository needs the same window, the rule belongs in STD-09
-  and STD-06, and this deviation ends.
+- STD-09@9 now carries the same-day rule, so the STD-09 deviation above is
+  only the time-zone window. The STD-06 deviation ends if STD-06 adopts
+  the same-day wording; if a second repository needs the same window, the
+  rule belongs in STD-06, and these deviations end.
 
 ## Environment settings fall back rather than refuse
 
