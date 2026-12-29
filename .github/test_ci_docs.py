@@ -44,13 +44,21 @@ def exercise():
     doc = Path("docs/design/guide.md")
     doc.parent.mkdir(parents=True)
     doc.write_text("original")
+    page = Path("wiki/Home.md")
+    page.parent.mkdir()
+    page.write_text("first release")
     base = commit()
     check(False, base)
-    doc.write_text("revision")
-    commit()
+    page.write_text("next release")
+    wiki_revision = commit()
     check(True, base)
     check(True, base, "push", "true")
     check(False, base, "push")
+    doc.write_text("revision")
+    commit()
+    check(True, wiki_revision)
+    check(True, wiki_revision, "push", "true")
+    check(False, wiki_revision, "push")
     check(False, base, "workflow_dispatch", "true")
     check(False, "0" * 40)
     check(False, "invalid")
@@ -66,6 +74,9 @@ def exercise():
         ("docs/design/script.sh", b"script"),
         ("docs/design/image.md", b"binary\0"),
         ("docs/design/line\nbreak.md", b"ambiguous"),
+        ("wiki/nested/Home.md", b"nested"),
+        ("wiki/build.sh", b"script"),
+        ("wiki/image.md", b"binary\0"),
         ("templates/README.md", b"template"),
         (".github/workflows/ci.yml", b"workflow"),
     ]:
