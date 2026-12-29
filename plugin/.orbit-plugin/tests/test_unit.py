@@ -413,6 +413,22 @@ class DriftPreflight(unittest.TestCase):
 class SyncPreflight(unittest.TestCase):
 
     def test_a_reason_keeps_no_credential(self):
+        # A header masks the rest of its line, so exercise each form on its own.
+        ctx = mock.MagicMock(config={"canon_mirrors": ""}, workspace_root="/srv/repo")
+        ctx.canon_root.return_value = "/srv/canon"
+        ctx.now.return_value = 0
+        request = {"preflight": True, "canon_commit": "a" * 40}
+        for message, expected in (
+                ("https://reader@host.example/c.git", "https://***@host.example/c.git"),
+                ("Authorization: Custom sample", "Authorization: ***"),
+                ("password sample", "password ***"),
+                ("ghp_" + "a" * 20, "***")):
+            with self.subTest(message=message):
+                refused = ToolError("canon_source_unreadable", message)
+                with mock.patch.object(sync, "staged_sync", side_effect=refused):
+                    record = sync.run(request, ctx)["preflight"]
+                self.assertEqual(record["hold"]["reason"], expected)
+
         reason = sync.redact(
             "git ls-remote https://reader:hunter2@host.example/c.git failed; "
             "token=abc123 Authorization: Bearer xyz password hunter3 "
