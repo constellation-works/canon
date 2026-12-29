@@ -25,7 +25,7 @@ Loaded as both `AGENTS.md` and `CLAUDE.md` (a symlink). canon is a git-only CLI 
 
 - `make ci-fast` (no compile; `make help` lists its checks), `make ci-lint` and `make goldens` must pass before a task moves to review.
 - After an intended change to help or output, run `make goldens UPDATE=1` and review the diff as a contract change.
-- For prose alone, [CI scope](.github/ci_docs.py) keeps Linux documentation and policy checks and skips native builds and MSRV. Both sides of moves count. On agent-main, each workflow needs a green push on the prior tip to narrow. Unknown scope keeps full checks. Dispatch both workflows for an exact release candidate if either native result is missing.
+- For prose alone, [CI scope](.github/ci_docs.py) keeps Linux documentation and policy checks and skips native builds and MSRV. Both sides of moves count. On agent-main, each workflow needs a green push on the prior tip to narrow. Unknown scope keeps full checks. Dispatch each workflow lacking a native result for an exact release candidate.
 - Report commands and outcomes at handoff — passed, failed, not run — never "tested" (STD-04 R16).
 
 <!-- canon:begin -->
