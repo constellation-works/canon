@@ -7,7 +7,7 @@ status: Accepted
 feature: check-script
 type: design
 doc_role: decisions
-summary: "Decisions for check scripts: two languages, a cleared environment and no sandbox, a count baseline under a deviation, a version for a rule that becomes portable, no fix mode, and lint gates as scripts."
+summary: "Decisions for check scripts: two languages, a cleared environment and no sandbox, a count baseline under a deviation, a version for a rule that becomes portable, no fix mode, lint gates as scripts, and projects declaring their Cargo workspace edges."
 ---
 
 # Decisions: check script
