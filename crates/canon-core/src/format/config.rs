@@ -347,14 +347,22 @@ impl Facts {
             .and_then(|adopt| adopt.get("facts"))
             .and_then(|facts| facts.get("crates"))
             .and_then(toml::Value::as_table);
-        if !rows.is_some_and(|rows| rows.values().all(toml::Value::is_table)) {
+        let Some(rows) = rows else {
             return Err(Refusal::Invalid(
                 "[adopt.facts.crates] must be a table of package tables".to_owned(),
             ));
+        };
+        if let Some((row, _)) = rows.iter().find(|(_, value)| !value.is_table()) {
+            return Err(Refusal::Invalid(format!(
+                "[adopt.facts.crates] row {row:?} must be a table"
+            )));
         }
         for (name, edges) in &self.crates {
-            validate_package_name(name)?;
-            edges.validate()?;
+            validate_package_name(
+                name,
+                &format!("[adopt.facts.crates] row {name:?} requires a Cargo package name"),
+            )?;
+            edges.validate(name)?;
         }
         Ok(())
     }
@@ -373,7 +381,7 @@ pub struct CrateEdges {
 }
 
 impl CrateEdges {
-    fn validate(&self) -> Result<(), Refusal> {
+    fn validate(&self, row: &str) -> Result<(), Refusal> {
         for (kind, targets) in [
             ("normal", &self.normal),
             ("build", &self.build),
@@ -381,10 +389,17 @@ impl CrateEdges {
         ] {
             let mut seen = BTreeSet::new();
             for target in targets {
-                validate_package_name(target)?;
+                validate_package_name(
+                    target,
+                    &format!(
+                        "[adopt.facts.crates] row {row:?} {kind} target {target:?} \
+                         requires a Cargo package name"
+                    ),
+                )?;
                 if !seen.insert(target) {
                     return Err(Refusal::Invalid(format!(
-                        "[adopt.facts.crates] repeats a package in a {kind} list"
+                        "[adopt.facts.crates] row {row:?} repeats package {target:?} \
+                         in a {kind} list"
                     )));
                 }
             }
@@ -650,7 +665,8 @@ pub fn declaration(name: &str, path: &str) -> Result<String, String> {
 }
 
 /// Cargo accepts Unicode identifiers with hyphens after the first character.
-fn validate_package_name(name: &str) -> Result<(), Refusal> {
+/// `refusal` names the rejected row or target.
+fn validate_package_name(name: &str, refusal: &str) -> Result<(), Refusal> {
     let mut chars = name.chars();
     if chars
         .next()
@@ -659,9 +675,7 @@ fn validate_package_name(name: &str) -> Result<(), Refusal> {
     {
         return Ok(());
     }
-    Err(Refusal::Invalid(
-        "[adopt.facts.crates] requires Cargo package names for rows and targets".to_owned(),
-    ))
+    Err(Refusal::Invalid(refusal.to_owned()))
 }
 
 /// A refusal reason when a retired standard's entry carries a control
