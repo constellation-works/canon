@@ -4,7 +4,7 @@ summary: The crates, their allowed and forbidden edges, the shared layering rule
 reader: "Someone about to change canon's code or add a crate, module or dependency"
 question: "Which crate owns each part of canon, which dependencies are allowed or banned, and what enforces those boundaries?"
 created_date: 2026-09-26
-updated_date: 2026-12-27
+updated_date: 2026-12-29
 ---
 
 # Architecture
@@ -100,7 +100,7 @@ Non-test source scans and companion scripts in `make structure` hold the rules C
 - **`canon-core` apps and format subdomains:** Every app's `mod.rs` forwards to `cw_app::exec::<`. No app's `mod.rs` declares a `pub` or `pub(crate)` submodule: another app reaches an app only through what its `mod.rs` re-exports. Each app in `app/` and each subdomain in `format/` may import only the direct siblings declared in [docs/architecture/canon-core.md](docs/architecture/canon-core.md) and enforced by `scripts/check-dependency-direction.sh` (STD-02 R61). An app's `rule` module imports no `composition`, `cw_app`, `Ctx`, `Store`, `Snapshot`, or `Tx`. There is no `common`, `shared`, or `util` app.
 - **`canon`:** Nothing names `canon_store`, `cw_base`, `cw_fs`, `cw_sqlite`, `cw_app`, or `rusqlite`. `command/` names no `Env`, `Store`, `Ctx`, `Runtime::`, or `start(` (it receives the runtime). The `check` handler names neither `script::Ended` or its variants nor `script::DEADLINE`: it takes a script's failure from the `check` app's `Outcome::failure`. `output/` imports no `cli` or `command`.
 - **Streams and terminals:** Only `crates/canon/src/output/` touches stdout, stderr, `IsTerminal`, or presentation variables (`scripts/check-terminal-guard.sh`), and only via `cw-cli`. `mcp/` never writes outside `cw-mcp`'s stdio protocol.
-- **Chokepoint, naming, and style (every crate):** No source calls `…App::run` directly or writes the audit log (`AuditLog::new`, `.append(`, `cw_app::Pending`). Module, directory, and file names are singular (`scripts/check-singular-names.sh`, STD-12 R1), and non-rustfmt style rules are checked by `scripts/check-source-style.sh` (STD-12 R12, R13, R16, R19, R21, R22, R26).
+- **Chokepoint, naming, and style (every crate):** No source calls `…App::run` directly or writes the audit log (`AuditLog::new`, `.append(`, `cw_app::Pending`). Module, directory, and file names are singular (`scripts/check-singular-names.sh`, STD-12 R1), and shell style by `scripts/check-source-style.sh` (STD-12 R2, R4, R5). The Rust layout rules that rustfmt cannot check (STD-12 R12, R13, R16, R19, R21, R22, R26, R27) are not local: the vendored `docs/standards/STD-12-source-style/checks/source_style.py` checks them, run by `docs/standards/check.sh` (`make standards-check`, part of `make ci-fast`).
 
 ## The cw-kit
 

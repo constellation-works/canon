@@ -1,1 +1,1 @@
-"""The STD-12 source-style checks, one module per subject; see check-source-style.py."""
+"""The local STD-12 checks and the Rust lexer; see check-source-style.py."""

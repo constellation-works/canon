@@ -182,8 +182,8 @@ orbit-plugin-test:
 # direction and no import cycle (STD-02 R1-R6, R39), unit-test module reachability (STD-02 R19), terminal/stream ownership (STD-01 R17),
 # a recorded STD-04 R23 reason in each touched unit-test file, process creation
 # in gate scripts only through scripts/bounded_run/, singular names
-# (STD-12 R1) and the source style rustfmt cannot check
-# (STD-12 R12, R13, R16, R19, R21, R22, R26 and shell R2, R4, R5).
+# (STD-12 R1) and shell style (STD-12 R2, R4, R5). The Rust layout rules
+# rustfmt cannot check are standards-check's: its vendored STD-12 script.
 structure:
 	python3 -I .github/test_ci_docs.py
 	python3 scripts/check-test-children.py
