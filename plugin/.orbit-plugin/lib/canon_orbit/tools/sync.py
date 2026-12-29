@@ -208,7 +208,9 @@ def hold(code, message, retryable, to, canon_root, mirrors=""):
         "commit": to, "canon_root": canon_root, "seconds": PREFLIGHT_TIMEOUT, "mirrors": mirrors}
     # Redact first, while line structure still marks an Authorization continuation, then put
     # the reason on one line of at most REASON_WIDTH characters, as the README promises.
-    reason = " ".join(redact(message).split())[:REASON_WIDTH]
+    # `splitlines` removes line separators without normalizing horizontal whitespace inside a
+    # diagnostic. A mirror path is an owner recovery target, so consecutive spaces are significant.
+    reason = " ".join(redact(message).splitlines())[:REASON_WIDTH]
     return {"code": code, "reason": reason, "route": route + NEVER,
             "retryable": bool(retryable)}
 
