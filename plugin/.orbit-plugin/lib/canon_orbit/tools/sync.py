@@ -200,13 +200,16 @@ def preflight(ctx, canon_root, to):
 
 
 def hold(code, message, retryable, to, canon_root, mirrors=""):
-    """A hold's fields: the code, a reason with credentials removed and the owner's route.
+    """A hold's fields: the code, a one-line reason with credentials removed, the owner's route.
 
     `mirrors` is the configured `canon_mirrors`, or empty.
     """
     route = owner_route(code, mirrors) % {
         "commit": to, "canon_root": canon_root, "seconds": PREFLIGHT_TIMEOUT, "mirrors": mirrors}
-    return {"code": code, "reason": redact(message)[:REASON_WIDTH], "route": route + NEVER,
+    # Redact first, while line structure still marks an Authorization continuation, then put
+    # the reason on one line of at most REASON_WIDTH characters, as the README promises.
+    reason = " ".join(redact(message).split())[:REASON_WIDTH]
+    return {"code": code, "reason": reason, "route": route + NEVER,
             "retryable": bool(retryable)}
 
 

@@ -425,7 +425,7 @@ class SyncPreflight(unittest.TestCase):
             with self.subTest(value=value):
                 hold = sync.hold("shallow_clone", "Authorization: " + value + "\nrefused",
                                  False, "a" * 40, "/srv/canon")
-                self.assertEqual(hold["reason"], "Authorization: ***\nrefused")
+                self.assertEqual(hold["reason"], "Authorization: *** refused")
         self.assertEqual(sync.redact("https://reader@team:sample@host/c.git failed"),
                          "https://***@host/c.git failed")
         self.assertEqual(sync.redact("access denied for this mirror"),
@@ -469,6 +469,29 @@ class SyncPreflight(unittest.TestCase):
         self.assertEqual(record["hold"]["code"], "shallow_clone")
         self.assertIn("/srv/mirrors/canons", record["hold"]["route"])
         self.assertNotIn("git -C /srv/canon", record["hold"]["route"])
+
+    def test_a_multiline_refusal_is_one_redacted_line(self):
+        ctx = mock.MagicMock(config={"canon_mirrors": ""}, workspace_root="/srv/repo")
+        ctx.now.return_value = 0
+        refused = ToolError(
+            "canon_source_unreadable",
+            "git ls-remote https://reader:hunter2@host.example/c.git failed; token=abc123\n"
+            "second diagnostic line refused")
+        with mock.patch.object(sync, "staged_sync", side_effect=refused):
+            record = sync.preflight(ctx, "/srv/canon", "a" * 40)
+        reason = record["hold"]["reason"]
+        self.assertNotIn("\n", reason)
+        self.assertNotIn("\r", reason)
+        self.assertLessEqual(len(reason), sync.REASON_WIDTH)
+        self.assertIn("second diagnostic line refused", reason)
+        self.assertNotIn("hunter2", reason)
+        self.assertNotIn("abc123", reason)
+        self.assertIn("https://***@host.example/c.git", reason)
+        long_hold = sync.hold("canon_source_unreadable", "first line\r\n" + "x" * 400,
+                              False, "a" * 40, "/srv/canon")
+        self.assertNotIn("\n", long_hold["reason"])
+        self.assertEqual(len(long_hold["reason"]), sync.REASON_WIDTH)
+        self.assertTrue(long_hold["reason"].startswith("first line "))
 
     def test_the_request_takes_a_boolean_preflight(self):
         request = schema.load("sync.request")
