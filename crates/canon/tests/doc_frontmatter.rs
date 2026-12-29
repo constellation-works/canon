@@ -351,7 +351,8 @@ fn decision_lines_are_required_only_for_new_or_changed_entries() {
                  ## After prose\n\nNo fields.\n\n\
                  {valid} <!--\n## After cost\n\nNo fields. -->\n\n\
                  {valid}\n\nAn opener <!--\n```\n-->\n```\n\
-                 ## After fence\n\nNo fields."
+                 ## After fence\n\nNo fields.\n\n\
+                 ```foo```\n\n## After inline backtick span\n\nNo fields."
             ),
         ),
     )
@@ -359,11 +360,13 @@ fn decision_lines_are_required_only_for_new_or_changed_entries() {
     let changed = "## Legacy\n\n**Superseded by:** Later\n\nEdited.";
     let costless =
         "## No cost\n\n**Principles:** CP-1\n\n  ```md\n## Sample\n- Cost: example\n  ```";
+    let costless_tilde =
+        "## No tilde cost\n\n**Principles:** CP-1\n\n  ~~~md\n## Sample\n- Cost: example\n  ~~~";
     let malformed = "## Bad token\n\n**Principles:** CP-1x\n\n- Cost: extra work.";
     fs::write(
         file("kit"),
         edit(&format!(
-            "{changed}\n\n{costless}\n\n{malformed}\n\n{valid}"
+            "{changed}\n\n{costless}\n\n{costless_tilde}\n\n{malformed}\n\n{valid}"
         )),
     )
     .unwrap();
@@ -392,9 +395,12 @@ fn decision_lines_are_required_only_for_new_or_changed_entries() {
         ("fresh", "After cost", "Cost:"),
         ("fresh", "After fence", "Principles:"),
         ("fresh", "After fence", "Cost:"),
+        ("fresh", "After inline backtick span", "Principles:"),
+        ("fresh", "After inline backtick span", "Cost:"),
         ("kit", "Legacy", "Principles:"),
         ("kit", "Legacy", "Cost:"),
         ("kit", "No cost", "Cost:"),
+        ("kit", "No tilde cost", "Cost:"),
         ("kit", "Bad token", "Principles:"),
     ] {
         let entry = format!("docs/design/{slug}/4_decisions.md: ## {heading}:");
@@ -410,7 +416,7 @@ fn decision_lines_are_required_only_for_new_or_changed_entries() {
             .lines()
             .filter(|line| line.contains("4_decisions.md"))
             .count(),
-        26,
+        29,
         "{stderr}"
     );
 }

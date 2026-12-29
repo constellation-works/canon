@@ -708,9 +708,12 @@ def decision_entries(body):
             if not comment_block:
                 prose.append("")
             comment_block = "-->" not in content
-        elif match := re.match(r"^(`{3,}|~{3,})", content):
-            fence = match[1]
-            prose.append("")
+        elif match := re.match(r"^(`{3,}|~{3,})(.*)$", content):
+            if match[1][0] == "~" or "`" not in match[2]:
+                fence = match[1]
+                prose.append("")
+            else:
+                prose.append(content)
         elif match := re.match(r"^##(?:[ \t]+(.*))?$", content):
             if heading is not None:
                 yield heading, "\n".join(lines).rstrip("\n"), list(_decision_prose(prose))
