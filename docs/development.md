@@ -4,7 +4,7 @@ summary: "The code and test rules a change to canon follows beyond the adopted s
 reader: "A contributor or coding agent changing Rust code or tests under crates/"
 question: "Which architecture, lint, surface, store, and test rules must a change under crates/ follow?"
 created_date: 2026-11-29
-updated_date: 2026-12-27
+updated_date: 2026-12-29
 ---
 
 # Development rules
@@ -47,7 +47,7 @@ Boundaries have one enforcement mechanism each ([`ARCHITECTURE.md`](../ARCHITECT
 
 - **Crate and module edges:** `scripts/check-dependency-direction.sh` checks crate edges from Cargo's package graph (`cargo metadata`) and module rules via grep and cycle checks.
 - **File, environment, and process bans:** Clippy denies `disallowed_methods` and `disallowed_types` configured in `clippy.toml`.
-- **Exemptions:** Any exemption is a module-level `#![expect(..., reason = "...")]`, never an `allow`.
+- **Boundary exemptions:** Use a module-level `#![expect(..., reason = "...")]`, never `allow`, for `clippy::disallowed_methods` or `clippy::disallowed_types` only when that module directly uses a method or type on the corresponding ban list. Using `cw_testkit::TempRoot` or its child-process helpers alone does not require a boundary exemption. These exemptions are separate from the crate roots' test-only allowances for `clippy::unwrap_used` and `clippy::expect_used`, described in [`ARCHITECTURE.md`](../ARCHITECTURE.md#exemptions-and-test-only-dependencies).
 - **Visibility and dependencies:** Default to `pub(crate)`, and pull workspace dependencies via `.workspace = true` (STD-02 R8, R9).
 - **Test placement:** Unit tests live in a sibling `tests/` directory mirroring source file names and declared in its `mod.rs`; the crate-root `tests/` directory is integration only (STD-02 R19, R20).
 - **Public text:** Never put internal task, friction, or record ids in help, examples, or messages; use placeholders such as `<id>` (STD-01 R23).
