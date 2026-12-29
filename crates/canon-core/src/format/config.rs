@@ -119,7 +119,7 @@ mod one {
 }
 
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Unused, toml_error};
 
@@ -296,6 +296,8 @@ pub struct Adopt {
     /// Format 2: the standards and subgroups declined.
     #[serde(default)]
     pub declined: Vec<Declined>,
+    /// Format 2: project data for the shared workspace dependency check.
+    pub facts: Option<Facts>,
 }
 
 impl Adopt {
@@ -325,6 +327,65 @@ impl Adopt {
     #[must_use]
     pub fn format(&self) -> u32 {
         self.format.unwrap_or(FORMAT)
+    }
+}
+
+/// The only project fact in format 2 is the Cargo workspace table.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Facts {
+    /// One row per workspace package, keyed by Cargo package name.
+    pub crates: BTreeMap<String, CrateEdges>,
+}
+
+impl Facts {
+    fn validate(&self, table: &toml::Table) -> Result<(), Refusal> {
+        // Serde also accepts positional arrays for structs. Only tables
+        // carry the field names the shared checker reads from TOML.
+        let rows = table
+            .get("adopt")
+            .and_then(|adopt| adopt.get("facts"))
+            .and_then(|facts| facts.get("crates"))
+            .and_then(toml::Value::as_table);
+        if !rows.is_some_and(|rows| rows.values().all(toml::Value::is_table)) {
+            return Err(Refusal::Invalid(
+                "[adopt.facts.crates] must be a table of package tables".to_owned(),
+            ));
+        }
+        for edges in self.crates.values() {
+            edges.validate()?;
+        }
+        Ok(())
+    }
+}
+
+/// Direct dependencies permitted for one package, separately by kind.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct CrateEdges {
+    /// Ordinary dependencies, including target-specific ones.
+    pub normal: Vec<String>,
+    /// Build dependencies.
+    pub build: Vec<String>,
+    /// Development dependencies, including explicit self references.
+    pub dev: Vec<String>,
+}
+
+impl CrateEdges {
+    fn validate(&self) -> Result<(), Refusal> {
+        for (kind, targets) in [
+            ("normal", &self.normal),
+            ("build", &self.build),
+            ("dev", &self.dev),
+        ] {
+            let mut seen = BTreeSet::new();
+            if targets.iter().any(|target| !seen.insert(target)) {
+                return Err(Refusal::Invalid(format!(
+                    "[adopt.facts.crates] repeats a package in a {kind} list"
+                )));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -506,6 +567,9 @@ pub(crate) fn parse_up_to(text: &str, newest: u32) -> Result<Config, Refusal> {
     strict.map_err(|err| Refusal::Invalid(toml_error(text, err)))?;
     let config: Config =
         toml::from_str(text).map_err(|err| Refusal::Invalid(toml_error(text, err)))?;
+    if let Some(facts) = config.adopt.as_ref().and_then(|adopt| adopt.facts.as_ref()) {
+        facts.validate(&table)?;
+    }
     if let Some(canon) = &config.canon {
         if !valid_name(&canon.name) {
             return Err(Refusal::Invalid(name_rule(&canon.name)));

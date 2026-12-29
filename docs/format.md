@@ -4,7 +4,7 @@ summary: "The canon format, versions 1 and 2: the files of a canon and of an ado
 reader: "Someone laying out a canon or adopting one, or writing a tool that reads either"
 question: "What does the canon format require of each file, and what does lint report when a file breaks it?"
 created_date: 2026-11-29
-updated_date: 2026-12-27
+updated_date: 2026-12-29
 ---
 
 # The canon format, versions 1 and 2
@@ -350,7 +350,9 @@ Each script is named by the `script` of at least one rule. A script:
   names, or the Python standard library;
 - runs with the adopter's repository root as its working directory, and `check.sh` passes it no
   arguments;
-- reads only the working tree, and writes nothing;
+- reads only the working tree, and writes nothing. For workspace dependencies it may
+  use a preinstalled Cargo toolchain to run
+  `cargo metadata --format-version 1 --no-deps --locked --offline` from the root;
 - may take arguments that a person passes by hand, but only to make it print more;
 - prints one line per finding on stdout, as `STD-nn §Rn <path>[:<line>]: <what>`, where `:<line>`
   is the 1-based line, left out when the finding has none;
@@ -917,6 +919,17 @@ with that version.
 | `[[adopt.deviation]]` `scope` | string | One line saying where the deviation holds |
 | `[[adopt.deviation]]` `until` | string | A task id (`TEAM-12`) or a date (`YYYY-MM-DD`) by which a debt is paid |
 | `[[adopt.deviation]]` `from` | string | The repository whose decision the deviation copies |
+| `[adopt.facts.crates]` | table of Cargo package names | Direct workspace dependencies allowed for each package, grouped by kind |
+
+The optional `[adopt.facts]` table requires `crates` and accepts no other key.
+Each package row is a table with optional `normal`, `build` and `dev` lists of strings.
+An omitted list is empty. A package may appear once in each list. For example,
+`core = { normal = ["store"], dev = ["store"] }` allows both uses of `store`,
+and `store = {}` grants no edges. Format 1 and older readers reject `facts`.
+
+The reader reports `config_invalid` for a malformed table or a repeated target within a list.
+It reads no Cargo manifests. The [workspace check](design/check-script/4_decisions.md#the-project-declares-its-cargo-workspace-edges)
+compares rows and targets with Cargo metadata when the adopted standard supplies that check.
 
 In format 2 a deviation MUST name its `decision`, and a key of `[adopt.binds]` MAY name a
 subgroup, `STD-nn/<key>`.
