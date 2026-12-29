@@ -5,7 +5,7 @@ status: Accepted
 type: design
 summary: How a feature's design docs under docs/design/ are laid out, what their frontmatter carries, and what earns a decision entry.
 created_date: 2026-09-26
-updated_date: 2026-12-28
+updated_date: 2026-12-29
 ---
 
 # Design Doc Conventions
@@ -102,7 +102,11 @@ a decision entry, citing `STD-nn@<version> §Rn`.
 With a Git base available, `make docs-check` checks each new or changed
 `##` entry in `docs/design/*/4_decisions.md`, including superseded entries.
 Put a `CP-<n>` token on the `**Principles:**` line and give the entry a
-`Cost:` line, as in the template. The check skips unchanged entries,
+`Cost:` line, as in the template. A space or a tab can separate `##` from
+the title. Fields inside HTML comments or fenced examples do not count.
+A comment block that starts a line can span headings. An inline comment
+must close in the same paragraph. To show a literal comment opener, keep
+it in a code span on one line. The check skips unchanged entries,
 `## Task References` and the templates. Reviewers judge the trade-off and
 whether the cost is meaningful.
 

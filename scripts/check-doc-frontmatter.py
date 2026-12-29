@@ -143,6 +143,7 @@ NUMBERED_FIELDS = (
 STATUSES = {"Draft", "Accepted", "Deprecated"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 DECISIONS = re.compile(r"docs/design/(?!_templates/)[^/]+/4_decisions\.md")
+COMMENT_OR_CODE = re.compile(r"\\[\\`<]|`+|<!--")
 
 
 def _today_env():
@@ -632,64 +633,97 @@ def renamed_from(base, rels):
     return moved
 
 
-def _strip_html_comments(line, in_comment):
-    """Remove HTML comment spans from `line`, carrying open state across lines."""
+def _code_span_ends(text):
+    """Index the next equal-width backtick run for each opener, within one line."""
+    ends = {}
+    previous = {}
+    for run in re.finditer(r"\n|`+", text):
+        if run[0] == "\n":
+            previous.clear()
+            continue
+        width = run.end() - run.start()
+        if width in previous:
+            ends[previous[width]] = run.end()
+        previous[width] = run.start()
+    return ends
+
+
+def _visible_paragraph(lines):
+    """An inline comment needs a closer in the same paragraph."""
+    text = "\n".join(lines)
+    if "<!--" not in text:
+        return lines
+    spans = _code_span_ends(text)
     out = []
     pos = 0
-    while pos < len(line):
-        if in_comment:
-            end = line.find("-->", pos)
-            if end == -1:
-                return "".join(out), True
-            pos = end + 3
-            in_comment = False
-        else:
-            start = line.find("<!--", pos)
-            if start == -1:
-                out.append(line[pos:])
-                break
-            out.append(line[pos:start])
-            # CommonMark also accepts `<!-->` and `<!--->` as closed comments.
-            if line.startswith("<!-->", start):
-                pos = start + 5
-            elif line.startswith("<!--->", start):
-                pos = start + 6
-            else:
-                pos = start + 4
-                in_comment = True
-    return "".join(out), in_comment
+    while marker := COMMENT_OR_CODE.search(text, pos):
+        start = marker.start()
+        if marker[0] != "<!--":
+            # Preserve escapes and code spans. Unmatched backticks stay literal.
+            end = spans.get(start, marker.end())
+            out.append(text[pos:end])
+            pos = end
+            continue
+        # Start at the first dash to include the short forms <!--> and <!--->.
+        end = text.find("-->", start + 2)
+        if end == -1:
+            break
+        out.append(text[pos:start])
+        pos = end + 3
+    out.append(text[pos:])
+    return "".join(out).split("\n")
+
+
+def _decision_prose(lines):
+    """Separate paragraphs before interpreting inline comments and code spans."""
+    paragraph = []
+    for line in lines:
+        if not line.strip() or re.fullmatch(r"([*_-])(?:[ \t]*\1){2,}[ \t]*", line):
+            yield from _visible_paragraph(paragraph)
+            paragraph = []
+            continue
+        # Indentation continues a paragraph but starts a code block after a blank.
+        if not paragraph and line.startswith((" ", "\t")):
+            continue
+        if re.match(r"^(?:#{1,6}(?:[ \t]|$)|>|(?:[-*+]|1[.)])[ \t])", line):
+            yield from _visible_paragraph(paragraph)
+            paragraph = []
+        paragraph.append(line)
+    yield from _visible_paragraph(paragraph)
 
 
 def decision_entries(body):
-    """Yield the heading, complete entry and prose outside fences and HTML comments."""
+    """Only a fence or a comment block can hide a later decision heading."""
     heading = None
     lines = []
     prose = []
     fence = None
-    in_comment = False
+    comment_block = False
     for line in body.splitlines():
         content = re.sub(r"^ {0,3}", "", line)
-        if fence is None and not in_comment and (match := re.match(r"^##(?:[ \t]+(.*))?$", content)):
+        if fence is not None:
+            if content.startswith(fence) and not content.rstrip().strip(fence[0]):
+                fence = None
+        elif comment_block or content.startswith("<!--"):
+            if not comment_block:
+                prose.append("")
+            comment_block = "-->" not in content
+        elif match := re.match(r"^(`{3,}|~{3,})", content):
+            fence = match[1]
+            prose.append("")
+        elif match := re.match(r"^##(?:[ \t]+(.*))?$", content):
             if heading is not None:
-                yield heading, "\n".join(lines).rstrip("\n"), prose
+                yield heading, "\n".join(lines).rstrip("\n"), list(_decision_prose(prose))
             title = (match[1] or "").strip(" \t")
             heading = f"## {title}" if title else "##"
             lines = []
             prose = []
             continue
-        lines.append(line)
-        if fence is not None:
-            if content.startswith(fence) and not content.rstrip().strip(fence[0]):
-                fence = None
-        elif not in_comment and content.startswith((" ", "\t")):
-            continue
-        elif not in_comment and (match := re.match(r"^(`{3,}|~{3,})", content)):
-            fence = match[1]
         else:
-            visible, in_comment = _strip_html_comments(content, in_comment)
-            prose.append(re.sub(r"^ {0,3}", "", visible))
+            prose.append(content)
+        lines.append(line)
     if heading is not None:
-        yield heading, "\n".join(lines).rstrip("\n"), prose
+        yield heading, "\n".join(lines).rstrip("\n"), list(_decision_prose(prose))
 
 
 def check_decisions(rel, old_body, new_body, fail):

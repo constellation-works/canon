@@ -303,8 +303,13 @@ fn decision_lines_are_required_only_for_new_or_changed_entries() {
         document(
             "fresh",
             &format!(
-                "{}\n\n<!--\n## Commented heading\n-->\n\n{fence_comment}\n\n\
-                 {comment_fence}\n\n##\tTask References\n",
+                "{}\n\n<!--\n\n## Commented heading\n-->\n\n{fence_comment}\n\n\
+                 {comment_fence}\n\n\
+                 ## After blank\n\nSee <!-- above.\n\n**Principles:** CP-1\n- Cost: small.\n\n\
+                 ## Before list\n\nUnmatched ` then <!--\n**Principles:** CP-2\n\
+                 - Cost: visible.\n-->\n\n\
+                 ## After break\n\nSee <!-- note\n***\n**Principles:** CP-1 -->\n\n\
+                 - Cost: small.\n\n##\tTask References\n",
                 valid
                     .replace("CP-3", "CP-3 <!-- note -->")
                     .replace("- Cost:", "**Cost:**")
@@ -333,7 +338,20 @@ fn decision_lines_are_required_only_for_new_or_changed_entries() {
                  ##\tTab after valid\n\nNo fields.\n\n\
                  ## Commented fields\n\n<!--\n**Principles:** CP-1\n- Cost: hidden.\n-->\n\n\
                  ## Inline comment fields\n\n<!-- **Principles:** CP-1 -->\n\
-                 **Principles:** <!-- CP-2 -->\n<!-- - Cost: hidden. -->"
+                 **Principles:** <!-- CP-2 -->\n<!-- - Cost: hidden. -->\n\n\
+                 ## Literals\n\n**Principles:** CP-1\n\n- Cost: small.\n\n\
+                 A Markdown comment starts with `<!--`.\n\n\
+                 ## After literal\n\nA longer span can contain `` ` <!-- ``.\n\n\
+                 ## After longer span\n\nUnmatched ` then <!-- **Principles:** CP-2 -->\n\n\
+                 ## Closed inline\n\nUnmatched ` then <!--\n**Principles:** CP-2\n\
+                 Cost: hidden.\n-->\n\n\
+                 ## Indented continuation\n\nSee <!-- note\n    continued\n\
+                 **Principles:** CP-1 -->\n\n- Cost: small.\n\n\
+                 {valid}\n\nTo hide text, start with <!-- in the source.\n\n\
+                 ## After prose\n\nNo fields.\n\n\
+                 {valid} <!--\n## After cost\n\nNo fields. -->\n\n\
+                 {valid}\n\nAn opener <!--\n```\n-->\n```\n\
+                 ## After fence\n\nNo fields."
             ),
         ),
     )
@@ -361,6 +379,19 @@ fn decision_lines_are_required_only_for_new_or_changed_entries() {
         ("fresh", "Commented fields", "Cost:"),
         ("fresh", "Inline comment fields", "Principles:"),
         ("fresh", "Inline comment fields", "Cost:"),
+        ("fresh", "After literal", "Principles:"),
+        ("fresh", "After literal", "Cost:"),
+        ("fresh", "After longer span", "Principles:"),
+        ("fresh", "After longer span", "Cost:"),
+        ("fresh", "Closed inline", "Principles:"),
+        ("fresh", "Closed inline", "Cost:"),
+        ("fresh", "Indented continuation", "Principles:"),
+        ("fresh", "After prose", "Principles:"),
+        ("fresh", "After prose", "Cost:"),
+        ("fresh", "After cost", "Principles:"),
+        ("fresh", "After cost", "Cost:"),
+        ("fresh", "After fence", "Principles:"),
+        ("fresh", "After fence", "Cost:"),
         ("kit", "Legacy", "Principles:"),
         ("kit", "Legacy", "Cost:"),
         ("kit", "No cost", "Cost:"),
@@ -379,7 +410,7 @@ fn decision_lines_are_required_only_for_new_or_changed_entries() {
             .lines()
             .filter(|line| line.contains("4_decisions.md"))
             .count(),
-        13,
+        26,
         "{stderr}"
     );
 }
