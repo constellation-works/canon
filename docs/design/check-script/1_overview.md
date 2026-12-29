@@ -111,7 +111,10 @@ are in [4_decisions.md](4_decisions.md).
   about two seconds here; on Orbit's 5,285 files it was not timed.
 - **Per-adopter settings for a script.** An adopter's exception is a deviation and its
   baseline entries; the one exception is the project table `[adopt.facts.crates]` in
-  `canon.toml`, which the workspace check reads ([decision](4_decisions.md#the-project-declares-its-cargo-workspace-edges)).
+  `canon.toml`. The format 2 reader reads and validates that table and reads no Cargo
+  manifests, so declaring it does not by itself run a Cargo graph check. The workspace
+  check compares the table to Cargo metadata only when the adopted standard supplies
+  that check ([decision](4_decisions.md#the-project-declares-its-cargo-workspace-edges)).
 - **Running a compiler.** A lint's own run stays the adopter's.
 - **A stored audit.** The baseline is the stored figure; a count is recomputed in seconds.
 - **Rules only a reader can check.** They keep `check = "review"`.
