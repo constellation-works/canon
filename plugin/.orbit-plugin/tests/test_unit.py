@@ -475,14 +475,20 @@ class SyncPreflight(unittest.TestCase):
         self.assertIn("git -C /srv/canon fetch origin", other["route"])
 
     def test_a_shallow_mirror_hold_from_the_preflight_names_the_mirror(self):
-        ctx = mock.MagicMock(config={"canon_mirrors": "/srv/mirrors/canons"},
+        mirrors = "/srv/mirrors/canons  with gaps"
+        mirror = mirrors + "/c"
+        ctx = mock.MagicMock(config={"canon_mirrors": mirrors},
                              workspace_root="/srv/repo")
         ctx.now.return_value = 0
-        refused = ToolError("shallow_clone", "the mirror /srv/mirrors/canons/c is a shallow clone")
+        refused = ToolError("shallow_clone", "the mirror %s is a shallow clone" % mirror)
         with mock.patch.object(sync, "staged_sync", side_effect=refused):
-            record = sync.preflight(ctx, "/srv/canon", "a" * 40)
+            record = sync.run({"preflight": True, "canon_commit": "a" * 40}, ctx)["preflight"]
         self.assertFalse(record["ready"])
         self.assertEqual(record["hold"]["code"], "shallow_clone")
+        self.assertIn(mirror, record["hold"]["reason"])
+        self.assertNotIn("\n", record["hold"]["reason"])
+        self.assertNotIn("\r", record["hold"]["reason"])
+        self.assertLessEqual(len(record["hold"]["reason"]), sync.REASON_WIDTH)
         self.assertIn("/srv/mirrors/canons", record["hold"]["route"])
         self.assertNotIn("git -C /srv/canon", record["hold"]["route"])
 
