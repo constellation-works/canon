@@ -2,7 +2,7 @@
 type: policy
 summary: How to report a security problem in canon privately, what the report may cover, and the limits the tool knowingly has.
 created_date: 2026-11-25
-updated_date: 2026-12-28
+updated_date: 2026-12-29
 ---
 
 # Security
@@ -28,9 +28,10 @@ processes it starts (the checkout's `check.sh` under `sh`, the configured
 inbox backend command, the scribe program, and `git`), and the MCP server
 it runs on stdin and stdout (`canon mcp`).
 
-The `fetch` command, the first fetch by `adopt` and the publication check
-by `sync` run Git with your profile. Every other `git` call runs sealed,
-with no system or global configuration and no hooks.
+The `fetch` command, the first fetch by `adopt` and the direct publication
+check by `sync` run Git with your profile. Every other `git` call runs
+sealed, with no system or global configuration and no hooks. This includes
+the offline check by `sync --mirrors`.
 
 Out of scope, and reported where they live:
 
@@ -47,11 +48,13 @@ A change that knowingly leaves a limit lists it here in the same change.
 - **One local user.** `canon` acts with the authority of the user who
   runs it and trusts that user. It opens no network socket of its own;
   its built-in network operations use `git` children. The `fetch` command
-  clones or updates mirrors. When adding IDs, `adopt` fetches the canon
-  if no mirror exists. The `sync` command checks whether the selected commit is
-  published at its canon URL. Its data directory is checked to be
-  owner-only on every read and write; it is not built for a directory
-  other users can write.
+  clones or updates mirrors. When adding IDs, `adopt` fetches only if
+  the canon has a supported Git URL (HTTPS, SSH or Git protocol) and no
+  mirror yet. For local paths and `file://` URLs it adds IDs unchecked
+  and warns. Listing and removal never fetch. The `sync` command checks
+  publication at the canon URL unless you supply `--mirrors`. Canon
+  checks that its data directory is owner-only on every read and write.
+  Keep it in a location other users cannot write to.
 - **Check runs the checkout's script.** `canon check` (and the MCP `check`
   tool, with the server's access) runs `sh ./<path>/check.sh` from the
   repository's root. It refuses a missing script or a path reached through
@@ -73,7 +76,7 @@ A change that knowingly leaves a limit lists it here in the same change.
   Use a spool written only by the trusted relay and its consumers. The CLI
   chooses the spool root and canon refuses symbolic links below that root.
 - **Networked git calls use your git profile.** The `fetch` command, the
-  first fetch by `adopt` and the publication check by `sync` run `git`
+  first fetch by `adopt` and the direct publication check by `sync` run `git`
   with your git configuration, credential helpers, ssh agent and proxies.
   Canon stores mirrors under `canons/` and refuses a mirror whose origin
   differs from the declared canon URL.

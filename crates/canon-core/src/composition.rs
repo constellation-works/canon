@@ -23,11 +23,11 @@ use std::path::{Path, PathBuf};
 /// directory (`$HOME/.canon`).
 pub const APP: &str = "canon";
 
-/// The variables networked `git` calls get from the captured environment, so
-/// the operator's own configuration, credential helpers, ssh agent and
-/// proxies apply to `fetch` and `sync`'s publication check; every other
-/// `git` call is sealed. Nothing else of the environment reaches those calls
-/// (STD-05).
+/// Only these captured variables reach Git for `fetch`, the first fetch by
+/// `adopt` and the direct source publication check by `sync` (STD-05).
+/// They carry the operator's configuration, credential helpers, SSH agent
+/// and proxies. All other Git calls are sealed, including the offline
+/// mirror read for `sync --mirrors`.
 const FETCH_VARS: [&str; 18] = [
     "PATH",
     "HOME",
