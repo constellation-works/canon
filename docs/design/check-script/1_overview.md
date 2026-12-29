@@ -3,7 +3,7 @@ title: "Overview: check script"
 id: DS-04
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-27
+updated_date: 2026-12-29
 status: Accepted
 feature: check-script
 type: design
@@ -110,7 +110,8 @@ are in [4_decisions.md](4_decisions.md).
 - **Arguments to a script**, a path list among them. A whole-tree run of the checker takes
   about two seconds here; on Orbit's 5,285 files it was not timed.
 - **Per-adopter settings for a script.** An adopter's exception is a deviation and its
-  baseline entries.
+  baseline entries; the one exception is the project table `[adopt.facts.crates]` in
+  `canon.toml`, which the workspace check reads ([decision](4_decisions.md#the-project-declares-its-cargo-workspace-edges)).
 - **Running a compiler.** A lint's own run stays the adopter's.
 - **A stored audit.** The baseline is the stored figure; a count is recomputed in seconds.
 - **Rules only a reader can check.** They keep `check = "review"`.
