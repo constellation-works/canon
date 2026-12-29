@@ -869,6 +869,24 @@ fn crate_permissions_are_strict_and_scoped_to_format_two() {
         )
     };
     let valid = "[adopt.facts.crates]\ncore = {}";
+    let package = |name: &str| format!("[adopt.facts.crates]\n{name:?} = {{ dev = [{name:?}] }}");
+    for name in ["_", "_pkg", "core-2", "café", "δοκιμή"] {
+        let record = config::read(&declaration("format = 2", &package(name))).unwrap();
+        let facts = record.adopt.unwrap().facts.unwrap();
+        assert_eq!(facts.crates[name].dev, [name]);
+    }
+    for name in ["", "a b", "a\nb", "a/b", "1pkg", "-pkg", "x.y", "*"] {
+        for row in [
+            format!("{name:?} = {{}}"),
+            format!("core = {{ normal = [{name:?}] }}"),
+            format!("core = {{ build = [{name:?}] }}"),
+            format!("core = {{ dev = [{name:?}] }}"),
+        ] {
+            let facts = format!("[adopt.facts.crates]\n{row}");
+            let error = config::read(&declaration("format = 2", &facts)).unwrap_err();
+            assert_eq!(error.code(), "config_invalid", "{row}");
+        }
+    }
     for (version, facts) in [
         ("", valid),
         ("format = 1", valid),

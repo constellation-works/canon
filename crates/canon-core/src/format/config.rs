@@ -352,7 +352,8 @@ impl Facts {
                 "[adopt.facts.crates] must be a table of package tables".to_owned(),
             ));
         }
-        for edges in self.crates.values() {
+        for (name, edges) in &self.crates {
+            validate_package_name(name)?;
             edges.validate()?;
         }
         Ok(())
@@ -379,10 +380,13 @@ impl CrateEdges {
             ("dev", &self.dev),
         ] {
             let mut seen = BTreeSet::new();
-            if targets.iter().any(|target| !seen.insert(target)) {
-                return Err(Refusal::Invalid(format!(
-                    "[adopt.facts.crates] repeats a package in a {kind} list"
-                )));
+            for target in targets {
+                validate_package_name(target)?;
+                if !seen.insert(target) {
+                    return Err(Refusal::Invalid(format!(
+                        "[adopt.facts.crates] repeats a package in a {kind} list"
+                    )));
+                }
             }
         }
         Ok(())
@@ -643,6 +647,21 @@ pub fn declaration(name: &str, path: &str) -> Result<String, String> {
         .canon
         .is_some_and(|canon| canon.name == name && canon.path == path);
     if same { Ok(text) } else { Err(name_rule(name)) }
+}
+
+/// Cargo accepts Unicode identifiers with hyphens after the first character.
+fn validate_package_name(name: &str) -> Result<(), Refusal> {
+    let mut chars = name.chars();
+    if chars
+        .next()
+        .is_some_and(|first| first == '_' || unicode_ident::is_xid_start(first))
+        && chars.all(|ch| ch == '-' || unicode_ident::is_xid_continue(ch))
+    {
+        return Ok(());
+    }
+    Err(Refusal::Invalid(
+        "[adopt.facts.crates] requires Cargo package names for rows and targets".to_owned(),
+    ))
 }
 
 /// A refusal reason when a retired standard's entry carries a control

@@ -93,6 +93,8 @@ policy() {
       ;;
     canon-core)
       ALLOWED="canon-store"
+      # The format reader's unicode-ident is an external library. ALLOWED
+      # lists only workspace crates, and KIT covers the shared kit below.
       # The one error type (cw-base) and the command path (cw-app: the
       # chokepoint, the captured environment and the audit log). The apps
       # reach the records through the store. cw-git runs `git` for the

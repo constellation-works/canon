@@ -927,7 +927,10 @@ An omitted list is empty. A package may appear once in each list. For example,
 `core = { normal = ["store"], dev = ["store"] }` allows both uses of `store`,
 and `store = {}` grants no edges. Format 1 and older readers reject `facts`.
 
-The reader reports `config_invalid` for a malformed table or a repeated target within a list.
+Row names and targets start with a Unicode identifier start character or `_`.
+Later characters must be Unicode identifier continuations or `-`.
+The reader reports `config_invalid` for a malformed table, an invalid package name
+or a repeated target within a list.
 It reads no Cargo manifests. The [workspace check](design/check-script/4_decisions.md#the-project-declares-its-cargo-workspace-edges)
 compares rows and targets with Cargo metadata when the adopted standard supplies that check.
 
