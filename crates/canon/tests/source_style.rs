@@ -1,4 +1,5 @@
-//! Integration coverage for the source-style script.
+//! Integration coverage for the STD-12 style gates: the vendored Rust layout
+//! script, and the local singular-name (R1) and shell (R2, R4, R5) checks.
 #![cfg_attr(
     test,
     allow(
@@ -18,7 +19,7 @@ mod support;
 use std::fs;
 
 use support::CommandDeadline;
-use support::script::{copy_script, git};
+use support::script::{copy_script, git, repo_root};
 
 /// Source that breaches STD-12 R21, R22 and R26, one breach per marked line.
 const STYLE_BREACHES: &str = "\
@@ -166,16 +167,109 @@ mod inner {
 }
 ";
 
-/// Run the source-style gate over a scratch repository holding `source` as
-/// `src/lib.rs`: its exit code and standard error.
-fn source_style(source: &str) -> (Option<i32>, String) {
+/// The canon's vendored STD-12 script, the one gate for the Rust layout rules.
+const LAYOUT_GATE: &str = "docs/standards/STD-12-source-style/checks/source_style.py";
+
+/// Run the vendored layout script, as `check.sh` runs it, over a scratch
+/// repository holding `source` as `src/lib.rs`: its exit code and findings.
+fn layout(source: &str) -> (Option<i32>, String) {
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
     let root = temp.path();
-    let script = copy_script("check-source-style.sh", root);
-    copy_script("check-source-style.py", root);
     git(&temp, root, &["init", "-q"]);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/lib.rs"), source).unwrap();
+    let out = temp
+        .command("python3")
+        .args(["-I", "-B"])
+        .arg(repo_root().join(LAYOUT_GATE))
+        .current_dir(root)
+        .output_with_deadline()
+        .unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+    )
+}
+
+#[test]
+fn layout_gate_names_each_adjacency_member_order_and_super_breach() {
+    let (code, findings) = layout(STYLE_BREACHES);
+    assert_eq!(code, Some(1), "{findings}");
+    for expected in [
+        // An item between a type and its impl: the impl, not the type, is named.
+        "§R21 src/lib.rs:9: this impl of `Gadget` does not directly follow the type",
+        // Members out of order: a constructor after a `&self` method.
+        "§R22 src/lib.rs:14: a constructor comes after a `&self` method",
+        "§R22 src/lib.rs:36: a `with_*` method comes after a method taking `self` by value",
+        // A project trait impl above a standard-library one.
+        "§R21 src/lib.rs:44: impls of `Widget`: inherent, then standard-library traits",
+        "§R26 src/lib.rs:51: `super::super`: name the item from `crate::`",
+    ] {
+        assert!(findings.contains(expected), "{expected}: {findings}");
+    }
+    assert_eq!(
+        findings.matches("§R26 ").count(),
+        1,
+        "a comment and a string naming the path are allowed: {findings}"
+    );
+}
+
+#[test]
+fn layout_gate_accepts_adjacent_ordered_impls_and_one_level_of_super() {
+    let (code, findings) = layout(STYLE_ALLOWED);
+    assert_eq!(code, Some(0), "{findings}");
+}
+
+#[test]
+fn layout_gate_names_the_blank_line_between_mod_declarations() {
+    let (code, findings) = layout("//! Module.\n\nmod first;\n\n/// Second.\nmod second;\n");
+    assert_eq!(code, Some(1), "{findings}");
+    assert!(
+        findings.contains("STD-12 §R12 src/lib.rs:5: blank line inside a run of mod declarations"),
+        "{findings}"
+    );
+}
+
+#[test]
+fn layout_gate_accepts_mod_blocks_and_the_trailing_test_module() {
+    for source in [
+        "//! Module.\n\nmod first;\n/// Second.\nmod second;\n",
+        "//! Module.\n\nmod first;\nmod second;\n\nmod inline {}\n",
+        "//! Module.\n\nmod first;\nmod second;\n#[cfg(test)]\nmod tests;\n",
+        "//! Module.\n\nmod first;\nmod second;\n\n#[cfg(test)]\nmod tests;\n",
+    ] {
+        let (code, findings) = layout(source);
+        assert_eq!(code, Some(0), "{findings}\n{source}");
+    }
+}
+
+#[test]
+fn layout_gate_rejects_a_blank_line_before_a_nontrailing_test_module() {
+    let (code, findings) =
+        layout("//! Module.\n\nmod first;\n\n#[cfg(test)]\nmod middle;\nmod second;\n");
+    assert_eq!(code, Some(1), "{findings}");
+    assert!(
+        findings.contains("STD-12 §R12 src/lib.rs:7: a mod declaration follows R20's test module"),
+        "{findings}"
+    );
+}
+
+/// Run the local R1 gate over a scratch crate whose root declares `module`, in
+/// a file of that name: its exit code and standard error.
+fn singular_names(module: &str) -> (Option<i32>, String) {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let root = temp.path();
+    let script = copy_script("check-singular-names.sh", root);
+    copy_script("check-source-style.py", root);
+    git(&temp, root, &["init", "-q"]);
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("Cargo.toml"), "").unwrap();
+    fs::write(
+        root.join("src/lib.rs"),
+        format!("//! Crate.\n\nmod {module};\n"),
+    )
+    .unwrap();
+    fs::write(root.join(format!("src/{module}.rs")), "//! Module.\n").unwrap();
     let out = temp.command(&script).output_with_deadline().unwrap();
     (
         out.status.code(),
@@ -184,58 +278,21 @@ fn source_style(source: &str) -> (Option<i32>, String) {
 }
 
 #[test]
-fn check_source_style_names_each_adjacency_member_order_and_super_breach() {
-    let (code, stderr) = source_style(STYLE_BREACHES);
+fn check_singular_names_accepts_a_singular_module_and_rejects_a_plural_one() {
+    let (code, stderr) = singular_names("note");
+    assert_eq!(code, Some(0), "{stderr}");
+
+    let (code, stderr) = singular_names("notes");
     assert_eq!(code, Some(1), "{stderr}");
     for expected in [
-        // An item between a type and its impl: the impl, not the type, is named.
-        "src/lib.rs:9: R21: this impl of `Gadget` does not directly follow the type",
-        // Members out of order: a constructor after a `&self` method.
-        "src/lib.rs:14: R22: a constructor comes after a `&self` method",
-        "src/lib.rs:36: R22: a `with_*` method comes after a method taking `self` by value",
-        // A project trait impl above a standard-library one.
-        "src/lib.rs:44: R21: impls of `Widget`: inherent, then standard-library traits",
-        "src/lib.rs:51: R26: `super::super`: name the item from `crate::`",
+        "src/notes.rs: R1: name it in the singular",
+        "src/lib.rs:3: R1: module `notes`: name it in the singular",
     ] {
         assert!(stderr.contains(expected), "{expected}: {stderr}");
     }
-    assert_eq!(
-        stderr.matches(": R26:").count(),
-        1,
-        "a comment and a string naming the path are allowed: {stderr}"
-    );
 }
 
-#[test]
-fn check_source_style_accepts_adjacent_ordered_impls_and_one_level_of_super() {
-    let (code, stderr) = source_style(STYLE_ALLOWED);
-    assert_eq!(code, Some(0), "{stderr}");
-}
-
-#[test]
-fn check_source_style_names_the_blank_line_inside_a_mod_block() {
-    let (code, stderr) = source_style("//! Module.\n\nmod first;\n\n/// Second.\nmod second;\n");
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("src/lib.rs:4: R12: blank line inside a mod block"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn check_source_style_accepts_mod_blocks_and_the_trailing_test_module() {
-    for source in [
-        "//! Module.\n\nmod first;\n/// Second.\nmod second;\n",
-        "//! Module.\n\nmod first;\nmod second;\n\nmod inline {}\n",
-        "//! Module.\n\nmod first;\nmod second;\n#[cfg(test)]\nmod tests;\n",
-        "//! Module.\n\nmod first;\nmod second;\n\n#[cfg(test)]\nmod tests;\n",
-    ] {
-        let (code, stderr) = source_style(source);
-        assert_eq!(code, Some(0), "{stderr}\n{source}");
-    }
-}
-
-/// Run the source-style gate over a scratch repository holding `source` as
+/// Run the local shell style gate over a scratch repository holding `source` as
 /// `scripts/cleanup-branches.sh`, one of the shell sources in `SHELL_SOURCES`.
 fn shell_style(source: &str) -> (Option<i32>, String) {
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
@@ -294,15 +351,4 @@ fn check_source_style_shell_accepts_a_clean_script() {
     let source = "#!/usr/bin/env bash\n\nmain() {\n  local value=1\n  echo \"$value\"\n}\n\nmain\n";
     let (code, stderr) = shell_style(source);
     assert_eq!(code, Some(0), "{stderr}");
-}
-
-#[test]
-fn check_source_style_rejects_a_blank_line_before_a_nontrailing_test_module() {
-    let source = "//! Module.\n\nmod first;\n\n#[cfg(test)]\nmod middle;\nmod second;\n";
-    let (code, stderr) = source_style(source);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("src/lib.rs:4: R12: blank line inside a mod block"),
-        "{stderr}"
-    );
 }

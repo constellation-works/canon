@@ -23,7 +23,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
 RUNNER = "bounded_run"
-# rust-cli-template ships it, so canon does not restructure it.
+# Its `git ls-files` listing is rust-cli-template's, so canon keeps it as shipped.
 ALLOWED = {"check-source-style.py"}
 SUBPROCESS_CALLS = {
     "run", "call", "check_call", "check_output", "Popen", "getoutput", "getstatusoutput",

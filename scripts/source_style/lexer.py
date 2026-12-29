@@ -1,4 +1,4 @@
-"""The Rust lexer every source-style check reads: lines with brace depth, code and comments."""
+"""The Rust lexer of the R1 and dependency-direction checks: brace depth, code and comments."""
 
 import re
 

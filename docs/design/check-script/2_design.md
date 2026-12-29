@@ -2,7 +2,7 @@
 title: "Design: check script"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-27
+updated_date: 2026-12-29
 status: Accepted
 feature: check-script
 type: design
@@ -287,6 +287,11 @@ do: the script that CI runs must not be able to write.
    the five copies disagree on exactly that: one allows a blank line there, one reports more
    than one, one neither requires nor reports any, and one has no such case. Version 10 was
    not read here; the copy vendored in this repository is version 9.
+
+   This repository has deleted its own Rust layout checks. `make ci-fast` runs the vendored
+   `source_style.py` once, through `standards-check` and `check.sh`; `make structure` keeps only
+   the local R1 check and the shell R2, R4 and R5 checks. The other adopters' copies were not
+   read for this note.
 2. **STD-12 R1**, the checker's names mode, as a second script.
 3. **STD-02 R53**: its `rg` line becomes a script, and `checks.md` stops carrying a command
    to copy.
