@@ -73,7 +73,12 @@ Rows 1, 3 and 4 shipped in `b5f4d21` and row 5 in `cd31031`. Row 2 is written in
 script's own directory; `-B` keeps it from writing bytecode beside a vendored file, which the
 next integrity check would report as unlisted.
 
-**Not changed.** A script takes no arguments and has no per-adopter settings. The five copies
+**Project data.** The wrapper passes no arguments. The [workspace dependency decision](4_decisions.md#the-project-declares-its-cargo-workspace-edges)
+allows one project table, `[adopt.facts.crates]`, read directly from `canon.toml` with
+Python 3.11 or later. The check uses a preinstalled Cargo toolchain. An adopter cannot
+disable a check through this table.
+
+The five copies
 differ in what they allow (one extra module name), which files they read (one reads only
 `crates/`) and where the width comes from. Those differences are the divergence this design
 removes. An exception one adopter needs is a deviation with baseline entries (section 5),
@@ -97,8 +102,10 @@ changed without its `SHA256SUMS` line does not run. A script changed together wi
 does run, because the list is local and unsigned, which the format already says; a change
 inside the adopter can as easily edit the adopter's own CI file.
 
-**What a script may do.** Read the working tree; run `git` to list files; print. It writes
-nothing and makes no network request (STD-05 R20).
+**What a script may do.** Read the working tree, run `git` to list files and print results.
+The workspace dependency check may also run
+`cargo metadata --format-version 1 --no-deps --locked --offline` from the repository root.
+It writes nothing and makes no network request (STD-05 R20).
 
 **What enforces it.**
 

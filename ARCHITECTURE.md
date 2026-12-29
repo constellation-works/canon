@@ -55,6 +55,8 @@ The banned path-finding crates on `canon-store` and `canon-core` are `dirs`, `di
 - Error types: `canon_core::Error` and `canon_core::Kind` (from `cw-base`).
 - Command-path and composition types: `APP`, `Runtime`, `State`, `start`, `capture_env`, `env`, `Env`, `EnvVar`, `Origin`, `Surface`, `Finished`, and `AuditWarning`.
 
+`canon-core` uses the external `unicode-ident` library to validate Cargo package names in the format 2 reader without launching Cargo.
+
 `scripts/check-dependency-direction.sh` reads edges from `cargo metadata --no-deps --locked`, catching quoted or renamed dependencies by package name. A normal or build dependency on an unlisted `cw-*` crate fails, as does any dev-dependency outside the crate's allowed kit and dev-only kit lists.
 
 Why the workspace splits into three crates by app, and why it rests on the `cw-kit`, is recorded in the scaffold decisions: [three-crate layout](docs/design/_archived/scaffold/4_decisions.md#the-template-is-laid-out-by-app-in-three-crates) and [the cw-kit decision](docs/design/_archived/scaffold/4_decisions.md#the-foundation-is-the-cw-kit).

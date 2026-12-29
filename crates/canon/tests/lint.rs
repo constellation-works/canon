@@ -860,6 +860,55 @@ fn a_non_utf8_baseline_is_baseline_malformed_in_both_modes() {
 }
 
 #[test]
+fn crate_permissions_are_strict_and_scoped_to_format_two() {
+    use canon_core::format::config;
+
+    let declaration = |version: &str, facts: &str| {
+        format!(
+            "[adopt]\n{version}\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-02\"]\n{facts}"
+        )
+    };
+    let valid = "[adopt.facts.crates]\ncore = {}";
+    let package = |name: &str| format!("[adopt.facts.crates]\n{name:?} = {{ dev = [{name:?}] }}");
+    for name in ["_", "_pkg", "core-2", "café", "δοκιμή"] {
+        let record = config::read(&declaration("format = 2", &package(name))).unwrap();
+        let facts = record.adopt.unwrap().facts.unwrap();
+        assert_eq!(facts.crates[name].dev, [name]);
+    }
+    for name in ["", "a b", "a\nb", "a/b", "1pkg", "-pkg", "x.y", "*"] {
+        for row in [
+            format!("{name:?} = {{}}"),
+            format!("core = {{ normal = [{name:?}] }}"),
+            format!("core = {{ build = [{name:?}] }}"),
+            format!("core = {{ dev = [{name:?}] }}"),
+        ] {
+            let facts = format!("[adopt.facts.crates]\n{row}");
+            let error = config::read(&declaration("format = 2", &facts)).unwrap_err();
+            assert_eq!(error.code(), "config_invalid", "{row}");
+        }
+    }
+    for (version, facts) in [
+        ("", valid),
+        ("format = 1", valid),
+        ("format = 2", "[adopt.facts]"),
+        ("format = 2", "facts = [{ core = {} }]"),
+        ("format = 2", "[adopt.facts]\ncrates = []"),
+        ("format = 2", "[adopt.facts]\ncrates = {}\ntypes = {}"),
+        ("format = 2", "[adopt.facts.crates]\ncore = []"),
+        ("format = 2", "[adopt.facts.crates.core]\ntest = []"),
+        ("format = 2", "[adopt.facts.crates.core]\nbuild = \"store\""),
+        ("format = 2", "[adopt.facts.crates.core]\ndev = [1]"),
+        (
+            "format = 2",
+            "[adopt.facts.crates.core]\nnormal = [\"store\", \"store\"]",
+        ),
+    ] {
+        let error = config::read(&declaration(version, facts)).unwrap_err();
+        assert_eq!(error.code(), "config_invalid", "{version} {facts}");
+    }
+}
+
+#[test]
 fn an_adopter_only_notice_names_the_declaration_and_notes_format_one() {
     // Format 2 adopter-only: names the declaration and count of adopted standards.
     let fx = Fixture::new();
@@ -874,7 +923,10 @@ fn an_adopter_only_notice_names_the_declaration_and_notes_format_one() {
         std::fs::read_to_string(dir.join("canon.toml"))
             .unwrap()
             .replace("[\"go\"]", "[\"rust\"]")
-            .replace("[\"STD-01\"]", "[\"STD-01\", \"STD-02\"]"),
+            .replace("[\"STD-01\"]", "[\"STD-01\", \"STD-02\"]")
+            + "\n[adopt.facts.crates]\ncli = { normal = [\"core-lib\"], build = [\"helper\"] }\n\
+               core-lib = { normal = [\"store\"], dev = [\"store\", \"core-lib\"] }\n\
+               store = {}\nhelper = {}\n",
     )
     .unwrap();
     fx.git(&dir, &["init", "-q"]);

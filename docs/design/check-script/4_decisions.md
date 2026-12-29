@@ -2,7 +2,7 @@
 title: "Decisions: check script"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-08
+updated_date: 2026-12-29
 status: Accepted
 feature: check-script
 type: design
@@ -13,7 +13,7 @@ summary: "Decisions for check scripts: two languages, a cleared environment and 
 # Decisions: check script
 
 A decision is recorded here by title, with what forced it, what was chosen and what it costs.
-The owner approved the design and these six choices together on 2026-12-08, each as the draft
+The owner approved the design and the first six choices together on 2026-12-08, each as the draft
 recommended. The mechanisms are in [2_design.md](2_design.md).
 
 ## A check script is POSIX sh or Python 3, one file, standard library only
@@ -147,6 +147,33 @@ lint's settings are missing. No check kind is added for it.
 
 - A lint switched off is a finding in every adopter.
 - Cost: the script proves the lint is configured, not that CI runs it with warnings denied.
+
+## The project declares its Cargo workspace edges
+
+**Recorded:** 2026-12-29 · approved by the owner
+**Principles:** CP-3 and CP-4. One shared check can enforce the dependency tables that projects already review.
+
+### A Rust workspace declares the direct dependencies its crates may take
+
+A project already reviews these permissions in its dependency script alongside its architecture. Put the permissions in the project’s `canon.toml` and check them once with the shared `checks/layout.py`. This is the only project fact added. For example, Canon’s table would be
+
+```toml
+[adopt.facts.crates]
+canon = { normal = ["canon-core"] }
+canon-core = { normal = ["canon-store"], dev = ["canon-store"] }
+canon-store = {}
+```
+
+Use Cargo package names. Each workspace member has one row. Each list grants direct edges of that kind alone. An omitted list is empty. The only kinds are `normal`, `build` and `dev`. A test may depend on its own package to enable test features when the row names it under `dev`. A grant covers every target and feature configuration. Projects keep narrower local restrictions.
+
+Run `cargo metadata --format-version 1 --no-deps --locked --offline` once from the repository root. Select packages by workspace member ID and match direct path dependencies to member directories and package names. Inspect every declaration, including optional, renamed and target-specific dependencies. Use the package name before renaming. Treat Cargo’s null kind as normal. Check declarations without compiling, resolving the full graph or parsing Rust. Keep existing checks for lockfiles, external and kit packages, reserved prefixes, cycles, module boundaries and Clippy.
+
+Missing rows, stale rows, unknown member targets and unlisted edges are findings. Report the source manifest, kind and target for an edge, and `canon.toml` for a table problem. Missing input, malformed tables, unknown fields, duplicate entries within a list, failed Cargo or ambiguous metadata mean the check cannot run. An empty row grants no dependencies. There is no catch-all.
+
+### Consequences
+
+- Cost: the check requires Python 3.11 or newer and a preinstalled Cargo toolchain. Older Canon readers reject the new table.
+- The reader can accept the table before a project takes the standard that checks it. Projects retain their existing gates until both checks agree on the same revision.
 
 ## Task References
 
