@@ -74,9 +74,14 @@ script's own directory; `-B` keeps it from writing bytecode beside a vendored fi
 next integrity check would report as unlisted.
 
 **Project data.** The wrapper passes no arguments. The [workspace dependency decision](4_decisions.md#the-project-declares-its-cargo-workspace-edges)
-allows one project table, `[adopt.facts.crates]`, read directly from `canon.toml` with
-Python 3.11 or later. The check uses a preinstalled Cargo toolchain. An adopter cannot
-disable a check through this table.
+allows one project table, `[adopt.facts.crates]`. The format 2 reader reads and validates
+that table from `canon.toml` and reads no Cargo manifests, so a project may declare and
+validate the table before it takes the standard that checks it. Comparing the table to
+Cargo metadata is the workspace dependency check supplied by an adopted standard (for
+example `checks/layout.py`); it runs only when that standard supplies the check, and it
+reads the table directly from `canon.toml` with Python 3.11 or later, using a
+preinstalled Cargo toolchain. Declaring the table alone does not run that check. An
+adopter cannot disable a check the adopted standard supplies through this table.
 
 The five copies
 differ in what they allow (one extra module name), which files they read (one reads only
@@ -103,7 +108,7 @@ does run, because the list is local and unsigned, which the format already says;
 inside the adopter can as easily edit the adopter's own CI file.
 
 **What a script may do.** Read the working tree, run `git` to list files and print results.
-The workspace dependency check may also run
+When the adopted standard supplies it, the workspace dependency check may also run
 `cargo metadata --format-version 1 --no-deps --locked --offline` from the repository root.
 It writes nothing and makes no network request (STD-05 R20).
 
