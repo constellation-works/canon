@@ -4,7 +4,7 @@ summary: "The canon binary crate as it is: the command line, each command's view
 reader: "Someone adding or changing a CLI command, output view, error remedy or MCP tool in the canon crate"
 question: "What does the canon binary crate own, how are its modules laid out, and how do CLI and MCP dispatch work?"
 created_date: 2026-11-25
-updated_date: 2026-12-27
+updated_date: 2026-12-29
 ---
 
 # canon
@@ -21,7 +21,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 - Each command's human view (a table or detail text) and its JSON representation.
 - Surface-owned failures and the user-facing remedy printed for an error code.
 - The MCP server: 16 tools (every command except `setup`, `completions` and `mcp`), with stdio protocol handled by `cw-mcp`.
-- CLI payload and error output through `cw-cli`'s sink, with `cw-cli` initializing logging separately outside the sink.
+- CLI payload and error output rendered by `output/` through `cw-cli`'s sink; `cw-cli` initializes logging separately outside the sink, writing `tracing` diagnostics to stderr.
 
 ## Main modules
 
@@ -83,7 +83,7 @@ The `check` handler takes how the adopter's script failed from the `check` app's
 
 `main` asks `canon-core` to capture the process environment once (`canon_core::capture_env()`, over `cw_app::Env::capture()`), then reads process arguments once; no environment read lives in this crate (STD-02 R7). `lib.rs` probes streams once and lets `cw-cli`'s `Terminal::decide` interpret `CANON_FORMAT`, `NO_COLOR`, `CLICOLOR_FORCE`, `TERM`, and `COLUMNS` to pick colour, width, and output mode; `cw-cli`'s logging setup reads `CANON_LOG`.
 
-`canon` keeps no terminal detection, colour logic, sink, table layout, or logging setup of its own. Errors reach stderr and their exit codes only through `cw-cli`'s `Sink::report`, which returns the `Exit` for the error's `Kind`; `error.rs` supplies only the remedy text and surface-own error codes.
+`canon` keeps no terminal detection, colour logic, sink, table layout, or logging setup of its own: `output/` is the CLI rendering path, writing payloads and errors through `cw-cli`'s sink, and CLI errors reach stderr and their exit codes only through `cw-cli`'s `Sink::report`, which returns the `Exit` for the error's `Kind`; `error.rs` supplies only the remedy text and surface-own error codes. `tracing` diagnostics are a separate channel: they go to stderr through the subscriber `lib.rs` installs with `cw-cli` logging, never through the sink and never to stdout.
 
 ### MCP surface
 
@@ -91,7 +91,7 @@ The MCP surface is a second mapping onto the same commands, not a separate set; 
 
 Each tool wraps its input in `Command` and calls `command::run`, reaching `app::<app>::exec` and `cw_app::exec` with no rules, store calls, or file access of its own. It serializes `Payload` (the same value `--json` prints), attaches audit warnings under `warnings`, and reports command errors through `cw-mcp`.
 
-The server runs against the `Runtime` that `run` started from the captured `Env`, reads no environment itself, and never writes outside `cw-mcp`'s stdio protocol. Each call sets `Origin` to the `mcp` surface and the client's name so the audit log distinguishes CLI and MCP invocations.
+The server runs against the `Runtime` that `run` started from the captured `Env`, reads no environment itself, and writes nothing to stdout outside the protocol: stdout carries only `cw-mcp`'s MCP protocol stream, while `tracing` diagnostics emitted by `mcp::call` (for example its audit and store warnings) go to stderr through the subscriber `run` initializes with `cw-cli` logging before serving MCP — separately from `output/`'s CLI rendering through the sink, which does not write the MCP stream. Each call sets `Origin` to the `mcp` surface and the client's name so the audit log distinguishes CLI and MCP invocations.
 
 ### Adding a command or MCP tool
 
