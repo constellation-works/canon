@@ -4,7 +4,7 @@ summary: How canon is used day to day — what to ask your agents for, the few c
 reader: "Someone using canon day to day with coding agents"
 question: "What do you ask agents to do with canon, which commands do you run yourself, and where do rule decisions come back to you?"
 created_date: 2026-11-22
-updated_date: 2026-12-27
+updated_date: 2026-12-29
 ---
 
 # Using canon
@@ -125,11 +125,13 @@ In an Orbit workspace, the canon Orbit adapter adds intake and the inbox bridge;
 
 ### How sync checks publication
 
-Before writing anything, `canon sync` asks the canon's URL, using your git credentials, whether a branch or tag there reaches the commit being pinned. If the check refuses, the adopting repository is left unchanged. The check may add git objects to the mirror or `--canon` clone, never a ref, tag, or `FETCH_HEAD`.
+By default, `canon sync` uses your Git profile to ask the canon's URL whether a branch or tag there reaches the commit being pinned. The check may add Git objects to the mirror or `--canon` clone, never a ref, tag, or `FETCH_HEAD`. With `--mirrors`, it checks the specified mirror offline. If either check refuses, the adopting repository is left unchanged.
 
 ### When adopt uses the network
 
-`canon adopt` checks each added id against the canon's mirror in the data directory. The first time, it fetches the canon with your git credentials and says so, naming the URL. After that it stays offline, and `canon fetch` brings the mirror up to date. `canon adopt --list` never uses the network: run `canon fetch` first. `canon adopt --remove` never reads the canon.
+When adding ids from a supported Git URL (HTTPS, SSH or Git protocol), `canon adopt` checks them against the local mirror. If the mirror is missing, it fetches the canon with your Git profile and reports the URL. With a mirror it stays offline. Run `canon fetch` to update the mirror.
+
+For a local path or a `file://` URL, `canon adopt` adds ids unchecked and warns. Neither `--list` nor `--remove` fetches. Listing requires a supported URL and an existing mirror. Removal never reads the canon.
 
 ### Data directory and exit codes
 

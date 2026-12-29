@@ -4,13 +4,13 @@ Run every command from the adopting repository's root. A sync's diff is reviewed
 
 ## Adopting standards
 
-1. Run `canon fetch` first when the repository has no mirror yet. Then see what the canon offers: `canon adopt --list`, with `--canon-url <url>` in a repository with no `[adopt]` table. Then add the standards to the declaration: `canon adopt STD-nn [STD-nn…]`.
+1. Add the standards with `canon adopt STD-nn [STD-nn…]`. To see what a supported Git URL offers first, run `canon fetch` if the mirror is missing, then `canon adopt --list`. Pass `--canon-url <url>` to each command until the repository has an `[adopt]` table.
    - `canon adopt --list` never fetches: for a canon that can be mirrored, with no mirror it refuses `canon_not_fetched` until `canon fetch` has run; for a local path, `file://` URL or other unsupported URL it refuses `canon_url_unsupported`, and `canon fetch` cannot help. With no `[adopt]` table, `canon fetch` takes the same `--canon-url <url>`.
    - In a repository with no `[adopt]` table, add `--canon-url <the canon's https, ssh or git URL>`. An existing `[adopt]` table keeps its own URL: `--canon-url` changes nothing when ids are added, and `--list` and `canon fetch` refuse another one.
    - `adopt` checks the URL of a new table only. It refuses that URL with `canon_url_invalid` (exit 2) when it starts with `-`, embeds a password or, outside SSH, any login, percent-escapes its authority, or names a remote helper (`ext::…`). SSH logins are accepted (`ssh://git@host/canon`, `git@host:canon.git`).
    - A new table takes the canon's format (format 1 when the canon has no mirror). A new format 2 table has no `profile`, so every part applies; the notice names the profile keys the repository matches, or why they could not be determined if walking the repository fails.
    - It refuses a change that would give the table a lint error, such as adding a declined standard (`declined_invalid`), and prints a new lint warning.
-   - It looks each id up in the canon's mirror and refuses one the canon lacks (`standard_unknown`) or retired (`standard_retired`). With no mirror yet it fetches the canon first, over the network with your own git credentials, and says so; otherwise it stays offline.
+   - When adding ids from a supported URL (HTTPS, SSH or Git protocol), `adopt` fetches with your Git profile only if the mirror is missing and reports the URL it fetched. It reads an existing mirror offline. It refuses ids the mirror lacks (`standard_unknown`) or marks as retired (`standard_retired`).
    - It refuses a blank URL, or one with a control character, with `config_invalid` (exit 1).
    - It accepts a local path or a `file://` URL, adds the ids unchecked and warns; `--list` refuses there. `canon fetch` (step 3), `canon sync` without `--canon`, and `canon sync --mirrors` (even with `--canon`) refuse any URL outside https, ssh and git, such as a local path, a `file://` URL or a remote helper, with `canon_url_unsupported`; with `--canon`, a remote helper is `canon_url_invalid`. To vendor from a local clone, run `canon sync --canon <dir>` without `--mirrors`.
 2. Run `canon lint` to validate the declaration.
@@ -19,7 +19,7 @@ Run every command from the adopting repository's root. A sync's diff is reviewed
 5. Run `canon check` and fix what it reports before committing.
 6. Commit the declaration, the vendored copy, the lock and the instruction file together.
 
-To drop a standard, run `canon adopt --remove STD-nn`, then `canon sync`; the sync removes its vendored directory.
+To drop a standard, run `canon adopt --remove STD-nn`. Removal never fetches. Run `canon sync` afterward to remove the vendored directory.
 
 ## Moving the pins
 
