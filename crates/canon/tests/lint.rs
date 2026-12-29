@@ -876,15 +876,21 @@ fn crate_permissions_are_strict_and_scoped_to_format_two() {
         assert_eq!(facts.crates[name].dev, [name]);
     }
     for name in ["", "a b", "a\nb", "a/b", "1pkg", "-pkg", "x.y", "*"] {
-        for row in [
-            format!("{name:?} = {{}}"),
-            format!("core = {{ normal = [{name:?}] }}"),
-            format!("core = {{ build = [{name:?}] }}"),
-            format!("core = {{ dev = [{name:?}] }}"),
-        ] {
-            let facts = format!("[adopt.facts.crates]\n{row}");
+        let facts = format!("[adopt.facts.crates]\n{name:?} = {{}}");
+        let error = config::read(&declaration("format = 2", &facts)).unwrap_err();
+        assert_eq!(error.code(), "config_invalid", "{facts}");
+        let message = error.message();
+        assert!(message.contains(&format!("{name:?}")), "{message}");
+        assert!(!message.contains('\n'), "{message}");
+        for kind in ["normal", "build", "dev"] {
+            let facts = format!("[adopt.facts.crates]\ncore = {{ {kind} = [{name:?}] }}");
             let error = config::read(&declaration("format = 2", &facts)).unwrap_err();
-            assert_eq!(error.code(), "config_invalid", "{row}");
+            assert_eq!(error.code(), "config_invalid", "{facts}");
+            let message = error.message();
+            assert!(message.contains(&format!("{name:?}")), "{message}");
+            assert!(message.contains("\"core\""), "{message}");
+            assert!(message.contains(kind), "{message}");
+            assert!(!message.contains('\n'), "{message}");
         }
     }
     for (version, facts) in [
@@ -906,6 +912,36 @@ fn crate_permissions_are_strict_and_scoped_to_format_two() {
         let error = config::read(&declaration(version, facts)).unwrap_err();
         assert_eq!(error.code(), "config_invalid", "{version} {facts}");
     }
+    // Each refusal names the rejected input: the repeated target's row, kind
+    // list and package, the invalid target's row and kind, and a row that is
+    // not a table.
+    let error = config::read(&declaration(
+        "format = 2",
+        "[adopt.facts.crates]\nstore = { dev = [\"core\", \"core\"] }",
+    ))
+    .unwrap_err();
+    assert_eq!(error.code(), "config_invalid");
+    let message = error.message();
+    assert!(message.contains("\"store\""), "{message}");
+    assert!(message.contains("\"core\""), "{message}");
+    assert!(message.contains("dev"), "{message}");
+    let error = config::read(&declaration(
+        "format = 2",
+        "[adopt.facts.crates]\nb = { normal = [\"a\", \"bad name\"] }",
+    ))
+    .unwrap_err();
+    assert_eq!(error.code(), "config_invalid");
+    let message = error.message();
+    assert!(message.contains("\"b\""), "{message}");
+    assert!(message.contains("\"bad name\""), "{message}");
+    assert!(message.contains("normal"), "{message}");
+    let error = config::read(&declaration(
+        "format = 2",
+        "[adopt.facts.crates]\ncore = []",
+    ))
+    .unwrap_err();
+    assert_eq!(error.code(), "config_invalid");
+    assert!(error.message().contains("\"core\""), "{}", error.message());
 }
 
 #[test]
