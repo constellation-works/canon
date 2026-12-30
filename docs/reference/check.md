@@ -4,7 +4,7 @@ summary: Command reference for canon check (including --by-rule) and canon basel
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
 question: "How does canon check verify your vendored standards, count findings per rule, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
 created_date: 2026-12-10
-updated_date: 2026-12-26
+updated_date: 2026-12-30
 ---
 
 # Check
@@ -146,13 +146,21 @@ ids) returns that same JSON.
 Findings never fail it: it exits 0 whatever the scripts found, a finding
 over the baseline included.
 
-The report stamps `canon.baseline` and reads it before the scripts run, then
-compares the stamp after they finish, without taking the repository lock. The
-stamp holds the file's kind, size and modification time and, on Unix, its
-device, inode and change time. The comparison is therefore of file metadata,
-not of bytes, and a rewrite that keeps the same bytes can also be refused.
-`BASELINE` is the total of the file as read before the scripts ran; a file
-stamped absent counts as 0.
+The report stamps the vendor generation (`canon.toml`, the vendored
+directory and the instruction file) before it reads the rule list, the
+`--standard` selection and `canon.baseline`, and stamps `canon.baseline`
+and reads it before the scripts run, then compares both stamps after they
+finish, without taking the repository lock while the tree is read or the
+scripts run. The stamps hold each file's kind, size and modification time
+and, on Unix, its device, inode and change time. The comparison is
+therefore of file metadata, not of bytes, and a rewrite that keeps the
+same bytes can also be refused. A complete generation switch between the
+rule read and the scan — for example a sync that replaces a clean scripted
+rule with another clean scripted rule in the same standard — is therefore
+refused with `concurrent_edit` (exit 1, no payload) instead of printing a
+zero row for the earlier rule and omitting the later one. `BASELINE` is
+the total of the file as read before the scripts ran; a file stamped
+absent counts as 0.
 
 It refuses with `concurrent_edit` (exit 1, no payload) when the comparison
 finds `canon.baseline` created, changed or removed since its stamp, but only

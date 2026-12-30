@@ -60,7 +60,7 @@ pub(super) fn baseline(
         None => Vec::new(),
         Some(bytes) => read(bytes).map_err(|why| refused(Refusal::BaselineInvalid(why)))?,
     };
-    let scanned = scan(ctx, &root).map_err(scan_failure)?;
+    let scanned = scan(ctx, &root, Some(&vendored)).map_err(scan_failure)?;
     if scanned.output_cut {
         return Err(refused(Refusal::OutputCut { path: scanned.path }));
     }
