@@ -1,11 +1,17 @@
-//! `check --by-rule`: stamp the vendor generation before reading the rule
-//! list, stamp and read the repository's `canon.baseline`, run the generated
-//! `check.sh` as `check` runs it, read the finding lines it printed, refuse
-//! with `concurrent_edit` when either stamp differs after the scripts run,
-//! and count them per rule, so rows, `--standard` selection, baseline totals
-//! and findings all describe one generation. It writes nothing. A baseline
-//! file absent at both the stamp and the comparison is not seen, even if it
-//! existed between.
+//! `check --by-rule`: stamp `canon.toml` before reading the declaration,
+//! stamp the vendor generation before reading the rule list, stamp and read
+//! the repository's `canon.baseline`, run the generated `check.sh` as `check`
+//! runs it, read the finding lines it printed, and count them per rule, so
+//! rows, `--standard` selection, baseline totals and findings all describe one
+//! generation. It writes nothing. A baseline file absent at both the stamp
+//! and the comparison is not seen, even if it existed between.
+//!
+//! A declaration the first read refuses returns before any scan runs. The
+//! declaration stamp is compared after the scan returns but before its
+//! refusal is propagated, so a changed declaration refuses with
+//! `concurrent_edit` even when the scan did not run to a count. The vendor
+//! generation stamp is compared inside the scan and the baseline stamp after
+//! a scan that ran to a count.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
