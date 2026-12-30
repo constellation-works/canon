@@ -170,7 +170,7 @@ fn baseline_refuses_baseline_created_before_read_and_removed_before_commit_with_
     install_after_stamp({
         let mut later = after_scripts(|root| std::fs::remove_file(root.join(file::FILE)).unwrap());
         move |root, paths| {
-            if paths == [config::FILE, file::FILE] {
+            if paths == [file::FILE] {
                 std::fs::write(root.join(file::FILE), "").unwrap();
             }
             later(root, paths);
@@ -193,7 +193,7 @@ fn baseline_refuses_baseline_created_before_read_and_removed_before_commit_with_
     install_after_stamp({
         let mut later = after_scripts(|root| std::fs::remove_file(root.join(file::FILE)).unwrap());
         move |root, paths| {
-            if paths == [config::FILE, file::FILE] {
+            if paths == [file::FILE] {
                 std::fs::write(root.join(file::FILE), LOWER).unwrap();
             }
             later(root, paths);
@@ -219,7 +219,7 @@ fn baseline_refuses_declaration_created_before_read_and_removed_before_commit() 
         let mut later =
             after_scripts(|root| std::fs::remove_file(root.join(config::FILE)).unwrap());
         move |root, paths| {
-            if paths == [config::FILE, file::FILE] {
+            if paths == [config::FILE] {
                 std::fs::write(root.join(config::FILE), &declaration).unwrap();
             }
             later(root, paths);
@@ -246,7 +246,7 @@ fn baseline_refuses_declaration_removed_after_read_before_scan_as_concurrent_edi
 
     let _clear = ClearAfterStamp;
     install_after_stamp(move |root, paths| {
-        if paths == [config::FILE, file::FILE] {
+        if paths == [config::FILE] {
             std::fs::write(root.join(config::FILE), &declaration).unwrap();
         } else if paths == [path.as_str()] {
             std::fs::remove_file(root.join(config::FILE)).unwrap();
@@ -309,4 +309,32 @@ fn baseline_refuses_vendored_directory_created_before_read_and_removed_before_co
         std::fs::read_to_string(adopter.join(file::FILE)).unwrap(),
         STALE
     );
+}
+
+#[test]
+fn baseline_refuses_entries_changed_after_scripts() {
+    for (path, action) in [
+        (config::FILE, "change"),
+        (config::FILE, "remove"),
+        (file::FILE, "create"),
+        (file::FILE, "change"),
+        (file::FILE, "remove"),
+    ] {
+        let temp = TempRoot::new("CANON").unwrap();
+        let (runtime, adopter) = synced_adopter(&temp);
+        if path == file::FILE && action != "create" {
+            std::fs::write(adopter.join(path), STALE).unwrap();
+        }
+        let _clear = ClearAfterStamp;
+        install_after_stamp(after_scripts(move |root| {
+            let target = root.join(path);
+            if action == "remove" {
+                std::fs::remove_file(target).unwrap();
+            } else {
+                std::fs::write(target, "changed\n").unwrap();
+            }
+        }));
+        let error = baseline_main(&runtime, &adopter).unwrap_err();
+        assert_eq!(error.code(), "concurrent_edit", "{path} {action}: {error}");
+    }
 }
