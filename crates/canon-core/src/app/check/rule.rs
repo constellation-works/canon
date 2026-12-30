@@ -113,8 +113,9 @@ pub(super) fn finding(line: &str) -> Option<Finding> {
     })
 }
 
-/// Every finding in the script's `lines`, by standard, rule, path, line and
-/// message.
+/// Every finding in the script's stdout `lines`, by standard, rule, path,
+/// line and message. Callers pass stdout only; stderr lines are never
+/// findings.
 pub(super) fn findings(lines: &[String]) -> Vec<Finding> {
     let mut found: Vec<Finding> = lines.iter().filter_map(|line| finding(line)).collect();
     found.sort_by(|left, right| {

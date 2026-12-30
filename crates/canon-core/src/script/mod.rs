@@ -7,7 +7,8 @@
 //! the copy a sync generated; the launcher does not verify that, it only
 //! refuses a path that leaves the root or crosses a link. The file is run as
 //! `sh ./<path>/check.sh` from the adopter's root, in its own process group,
-//! with a deadline, its stdout and stderr merged and capped, and an
+//! with a deadline, its stdout and stderr captured separately and each
+//! capped, and an
 //! environment of only the variables composition hands in (STD-05).
 //! Whatever outlives the script in its group is swept. That containment
 //! bounds the child; it does not authenticate the script, whose integrity
@@ -29,8 +30,8 @@ pub use call::{CallError, Why};
 /// How long a check may run before its group is stopped.
 pub const DEADLINE: Duration = Duration::from_secs(600);
 
-/// The most bytes of a check's merged output kept; the rest is discarded
-/// and the result marked truncated.
+/// The most bytes of each of a check's stdout and stderr kept; the rest
+/// is discarded and the result marked truncated.
 pub(crate) const OUTPUT_CAP: usize = 1 << 20;
 
 /// The variables a check gets from the captured environment, and nothing
@@ -71,9 +72,14 @@ impl Ended {
 pub(crate) struct Ran {
     /// How it ended.
     pub ended: Ended,
-    /// Its merged stdout and stderr, one entry per line.
+    /// Its stdout and stderr, for display: the stdout lines, then the
+    /// stderr lines, one entry per line. The streams are captured
+    /// separately, so this is not the interleaving the child wrote.
     pub lines: Vec<String>,
-    /// It printed past [`OUTPUT_CAP`].
+    /// Its stdout alone, one entry per line: the only stream findings
+    /// are read from.
+    pub stdout_lines: Vec<String>,
+    /// It printed past [`OUTPUT_CAP`] on stdout or stderr.
     pub truncated: bool,
     /// Its output may be missing a tail: something still held the pipe
     /// when it ended.
@@ -110,7 +116,8 @@ impl Script {
             .current_dir(&self.root);
         Allow::names(VARS).apply_from(&mut command, self.vars.iter().cloned());
         let outcome = Run::new(command, DEADLINE)
-            .combined(Cap::truncate(OUTPUT_CAP))
+            .stdout(Cap::truncate(OUTPUT_CAP))
+            .stderr(Cap::truncate(OUTPUT_CAP))
             .run()
             .map_err(|err| Error::Unavailable {
                 detail: detail(&err),
@@ -120,15 +127,22 @@ impl Script {
             End::TimedOut | End::OutputLimit => Ended::TimedOut,
             End::Interrupted(_) => Ended::Interrupted,
         };
-        let lines = String::from_utf8_lossy(&outcome.stdout.bytes)
+        let stdout_lines: Vec<String> = String::from_utf8_lossy(&outcome.stdout.bytes)
             .lines()
             .map(ToOwned::to_owned)
             .collect();
+        let stderr_lines: Vec<String> = String::from_utf8_lossy(&outcome.stderr.bytes)
+            .lines()
+            .map(ToOwned::to_owned)
+            .collect();
+        let mut lines = stdout_lines.clone();
+        lines.extend(stderr_lines);
         Ok(Ran {
             ended,
             lines,
-            truncated: outcome.stdout.truncated,
-            incomplete: !outcome.stdout.complete,
+            stdout_lines,
+            truncated: outcome.stdout.truncated || outcome.stderr.truncated,
+            incomplete: !outcome.stdout.complete || !outcome.stderr.complete,
             unswept: !outcome.swept,
         })
     }

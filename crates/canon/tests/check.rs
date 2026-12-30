@@ -2074,6 +2074,94 @@ fn adopter_for_by_rule(fx: &Fixture, silent_rule: bool) -> PathBuf {
     dir
 }
 
+/// Replace the vendored todo script with `body` and refresh its checksum,
+/// so the generated `check.sh` still passes integrity and runs it.
+fn replace_todo_script(fx: &Fixture, dir: &Path, body: &str) {
+    let relative = "STD-01-todo-comments/checks/todo-item.sh";
+    std::fs::write(dir.join("docs/standards").join(relative), body).unwrap();
+    refresh_checksum(fx, &dir.join("docs/standards"), relative);
+}
+
+/// Only stdout findings count in `--by-rule`: the same finding on stdout,
+/// on stderr with exit 0, and on both. The generated `check.sh` is the
+/// reference: it captures only a script's stdout, so a stderr-only finding
+/// leaves it clean. Plain `check` still shows the stderr line in its
+/// merged display.
+#[test]
+#[cfg(target_os = "linux")]
+fn check_by_rule_counts_only_stdout_findings() {
+    const FINDING: &str = "STD-01 §R1 src/a.rs:1: diagnostic";
+    let cases = [
+        (
+            "stdout",
+            "#!/bin/sh\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n'\nexit 1\n",
+            Some(1),
+            1,
+        ),
+        (
+            "stderr",
+            "#!/bin/sh\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n' >&2\nexit 0\n",
+            Some(0),
+            0,
+        ),
+        (
+            "both",
+            "#!/bin/sh\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n'\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n' >&2\nexit 1\n",
+            Some(1),
+            1,
+        ),
+    ];
+    for (name, script, script_code, expected) in cases {
+        let fx = Fixture::new();
+        let dir = adopter_for_by_rule(&fx, false);
+        replace_todo_script(&fx, &dir, script);
+
+        // The generated checker, run as CI runs it, is the reference.
+        let (code, stdout, stderr) = run_script(&fx, &dir);
+        assert_eq!(code, script_code, "{name}: {stdout}{stderr}");
+        assert_eq!(
+            stdout.matches(FINDING).count(),
+            expected,
+            "{name} stdout: {stdout}"
+        );
+
+        let (code, report, error) = check_by_rule(&fx, &dir);
+        assert_eq!(code, Some(0), "{name}: {error}");
+        assert_eq!(
+            report["rules"],
+            serde_json::json!([{
+                "rule": "STD-01 §R1", "findings": expected, "files": expected,
+                "baseline": 0
+            }]),
+            "{name}: {report}"
+        );
+        assert_eq!(report["total"], expected, "{name}: {report}");
+        if expected == 1 {
+            assert_eq!(
+                report["findings"][0],
+                serde_json::json!({
+                    "rule": "STD-01 §R1", "path": "src/a.rs", "line": 1,
+                    "message": "diagnostic"
+                }),
+                "{name}: {report}"
+            );
+        } else {
+            assert_eq!(report["findings"], serde_json::json!([]), "{name}");
+            // Plain check keeps the merged display and exits as the script did.
+            let (plain, payload, _) = check(&fx, &dir, &[]);
+            assert_eq!(plain, Some(0), "{name}: {payload}");
+            assert!(
+                payload["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.as_str() == Some(FINDING)),
+                "{name}: plain check lost the stderr line: {payload}"
+            );
+        }
+    }
+}
+
 #[test]
 fn check_by_rule_counts_findings_per_rule_exits_0_and_writes_nothing() {
     let fx = Fixture::new();

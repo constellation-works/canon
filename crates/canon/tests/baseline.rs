@@ -176,6 +176,112 @@ fn baseline_removes_the_file_when_no_entry_is_left_and_writes_none_from_nothing(
     assert_eq!(baseline_file(&dir), None, "the file is removed");
 }
 
+/// Replace the vendored todo script with `body` and refresh its checksum
+/// in `SHA256SUMS`, so the generated `check.sh` runs it.
+fn replace_todo_script(fx: &Fixture, dir: &Path, body: &str) {
+    let standards = dir.join("docs/standards");
+    let relative = "STD-01-todo-comments/checks/todo-item.sh";
+    std::fs::write(standards.join(relative), body).unwrap();
+    let digest = ["sha256sum", "shasum"]
+        .into_iter()
+        .find_map(|program| {
+            let mut command = fx.command(program);
+            if program == "shasum" {
+                command.arg("-a").arg("256");
+            }
+            let out = command
+                .arg(relative)
+                .current_dir(&standards)
+                .output_with_deadline()
+                .ok()?;
+            out.status
+                .success()
+                .then(|| {
+                    text(&out.stdout)
+                        .split_whitespace()
+                        .next()
+                        .map(ToOwned::to_owned)
+                })
+                .flatten()
+        })
+        .expect("the host has sha256sum or shasum");
+    let sums_path = standards.join("SHA256SUMS");
+    let sums = std::fs::read_to_string(&sums_path).unwrap();
+    let mut replaced = false;
+    let updated: Vec<String> = sums
+        .lines()
+        .map(|line| {
+            let mut fields = line.split_whitespace();
+            let _old = fields.next();
+            let listed = fields.next().unwrap_or_default();
+            if listed == relative {
+                replaced = true;
+                format!("{digest}  {listed}")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    assert!(replaced, "{relative} is listed in SHA256SUMS");
+    std::fs::write(sums_path, format!("{}\n", updated.join("\n"))).unwrap();
+}
+
+/// Only stdout findings count in `baseline`: the same finding on stdout,
+/// on stderr with exit 0, and on both. A stderr-only finding neither
+/// admits a new entry nor preserves an existing one, matching the
+/// generated `check.sh`, which captures only a script's stdout.
+#[test]
+#[cfg(target_os = "linux")]
+fn baseline_counts_only_stdout_findings() {
+    let cases = [
+        (
+            "stdout",
+            "#!/bin/sh\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n'\nexit 1\n",
+            Some("STD-01 §R1\t1\tsrc/a.rs\n"),
+        ),
+        (
+            "stderr",
+            "#!/bin/sh\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n' >&2\nexit 0\n",
+            None,
+        ),
+        (
+            "both",
+            "#!/bin/sh\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n'\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n' >&2\nexit 1\n",
+            Some("STD-01 §R1\t1\tsrc/a.rs\n"),
+        ),
+    ];
+    for (name, script, expected) in cases {
+        let fx = Fixture::new();
+        let canon = canon(&fx);
+        let dir = adopter(&fx, &canon, true);
+        replace_todo_script(&fx, &dir, script);
+
+        // `--admit` writes an entry only for a stdout finding.
+        let (code, written, error) = json_in(&fx, &dir, &["baseline", "--admit", "STD-01 §R1"]);
+        assert_eq!(code, Some(0), "{name}: {error}");
+        assert_eq!(
+            baseline_file(&dir).as_deref(),
+            expected,
+            "{name}: {written}"
+        );
+        if expected.is_some() {
+            assert_eq!(
+                written["entries"],
+                json!([{"rule": "STD-01 §R1", "path": "src/a.rs", "count": 1, "was": null}]),
+                "{name}: {written}"
+            );
+        } else {
+            assert_eq!(written["entries"], json!([]), "{name}: {written}");
+        }
+
+        // A plain rewrite preserves an entry only for a stdout finding.
+        std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t1\tsrc/a.rs\n").unwrap();
+        let (code, _, error) = json_in(&fx, &dir, &["baseline"]);
+        assert_eq!(code, Some(0), "{name}: {error}");
+        assert_eq!(baseline_file(&dir).as_deref(), expected, "{name} preserved");
+    }
+}
+
 #[test]
 fn admit_records_one_deviated_rules_current_counts() {
     let fx = Fixture::new();
