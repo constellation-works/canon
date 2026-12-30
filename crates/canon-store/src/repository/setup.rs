@@ -5,7 +5,7 @@ use cw_sqlite::rusqlite::{Connection, Row, params};
 use std::path::Path;
 
 use crate::contract::{Installed, PendingSetup};
-use crate::error::{Error, Result};
+use crate::error::Error;
 
 /// The schema version that added the `setup` table.
 pub(crate) const SINCE: u32 = 2;
@@ -69,7 +69,18 @@ impl<'a> Setup<'a> {
         let Some(conn) = self.conn else {
             return Ok(Vec::new());
         };
-        Ok(all_rows(conn, self.path, self.journal)?)
+        let failed = |err| sqlite("read the setup receipt in", self.path, err);
+        let visible = if self.journal {
+            "WHERE provider NOT IN (SELECT provider FROM setup_pending)"
+        } else {
+            ""
+        };
+        let sql = format!("SELECT {COLUMNS} FROM setup {visible} ORDER BY provider, root, path");
+        let mut statement = conn.prepare_cached(&sql).map_err(failed)?;
+        let rows = statement.query_map([], installed).map_err(failed)?;
+        Ok(rows
+            .collect::<cw_sqlite::rusqlite::Result<Vec<_>>>()
+            .map_err(failed)?)
     }
 }
 
@@ -113,60 +124,31 @@ impl<'a> SetupMut<'a> {
         root: &str,
         rows: &[Installed],
     ) -> std::result::Result<(), cw_base::Error> {
-        replace(self.conn, self.path, provider, root, rows)?;
+        let failed = |err| sqlite("write the setup receipt in", self.path, err);
+        self.conn
+            .prepare_cached("DELETE FROM setup WHERE provider = ?1 AND root = ?2")
+            .and_then(|mut statement| statement.execute(params![provider, root]))
+            .map_err(failed)?;
+        let sql = format!("INSERT INTO setup ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5)");
+        for row in rows {
+            self.conn
+                .prepare_cached(&sql)
+                .and_then(|mut statement| {
+                    statement.execute(params![
+                        row.provider,
+                        row.root,
+                        row.path,
+                        row.digest,
+                        row.version
+                    ])
+                })
+                .map_err(failed)?;
+        }
         self.conn
             .execute("DELETE FROM setup_pending WHERE provider = ?1", [provider])
             .map_err(|err| sqlite("finish pending setup in", self.path, err))?;
         Ok(())
     }
-}
-
-/// Every row of the table.
-fn all_rows(conn: &Connection, path: &Path, journal: bool) -> Result<Vec<Installed>> {
-    let action = "read the setup receipt in";
-    let visible = if journal {
-        "WHERE provider NOT IN (SELECT provider FROM setup_pending)"
-    } else {
-        ""
-    };
-    let sql = format!("SELECT {COLUMNS} FROM setup {visible} ORDER BY provider, root, path");
-    let mut statement = conn
-        .prepare_cached(&sql)
-        .map_err(|err| sqlite(action, path, err))?;
-    let rows = statement
-        .query_map([], installed)
-        .map_err(|err| sqlite(action, path, err))?;
-    rows.collect::<cw_sqlite::rusqlite::Result<Vec<_>>>()
-        .map_err(|err| sqlite(action, path, err))
-}
-
-/// Delete `provider`'s rows under `root`, then insert `rows`.
-fn replace(
-    conn: &Connection,
-    path: &Path,
-    provider: &str,
-    root: &str,
-    rows: &[Installed],
-) -> Result<()> {
-    let action = "write the setup receipt in";
-    conn.prepare_cached("DELETE FROM setup WHERE provider = ?1 AND root = ?2")
-        .and_then(|mut statement| statement.execute(params![provider, root]))
-        .map_err(|err| sqlite(action, path, err))?;
-    let sql = format!("INSERT INTO setup ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5)");
-    for row in rows {
-        conn.prepare_cached(&sql)
-            .and_then(|mut statement| {
-                statement.execute(params![
-                    row.provider,
-                    row.root,
-                    row.path,
-                    row.digest,
-                    row.version
-                ])
-            })
-            .map_err(|err| sqlite(action, path, err))?;
-    }
-    Ok(())
 }
 
 /// One row as an [`Installed`].
