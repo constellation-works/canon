@@ -3440,6 +3440,87 @@ fn missing_worktree_with_ambiguous_index_is_kept() {
     }
 }
 
+/// Adds an orphan worktree on the unborn branch `branch` at `name`, with no commit.
+fn add_unborn_worktree(fixture: &RepoFixture, name: &str, branch: &str) -> PathBuf {
+    let wt = fixture.temp.elsewhere(name);
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--orphan",
+            "-b",
+            branch,
+            wt.to_str().unwrap(),
+        ],
+    );
+    wt
+}
+
+#[test]
+fn missing_unborn_worktree_with_empty_index_is_pruned() {
+    let fixture = setup_repo_fixture();
+    let name = "wt-missing-unborn-clean";
+    let wt = add_unborn_worktree(&fixture, name, "unborn-clean");
+    let gitdir = worktree_git_dir(&fixture.temp, &wt);
+    let registered = wt.canonicalize().unwrap();
+    fs::remove_dir_all(&wt).unwrap();
+
+    let plan = dry_run_plan(&fixture);
+    let line = listed(&plan, name);
+    assert!(
+        line.contains("MISSING") && line.contains("PRUNABLE") && !line.contains("UNSAVABLE"),
+        "{line}"
+    );
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!gitdir.exists(), "{stderr}");
+    assert!(!list_worktree_paths(&fixture.temp, &fixture.primary).contains(&registered));
+}
+
+#[test]
+fn missing_unborn_worktree_with_staged_or_intent_entries_is_kept() {
+    for state in ["staged", "intent"] {
+        let fixture = setup_repo_fixture();
+        let name = format!("wt-missing-unborn-{state}");
+        let wt = add_unborn_worktree(&fixture, &name, &format!("unborn-{state}"));
+        if state == "staged" {
+            fs::write(wt.join("staged file"), b"staged bytes\n").unwrap();
+            git_in(&fixture.temp, &wt, &["add", "staged file"]);
+        } else {
+            fs::write(wt.join("intent"), "not staged yet").unwrap();
+            git_in(&fixture.temp, &wt, &["add", "-N", "intent"]);
+        }
+        let gitdir = worktree_git_dir(&fixture.temp, &wt);
+        let expected_index = fs::read(gitdir.join("index")).unwrap();
+        let registered = wt.canonicalize().unwrap();
+        fs::remove_dir_all(&wt).unwrap();
+
+        let plan = dry_run_plan(&fixture);
+        let line = listed(&plan, &name);
+        assert!(
+            line.contains("MISSING") && line.contains("UNSAVABLE") && !line.contains("PRUNABLE"),
+            "{state}: {line}"
+        );
+
+        let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{state}: {stderr}");
+        assert!(stderr.contains("index"), "{state}: {stderr}");
+        assert!(gitdir.is_dir(), "{state}: {stderr}");
+        assert_eq!(
+            fs::read(gitdir.join("index")).unwrap(),
+            expected_index,
+            "{state}"
+        );
+        assert!(list_worktree_paths(&fixture.temp, &fixture.primary).contains(&registered));
+    }
+}
+
 #[test]
 fn missing_worktree_with_an_ignored_staged_gitlink_is_kept() {
     for key in ["diff.ignoreSubmodules", "submodule.m.ignore"] {
