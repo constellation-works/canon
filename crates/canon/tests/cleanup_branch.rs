@@ -3441,6 +3441,80 @@ fn missing_worktree_with_ambiguous_index_is_kept() {
 }
 
 #[test]
+fn missing_worktree_with_an_ignored_staged_gitlink_is_kept() {
+    for key in ["diff.ignoreSubmodules", "submodule.m.ignore"] {
+        let fixture = setup_repo_fixture();
+        let temp = &fixture.temp;
+        let wt = &fixture.wt_merged;
+        let source = submodule_source(&fixture, "sub-source");
+        commit_file(temp, &source, "f", "second\n", "second submodule commit");
+        let module = add_submodule(&fixture, wt, &source);
+        if key == "diff.ignoreSubmodules" {
+            git_in(temp, wt, &["config", key, "all"]);
+        } else {
+            // This .gitmodules is committed only on the checkout that will go missing.
+            git_in(temp, wt, &["config", "-f", ".gitmodules", key, "all"]);
+            git_in(temp, wt, &["add", ".gitmodules"]);
+            git_in(temp, wt, &["commit", "-q", "-m", "ignore submodule diffs"]);
+            assert!(!fixture.wt_invoking.join(".gitmodules").exists());
+        }
+        git_in(temp, &module, &["checkout", "-q", "HEAD^"]);
+        let staged_gitlink = format!("160000,{},m", head_rev(temp, &module));
+        git_in(
+            temp,
+            wt,
+            &["update-index", "--add", "--cacheinfo", &staged_gitlink],
+        );
+        let expected_gitlink = format!("160000 {} 0\tm\0", head_rev(temp, &module));
+        let gitlink = git_in(temp, wt, &["ls-files", "--stage", "-z", "--", "m"]);
+        assert_eq!(gitlink.stdout, expected_gitlink.as_bytes(), "{key}");
+        let gitdir = worktree_git_dir(temp, wt);
+        let registered_path = wt.canonicalize().unwrap();
+        let expected_index = fs::read(gitdir.join("index")).unwrap();
+        fs::remove_dir_all(wt).unwrap();
+
+        let plan = dry_run_plan(&fixture);
+        let line = listed(&plan, "wt-merged");
+        assert!(
+            line.contains("MISSING") && line.contains("UNSAVABLE") && !line.contains("PRUNABLE"),
+            "{key}: {line}"
+        );
+
+        let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{key}: {stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "missing worktree index has staged or unreadable state; keeping: {}",
+                registered_path.display()
+            )),
+            "{key}: {stderr}"
+        );
+        assert!(gitdir.is_dir(), "{key}: {stderr}");
+        assert!(list_worktree_paths(temp, &fixture.primary).contains(&registered_path));
+        assert_eq!(
+            fs::read(gitdir.join("index")).unwrap(),
+            expected_index,
+            "{key}"
+        );
+        let gitlink = git_in(
+            temp,
+            &fixture.primary,
+            &[
+                "--git-dir",
+                gitdir.to_str().unwrap(),
+                "ls-files",
+                "--stage",
+                "-z",
+                "--",
+                "m",
+            ],
+        );
+        assert_eq!(gitlink.stdout, expected_gitlink.as_bytes(), "{key}");
+    }
+}
+
+#[test]
 fn missing_detached_worktree_is_kept_when_its_tip_cannot_be_pinned() {
     let fixture = setup_repo_fixture();
     let detached_sha = head_rev(&fixture.temp, &fixture.wt_detached);
