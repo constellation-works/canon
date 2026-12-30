@@ -8,8 +8,8 @@
 # SUBMODULE work, LOCKED worktrees, UNREADABLE worktrees, UNSAVABLE worktrees
 # (dirty or ignored worktrees whose backup cannot be saved, such as unmerged
 # index entries, an untracked directory or symlink to one, an unreadable file,
-# a .ignored.tar over CLEANUP_BRANCHES_IGNORED_MAX_BYTES, or no surviving
-# backup location), MISSING worktrees (PRUNABLE or LOCKED), UNMERGED
+# a patch write failure, a .ignored.tar over CLEANUP_BRANCHES_IGNORED_MAX_BYTES,
+# or no surviving backup location), MISSING worktrees (PRUNABLE or LOCKED), UNMERGED
 # worktrees/branches, and orbit/* branches, and changes nothing. A selected
 # worktree that exists with a valid .git link is also marked CONTAINS_DAMAGED
 # when it contains a damaged registered worktree, CONTAINS_PRIMARY when it
@@ -50,8 +50,8 @@
 # outside every selected worktree; when none does, the dirty worktree is kept
 # and the failure is reported, and a worktree with only ignored files is kept
 # too. A dirty worktree whose changes cannot all be captured as a patch, such
-# as an untracked symlink to a directory, is kept and reported. A
-# selected worktree is rechecked against Git's current registration before it
+# as an untracked symlink to a directory or a patch write failure, is kept and
+# reported. A selected worktree is rechecked against Git's current registration before it
 # is removed; one that is no longer registered, now holds main or agent-main,
 # holds a different branch, or whose HEAD moved from the pinned commit (whether
 # detached or on a branch) is kept and reported as changed since discovery.
@@ -116,9 +116,10 @@ checkouts, main, agent-main and their checked-out branches.
               UNSAVABLE marks a dirty or ignored worktree whose backup
               --confirm cannot save (such as unmerged index entries, an
               untracked directory or symlink to one, an unreadable file, a
-              .ignored.tar over CLEANUP_BRANCHES_IGNORED_MAX_BYTES, or no
-              surviving backup location), which --confirm keeps. A selected
-              worktree that exists with a valid .git link is also marked
+              patch write failure, a .ignored.tar over
+              CLEANUP_BRANCHES_IGNORED_MAX_BYTES, or no surviving backup
+              location), which --confirm keeps. A selected worktree that exists
+              with a valid .git link is also marked
               CONTAINS_DAMAGED when it contains a damaged registered worktree,
               CONTAINS_PRIMARY when it contains the primary worktree,
               CONTAINS_INVOKING when it contains the invoking checkout,
@@ -137,9 +138,10 @@ checkouts, main, agent-main and their checked-out branches.
               IN_KEPT_WORKTREE: --confirm keeps it and counts a failed
               removal.
   --confirm   Save each dirty worktree's uncommitted changes (staged and
-              working-tree) as patch files in a reported directory, and the
-              files Git ignores as a .ignored.tar beside them, pin the
-              tip of every unmerged worktree (including missing worktrees
+              working-tree) as patch files in a reported directory, keeping
+              the worktree if a patch cannot be saved, and save the files Git
+              ignores as a .ignored.tar beside them, pin the tip of every
+              unmerged worktree (including missing worktrees
               before pruning) and of every unmerged branch it deletes under
               refs/cleanup-backups/<run>/ (restore with `git branch <name>
               <ref>`), then force-remove selected worktrees and force-delete
@@ -1266,7 +1268,10 @@ save_worktree_patch() {
       warn "cannot capture untracked path as patch: $wt_path/$rel_path"
       return 1
     fi
-    cat "$one_patch" >>"$patch_file"
+    if ! cat "$one_patch" >>"$patch_file"; then
+      warn "cannot append untracked path to patch: $wt_path/$rel_path"
+      return 1
+    fi
   done <"$untracked_list"
 
   [[ -s "$staged_patch_file" || -s "$patch_file" || "$sim_deleted_tracked" -eq 1 ]]
