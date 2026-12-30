@@ -162,10 +162,12 @@ pub struct Raised {
     pub rule: String,
     /// The path, relative to the root.
     pub path: String,
-    /// Its count in the working tree.
-    pub count: u64,
-    /// Its count at the base commit; `None` when it had no entry.
-    pub was: Option<u64>,
+    /// Its count in the working tree, as the exact decimal text the
+    /// baseline holds, however large.
+    pub count: String,
+    /// Its count at the base commit, as the exact decimal text the
+    /// baseline holds; `None` when it had no entry.
+    pub was: Option<String>,
 }
 
 /// The baseline compared with the base commit's.
@@ -524,7 +526,7 @@ fn raised_message(rev: &str, raised: &[Raised]) -> String {
     let mut named: Vec<String> = raised
         .iter()
         .take(SHOWN)
-        .map(|entry| match entry.was {
+        .map(|entry| match &entry.was {
             Some(was) => format!("{} {} {} (was {was})", entry.rule, entry.path, entry.count),
             None => format!("{} {} {} (new)", entry.rule, entry.path, entry.count),
         })

@@ -605,7 +605,10 @@ rule `--admit` names, which must have a deviation. If a resulting path cannot ro
 the file format, it refuses with `baseline_path_unrepresentable` and leaves the file unchanged;
 rename the path or fix the check output. `canon check --base <rev>` refuses an entry
 that is new or higher than at `<rev>` while its standard's pinned tree in `canon.lock` is the
-same as at `<rev>`; a sync that moves the pin admits the counts it brings.
+same as at `<rev>`; a sync that moves the pin admits the counts it brings. That comparison is
+exact for a count of any size: it compares the decimal counts digit by digit, so a count past
+18446744073709551615 can still be higher than the one at `<rev>`, and the refusal names the
+exact counts.
 
 #### What `lint` and `check` report for a baseline
 
