@@ -105,6 +105,8 @@ pub enum Refusal {
     /// The baseline cannot be read: a malformed line, a repeated key, or
     /// bytes that are not UTF-8.
     BaselineInvalid(String),
+    /// A counted path cannot be represented in the baseline file.
+    PathUnrepresentable(String),
     /// The scripts printed past the output cap or ended while something held
     /// their output, so the counts are lower bounds.
     OutputCut {
@@ -127,6 +129,7 @@ impl Refusal {
             Self::NoDeviation(_) => "deviation_missing",
             Self::Declaration(refusal) => refusal.code(),
             Self::BaselineInvalid(_) => "baseline_invalid",
+            Self::PathUnrepresentable(_) => "baseline_path_unrepresentable",
             Self::OutputCut { .. } => "check_output_cut",
             Self::Busy { .. } => "concurrent_edit",
         }
@@ -145,6 +148,9 @@ impl Refusal {
             ),
             Self::Declaration(refusal) => refusal.message(),
             Self::BaselineInvalid(why) => format!("{why}; fix canon.baseline by hand"),
+            Self::PathUnrepresentable(path) => format!(
+                "finding path {path:?} cannot be represented in canon.baseline; rename the path or fix the check output and run baseline again"
+            ),
             Self::OutputCut { path } => format!(
                 "{path}/check.sh printed past the output cap or ended while something held its \
                  output, so the counts are lower bounds"
@@ -167,7 +173,9 @@ impl Refusal {
     pub fn kind(&self) -> Kind {
         match self {
             Self::RuleInvalid(_) => Kind::Usage,
-            Self::NoDeviation(_) | Self::OutputCut { .. } => Kind::Refused,
+            Self::NoDeviation(_) | Self::OutputCut { .. } | Self::PathUnrepresentable(_) => {
+                Kind::Refused
+            }
             Self::Declaration(refusal) => refusal.kind(),
             Self::BaselineInvalid(_) => Kind::Corrupt,
             Self::Busy { .. } => Kind::Busy,

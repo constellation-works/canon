@@ -69,7 +69,22 @@ pub(super) fn baseline(
         &rule::counts(&scanned.findings),
         admitted.as_deref(),
     );
-    let text = baseline::render(&rule::entries(&rewritten.lines));
+    let entries = rule::entries(&rewritten.lines);
+    // Verify each rendered entry against the reader before taking the lock or
+    // writing: distinct finding paths must never collapse to the same entry.
+    for entry in &entries {
+        let rendered = baseline::render(std::slice::from_ref(entry));
+        let (parsed, faults) = baseline::parse(&rendered);
+        if !faults.is_empty()
+            || parsed.len() != 1
+            || parsed[0].rule != entry.rule
+            || parsed[0].count != entry.count
+            || parsed[0].path != entry.path
+        {
+            return Err(refused(Refusal::PathUnrepresentable(entry.path.clone())));
+        }
+    }
+    let text = baseline::render(&entries);
     // Held until this function returns, and only for the comparison and
     // the write: the scripts have run.
     let _hold = worktree.hold_root().map_err(|err| {
