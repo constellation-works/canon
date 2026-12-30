@@ -4,7 +4,7 @@ summary: Operator procedure for validating and tagging a canon release, which CI
 reader: "An operator validating, tagging, and publishing a canon release"
 question: "How do you validate a release candidate, tag it for publication, promote it to main, and publish and smoke-test npm?"
 created_date: 2026-12-08
-updated_date: 2026-12-29
+updated_date: 2026-12-30
 ---
 
 # Releasing canon
@@ -16,7 +16,7 @@ Pushing the tag is the operator action that publishes; preparation, pull request
 ## Validate the candidate
 
 1. Fetch `agent-main`, check out the exact reviewed commit, and verify `git status --short` is empty and `git rev-parse HEAD` matches the approved SHA.
-2. Confirm hosted [Linux CI](.github/workflows/ci.yml) and [macOS CI](.github/workflows/ci-macos.yml) completed with full native checks for that SHA. A prose-only Linux run can skip compilation, tests, and MSRV, while a prose-only or portable-diff macOS run can skip its native job. If either workflow lacks a full native run for the candidate SHA, dispatch each workflow that lacks one with Actions -> `ci` or `ci macos` -> **Run workflow**, selecting a branch or tag at that exact SHA. Both workflows support manual dispatch.
+2. Put the `mac-ci` label on the release version pull request before its final push. A label edit alone starts no run. After integration and before tagging, dispatch [macOS CI](.github/workflows/ci-macos.yml) from Actions → `ci macos` → **Run workflow** on a branch or tag pointing at the exact approved commit. Branch pushes start no Mac job. Verify the run’s commit SHA and wait for `ci (macos-latest)` to succeed. A skipped job, a green workflow with no native result or a run on the pull request merge ref cannot qualify the release. Confirm [Linux CI](.github/workflows/ci.yml) also passed its full native and MSRV checks on that SHA. If either Linux result is missing, dispatch `ci` on the same revision and wait for both jobs to pass. Stop if any required result fails or the SHA differs.
 3. Confirm every version-bearing file agrees with the proposed version (see the table below), resolving any discrepancy before release.
 4. Run `CI=true STANDARDS_STRICT=1 make ci` and `cargo build --locked --release --bin canon`. Check `target/release/canon --version`, `--help`, and `init` then `lint` of a new canon in an isolated `CANON_ROOT` and directory. Record any live check not run.
 5. Use the latest public stable [GitHub release](https://github.com/constellation-works/canon/releases/latest) as the compatibility baseline. A higher tag may belong to a build that never published. Fetch the tags, then run this Bash check. It prints the released tag only when the local tag object matches GitHub and resolves to a commit. Stop on any failure and reconcile the release and checkout before continuing.

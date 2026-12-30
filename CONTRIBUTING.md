@@ -4,7 +4,7 @@ summary: How to set up a checkout of canon, the checks a change must pass, and h
 reader: "A contributor or coding agent setting up a checkout and preparing a pull request"
 question: "How do you set up a checkout of canon, which checks must a change pass, and how may coding agents contribute?"
 created_date: 2026-11-22
-updated_date: 2026-12-29
+updated_date: 2026-12-30
 ---
 
 # Contributing
@@ -26,11 +26,9 @@ Both [Linux CI](.github/workflows/ci.yml) and [macOS CI](.github/workflows/ci-ma
 
 Pull requests target `agent-main`. [Linux CI](.github/workflows/ci.yml) uses `.github/ci_docs.py` to select a docs-only run for eligible prose-only pull request diffs. On `agent-main` pushes, it selects docs-only only when the previous push has a green Linux CI run. In either case, Linux CI runs `make docs-check standards-check` and skips compilation, tests, and `make msrv`; unclassified, uncovered, or risky changes keep the full checks.
 
-[macOS CI](.github/workflows/ci-macos.yml) uses the same docs-only selection for pull requests and `agent-main` pushes whose previous `ci-macos` run was green. It skips its native job for those changes. On pull requests that are not docs-only, it can also skip the native job when every changed file meets the portable-diff rules below. An `agent-main` push without prior workflow coverage runs the native job, as do changes the workflow cannot classify safely.
+[macOS CI](.github/workflows/ci-macos.yml) checks native filesystem and process behavior. Ordinary pull requests report `ci (macos-latest)` as skipped. Branch pushes start no Mac job. Add the `mac-ci` label to the version pull request for a release. You can also add it to a pull request that changes Mac-specific code. CI reads the label when the pull request opens, reopens or receives a new commit. A labeled pull request gets full native checks, even for prose. Label edits alone start no checks. To run immediately, dispatch the workflow on the pull request branch.
 
-The portable exception covers ordinary text additions, modifications, and deletions (old and new contents contain no NUL byte) consisting only of Markdown files at the repository root, under `docs/`, or directly under `npm/`, plus eligible Rust paths. Rust files qualify under `*-core/src/app/`, `*-core/src/format/`, `cw-base/src/`, or crate test directories. Rust paths and their old or new contents must also contain no portability-risk markers, such as platform APIs or filesystem and process behavior.
-
-The workflow checks diffs on Ubuntu and runs macOS CI if detection fails or cannot establish that every changed file is portable. Other paths, binary (NUL-containing) Markdown or Rust changes, symlink changes, and Rust changes with risk markers keep native coverage enabled. To request native coverage for an otherwise portable pull request, ask a maintainer to dispatch the `ci macos` workflow on the pull request's head ref. Release-candidate coverage is described in [RELEASING.md](RELEASING.md).
+For a specific revision, run `ci macos` manually in Actions on a branch or tag at that commit. Before tagging, follow the [release checks](RELEASING.md) for the exact integrated commit. A skipped job provides no release evidence.
 
 To check Windows compilation, start [Windows compile](.github/workflows/windows-compile.yml) manually in Actions. It builds the workspace and test targets for `x86_64-pc-windows-msvc` without running tests. Download the `windows-compile` artifact within 14 days for the compiler log, including failed builds. This diagnostic does not gate merges or establish Windows support.
 

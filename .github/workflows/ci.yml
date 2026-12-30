@@ -10,8 +10,7 @@ permissions:
 # supersedes. On agent-main every merged commit keeps its run, so each
 # commit gets its own group: a shared group holds only one pending run, and
 # GitHub cancels a pending run when a newer one queues, even with
-# cancel-in-progress off. macOS runners are few, so ci-macos.yml shares one
-# group there instead.
+# cancel-in-progress off.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

@@ -78,7 +78,6 @@ docs/design/kit/4_decisions.md	app/sync/vendor.rs:565
 docs/design/kit/4_decisions.md	audit/itemized.rs:277
 docs/design/kit/4_decisions.md	canon-store/src/store.rs:169–177
 docs/design/kit/4_decisions.md	canon.rs:264–299
-docs/design/kit/4_decisions.md	ci-macos.yml:42
 docs/design/kit/4_decisions.md	composition.rs:30–50
 docs/design/kit/4_decisions.md	crates/canon-core/tests/worktree.rs:219
 docs/design/kit/4_decisions.md	crates/canon/tests/check.rs:103–105

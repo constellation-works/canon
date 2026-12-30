@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-28
+updated_date: 2026-12-30
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -286,6 +286,8 @@ the kit does not take.
 ## Standard rules this template does not exercise
 
 **Recorded:** 2026-09
+**Principles:** CP-5 and CP-4. Record which platforms exercise each rule and
+reserve native Mac runs for explicit requests and exact release checks.
 **Audited:** 2026-12-08 against STD-03@3 and STD-05@1; 2026-12-10 for the open
 points, the STD-02@14 §R33 recovery paths and the STD-01@6, STD-02@14,
 STD-04@3 and STD-09@6 citations; 2026-12-12 for the STD-04@3 §R8 platform note
@@ -338,12 +340,10 @@ call sites.
   (`crates/canon-core/tests/worktree.rs:219`). The Ubuntu `ci` job
   (`.github/workflows/ci.yml`) runs all three. The macOS `ci` job
   (`.github/workflows/ci-macos.yml`) runs the same `make ci` with the two
-  Linux-gated tests compiled out, and its `scope` job skips it only for a
-  pull request whose every changed path — renames counted through
-  `previous_filename` — is root Markdown or Markdown under `docs/`
-  (`^([^/]+|docs/.+)\.md$` at `ci-macos.yml:42`); a pull request touching
-  Markdown elsewhere (for example `skills/canon/SKILL.md` alone) still runs
-  macOS. So the inherited-writer `ETXTBSY` regression has Linux coverage only.
+  Linux-gated tests compiled out. It runs on request with the `mac-ci`
+  pull request label or by manual dispatch, including the required run on
+  the exact release commit before tagging. The inherited-writer `ETXTBSY`
+  regression has Linux coverage only.
 
 ### Exercised rules
 
