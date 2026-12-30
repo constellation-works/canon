@@ -1,6 +1,6 @@
 name: ci macos
-# Path handling, locking and child processes differ from Linux. Keep the
-# required job visible as skipped when native coverage was not requested.
+# Path handling, locking and child processes differ from Linux. The native
+# job stays visible as skipped when a covered change is proven prose-only.
 on:
   push: { branches: [agent-main] }
   # Label edits alone must not replace a failed check on the same commit.
@@ -14,12 +14,43 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  changes:
+    if: github.event.action != 'closed' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/agent-main'))
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs: ${{ steps.scope.outputs.docs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Check previous push coverage
+        id: previous
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.before }}
+        run: |
+          # Missing, failed or superseded coverage cannot justify a skip.
+          if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] &&
+             run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci-macos.yml/runs?event=push&branch=agent-main&head_sha=$BASE&per_page=1" \
+               --jq ".workflow_runs[0] | select(.head_sha == \"$BASE\" and .conclusion == \"success\") | .id") &&
+             [[ "$run_id" =~ ^[0-9]+$ ]] &&
+             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100" \
+               --jq '.jobs[] | select(.name == "ci (macos-latest)") | .conclusion' | grep -Fxq success; then
+            echo 'covered=true' >> "$GITHUB_OUTPUT"
+          fi
+      - id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          COVERED: ${{ steps.previous.outputs.covered }}
+        run: python3 -I .github/ci_docs.py
   ci:
     name: ci (macos-latest)
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' && github.event.action != 'closed' &&
-      contains(github.event.pull_request.labels.*.name, 'mac-ci'))
+    needs: changes
+    if: ${{ !cancelled() && github.event.action != 'closed' && (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'mac-ci') || needs.changes.result != 'success' || needs.changes.outputs.docs != 'true') }}
     runs-on: macos-latest
     # A hard wall-clock bound outside the process (STD-03 R22); nextest's
     # per-test timeouts are the inner bound.

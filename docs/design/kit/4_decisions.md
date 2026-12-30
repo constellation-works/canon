@@ -340,9 +340,13 @@ call sites.
   (`crates/canon-core/tests/worktree.rs:219`). The Ubuntu `ci` job
   (`.github/workflows/ci.yml`) runs all three. The macOS `ci` job
   (`.github/workflows/ci-macos.yml`) runs the same `make ci` with the two
-  Linux-gated tests compiled out. It runs on request with the `mac-ci`
-  pull request label or by manual dispatch, including the required run on
-  the exact release commit before tagging. The inherited-writer `ETXTBSY`
+  Linux-gated tests compiled out. It runs on functional or uncertain changes,
+  and on integration pushes without successful previous native coverage.
+  Proven prose-only changes skip it, except when the `mac-ci` pull request
+  label requests it. Manual dispatch runs it on the selected revision,
+  including the required exact release commit before tagging. A successful
+  previous workflow counts as coverage only when its native job succeeded;
+  a skipped native job cannot establish it. The inherited-writer `ETXTBSY`
   regression has Linux coverage only.
 
 ### Exercised rules
