@@ -2009,7 +2009,7 @@ fn confirm_keeps_unmerged_items_when_their_tips_cannot_be_pinned() {
 }
 
 /// Runs `--confirm` with a `git` first on the PATH that, just before Git's own
-/// `worktree prune`, runs `change` (a git argument list, run inside `target`).
+/// the second `worktree list`, runs `change` (a git argument list, run inside `target`).
 /// The script has by then selected `target`, so this changes it after discovery.
 fn run_cleanup_changing_after_discovery(
     fixture: &RepoFixture,
@@ -2029,12 +2029,14 @@ fn run_cleanup_changing_after_discovery(
         .expect("a git on the PATH");
     let shim = fixture.temp.elsewhere("shim/git");
     fs::create_dir_all(shim.parent().unwrap()).unwrap();
+    let marker = shim.parent().unwrap().join("seen-list");
     let change_args: Vec<String> = change.iter().map(|arg| format!("'{arg}'")).collect();
     fs::write(
         &shim,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = worktree ] && [ \"$2\" = prune ]; then\n  '{real}' -C '{target}' {change} >&2 || exit 99\nfi\nexec '{real}' \"$@\"\n",
+            "#!/bin/sh\nif [ \"$1\" = worktree ] && [ \"$2\" = list ]; then\n  if [ -e '{marker}' ]; then\n    if [ ! -e '{marker}.done' ]; then\n      : > '{marker}.done'\n      '{real}' -C '{target}' {change} >&2 || exit 99\n    fi\n  else\n    : > '{marker}'\n  fi\nfi\nexec '{real}' \"$@\"\n",
             real = real_git.display(),
+            marker = marker.display(),
             target = target.display(),
             change = change_args.join(" "),
         ),
@@ -3066,10 +3068,65 @@ fn missing_detached_worktree_tip_is_pinned_before_pruning_and_clean_missing_is_p
     let wt_merged_canon = fixture.wt_merged.canonicalize().unwrap();
     let wt_merged_gitdir = worktree_git_dir(&fixture.temp, &fixture.wt_merged);
 
+    let staged = fixture.temp.elsewhere("wt-missing-staged");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            staged.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    fs::write(staged.join("staged file"), b"staged bytes\0remain\n").unwrap();
+    git_in(&fixture.temp, &staged, &["add", "staged file"]);
+    let staged_gitdir = worktree_git_dir(&fixture.temp, &staged);
+    let expected_index = fs::read(staged_gitdir.join("index")).unwrap();
+    let expected_listing = git_in(&fixture.temp, &staged, &["ls-files", "--stage", "-z"]).stdout;
+    let locked = fixture.temp.elsewhere("wt-missing-locked");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            locked.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "lock", locked.to_str().unwrap()],
+    );
+    let locked_gitdir = worktree_git_dir(&fixture.temp, &locked);
+    let locked_canon = locked.canonicalize().unwrap();
+    fs::remove_dir_all(&locked).unwrap();
+    let staged_canon = staged.canonicalize().unwrap();
+    fs::remove_dir_all(&staged).unwrap();
+
     fs::remove_dir_all(&fixture.wt_detached).unwrap();
     fs::remove_dir_all(&fixture.wt_merged).unwrap();
 
     let plan = dry_run_plan(&fixture);
+    let staged_line = listed(&plan, "wt-missing-staged");
+    assert!(
+        staged_line.contains("MISSING") && !staged_line.contains("PRUNABLE"),
+        "{staged_line}"
+    );
+
+    let locked_line = listed(&plan, "wt-missing-locked");
+    assert!(
+        locked_line.contains("MISSING")
+            && locked_line.contains("LOCKED")
+            && !locked_line.contains("PRUNABLE"),
+        "{locked_line}"
+    );
     let detached_line = listed(&plan, "wt-detached");
     assert!(
         detached_line.contains("MISSING")
@@ -3086,7 +3143,38 @@ fn missing_detached_worktree_tip_is_pinned_before_pruning_and_clean_missing_is_p
 
     let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(staged_gitdir.is_dir(), "{stderr}");
+    assert_eq!(
+        fs::read(staged_gitdir.join("index")).unwrap(),
+        expected_index
+    );
+    assert!(locked_gitdir.is_dir());
+    assert!(list_worktree_paths(&fixture.temp, &fixture.primary).contains(&locked_canon));
+    let listing = git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "--git-dir",
+            staged_gitdir.to_str().unwrap(),
+            "ls-files",
+            "--stage",
+            "-z",
+        ],
+    );
+    assert_eq!(listing.stdout, expected_listing);
+    let blob = git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "--git-dir",
+            staged_gitdir.to_str().unwrap(),
+            "show",
+            ":staged file",
+        ],
+    );
+    assert_eq!(blob.stdout, b"staged bytes\0remain\n");
+    assert!(list_worktree_paths(&fixture.temp, &fixture.primary).contains(&staged_canon));
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     let (git_ref, sha) = reported_tip(&stdout, "wt-detached");
@@ -3113,6 +3201,71 @@ fn missing_detached_worktree_tip_is_pinned_before_pruning_and_clean_missing_is_p
         String::from_utf8(git_in(&fixture.temp, &fixture.primary, &["rev-parse", &git_ref]).stdout)
             .unwrap();
     assert_eq!(via_ref.trim(), sha);
+}
+
+#[test]
+fn missing_worktree_with_ambiguous_index_is_kept() {
+    for state in ["unmerged", "corrupt", "absent", "index-lock", "intent"] {
+        let fixture = setup_repo_fixture();
+        let wt = &fixture.wt_merged;
+        let gitdir = worktree_git_dir(&fixture.temp, wt);
+        let registered_path = wt.canonicalize().unwrap();
+        if state == "unmerged" {
+            let blob = String::from_utf8(
+                git_in(&fixture.temp, wt, &["rev-parse", "HEAD:README.md"]).stdout,
+            )
+            .unwrap();
+            let info = fixture.temp.elsewhere("index-info");
+            fs::write(
+                &info,
+                format!(
+                    "0 0000000000000000000000000000000000000000\tREADME.md\n\
+                     100644 {0} 1\tREADME.md\n\
+                     100644 {0} 2\tREADME.md\n\
+                     100644 {0} 3\tREADME.md\n",
+                    blob.trim()
+                ),
+            )
+            .unwrap();
+            let out = fixture
+                .temp
+                .command("sh")
+                .args([
+                    "-c",
+                    "git -C \"$1\" update-index --index-info < \"$2\"",
+                    "sh",
+                    wt.to_str().unwrap(),
+                    info.to_str().unwrap(),
+                ])
+                .output_with_deadline()
+                .unwrap();
+            assert!(out.status.success());
+        } else if state == "intent" {
+            fs::write(wt.join("intent"), "not staged yet").unwrap();
+            git_in(&fixture.temp, wt, &["add", "-N", "intent"]);
+        }
+        fs::remove_dir_all(wt).unwrap();
+        match state {
+            "corrupt" => fs::write(gitdir.join("index"), b"broken").unwrap(),
+            "absent" => fs::remove_file(gitdir.join("index")).unwrap(),
+            "index-lock" => fs::write(gitdir.join("index.lock"), b"pending").unwrap(),
+            _ => (),
+        }
+        let before = fs::read(gitdir.join("index")).ok();
+        let plan = dry_run_plan(&fixture);
+        let line = listed(&plan, "wt-merged");
+        assert!(
+            line.contains("MISSING") && line.contains("UNSAVABLE") && !line.contains("PRUNABLE"),
+            "{state}: {line}"
+        );
+        let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{state}: {stderr}");
+        assert!(stderr.contains("index"), "{state}: {stderr}");
+        assert!(gitdir.is_dir(), "{state}: {stderr}");
+        assert_eq!(fs::read(gitdir.join("index")).ok(), before, "{state}");
+        assert!(list_worktree_paths(&fixture.temp, &fixture.primary).contains(&registered_path));
+    }
 }
 
 #[test]
@@ -6700,11 +6853,12 @@ fn confirm_keeps_worktrees_when_registration_recheck_fails_after_output() {
         &git_shim,
         format!(
             "#!/bin/sh\n\
-if [ \"$1\" = worktree ] && [ \"$2\" = prune ]; then\n\
+if [ \"$1\" = worktree ] && [ \"$2\" = list ]; then\n\
+  if [ -e '{marker}' ]; then\n\
+    '{real}' \"$@\"\n\
+    exit 128\n\
+  fi\n\
   : > '{marker}'\n\
-elif [ -e '{marker}' ] && [ \"$1\" = worktree ] && [ \"$2\" = list ]; then\n\
-  '{real}' \"$@\"\n\
-  exit 128\n\
 fi\n\
 exec '{real}' \"$@\"\n",
             marker = marker.display(),
@@ -6774,11 +6928,12 @@ fn confirm_keeps_worktrees_when_registration_listing_lacks_final_record_terminat
         &git_shim,
         format!(
             "#!/bin/sh\n\
-if [ \"$1\" = worktree ] && [ \"$2\" = prune ]; then\n\
+if [ \"$1\" = worktree ] && [ \"$2\" = list ]; then\n\
+  if [ \"$TEST_TRUNCATE_INITIAL\" = 1 ] || [ -e '{marker}' ]; then\n\
+    cat '{listing}'\n\
+    exit 0\n\
+  fi\n\
   : > '{marker}'\n\
-elif {{ [ \"$TEST_TRUNCATE_INITIAL\" = 1 ] || [ -e '{marker}' ]; }} && [ \"$1\" = worktree ] && [ \"$2\" = list ]; then\n\
-  cat '{listing}'\n\
-  exit 0\n\
 fi\n\
 exec '{real}' \"$@\"\n",
             marker = marker.display(),
