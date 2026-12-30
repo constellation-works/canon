@@ -27,6 +27,7 @@ fn check_readme_refuses_escape_links() {
     fs::create_dir_all(&root).unwrap();
     fs::write(temp.path().join("outside.txt"), "secret\n").unwrap();
     std::os::unix::fs::symlink(temp.path().join("outside.txt"), root.join("escape.txt")).unwrap();
+    fs::write(root.join("guide(old).md"), "# Guide\n").unwrap();
 
     let script = copy_script("check-readme.py", &root);
     fs::write(
@@ -41,7 +42,16 @@ fn check_readme_refuses_escape_links() {
          [rel-up](../outside.txt)\n\
          [root-up](/../outside.txt)\n\
          [root-link](/escape.txt)\n\
-         [rel-link](escape.txt)\n",
+         [rel-link](escape.txt)\n\
+         \n[plain](guide(old).md)\n\
+         [escaped](guide\\(old\\).md)\n\
+         [angle](<guide(old).md>)\n\
+         [`code`](guide(old).md)\n\
+         An example `[a](example.md)`, ``[b](two`ticks.md)`` and `[c]\n\
+         (wrapped.md) [d](wrapped.md)`.\n\n\
+         [gone](gone(old).md) and \\`[tick](literal.md)\\`\n\n\
+         An unmatched ` here\n\n\
+         [later](later.md) and ` there\n",
     )
     .unwrap();
 
@@ -57,8 +67,14 @@ fn check_readme_refuses_escape_links() {
         "link leaves the repository: /../outside.txt",
         "link leaves the repository: /escape.txt",
         "link leaves the repository: escape.txt",
+        "link has no target: gone(old).md",
+        "link has no target: literal.md",
+        "link has no target: later.md",
     ] {
         assert!(stderr.contains(expected), "{expected}: {stderr}");
+    }
+    for unexpected in ["target: guide", "example.md", "ticks.md", "wrapped.md"] {
+        assert!(!stderr.contains(unexpected), "{unexpected}: {stderr}");
     }
 }
 

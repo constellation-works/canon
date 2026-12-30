@@ -89,15 +89,23 @@ def marketplace_version(text):
 
 
 def yaml_version(text):
-    """The `version:` keys directly under the top-level `metadata:` mapping."""
+    """The `version:` keys directly under the top-level `metadata:` mapping.
+
+    A value is plain, single-quoted or double-quoted without an escape, and may
+    have a comment after whitespace. scripts/export-orbit-plugin.py and the
+    adapter's unit tests read the manifest through this function, so all three
+    accept the same spellings.
+    """
     values, in_metadata = [], False
     for line in text.splitlines():
         if line and not line[0].isspace() and not line.startswith("#"):
-            in_metadata = line.rstrip() == "metadata:"
+            in_metadata = re.fullmatch(r"metadata:[ \t]*(?:(?<=[ \t])#.*)?", line) is not None
             continue
-        match = re.fullmatch(r'  version:\s*("[^"]*"|\'[^\']*\'|[^\s#]+)\s*(#.*)?', line)
+        match = re.fullmatch(
+            r"""  version:[ \t]+(?:"([^"\\]*)"|'([^']*)'|([^\s"'#]\S*))[ \t]*(?:(?<=[ \t])#.*)?""", line
+        )
         if in_metadata and match:
-            values.append(match.group(1).strip("\"'"))
+            values.append(next(value for value in match.groups() if value is not None))
     return values
 
 

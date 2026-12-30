@@ -8,7 +8,7 @@ under `docs/` are exempt, and so is the vendored `docs/standards/` (its own
 check verifies it).
 
 STD-09 R29: every document R15 covers carries `created_date` and
-`updated_date` as `YYYY-MM-DD` (the literal placeholder in
+`updated_date` as a calendar date `YYYY-MM-DD` (the literal placeholder in
 `docs/design/_templates/`), `updated_date` not before `created_date`, and no
 legacy `created`, `updated` or `last_updated` key.
 
@@ -168,6 +168,7 @@ EARLIEST_TODAY = (TODAY - datetime.timedelta(days=1)).isoformat()
 # A sentence end followed by more text: a second sentence.
 SECOND_SENTENCE = re.compile(r"[.!?][\"')\]]*\s+\S")
 KEY_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(?:[ \t]+(.*)|[ \t]*)$")
+HEX_ESCAPE = re.compile(r"x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}")
 PLAIN_FORBIDDEN_START = frozenset("&*!%@`,?{}[]|>'\"")
 
 
@@ -175,14 +176,29 @@ class FrontmatterError(ValueError):
     """Raised when a frontmatter block is not valid YAML or not a mapping."""
 
 
+def is_date(value):
+    """True for a `YYYY-MM-DD` that exists in the calendar."""
+    if not DATE.fullmatch(value):
+        return False
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
 def _parse_with_pyyaml(block):
     class UniqueBaseLoader(yaml.BaseLoader):
         pass
 
     def construct_mapping(loader, node, deep=False):
+        if not isinstance(node, yaml.MappingNode):
+            raise FrontmatterError("a `!!map` tag on a value that is not a mapping")
         mapping = {}
         for key_node, value_node in node.value:
             key = loader.construct_object(key_node, deep=deep)
+            if not isinstance(key, str):
+                raise FrontmatterError(f"line {key_node.start_mark.line + 1}: a key must be a scalar")
             if key in mapping:
                 raise FrontmatterError(f"duplicate key {key!r}")
             mapping[key] = loader.construct_object(value_node, deep=deep)
@@ -197,6 +213,13 @@ def _parse_with_pyyaml(block):
     except yaml.YAMLError as err:
         detail = str(err).splitlines()[0]
         raise FrontmatterError(detail) from err
+    except (ValueError, OverflowError) as err:
+        if isinstance(err, FrontmatterError):
+            raise
+        # PyYAML lets a Unicode escape past U+10FFFF escape as a bare error.
+        raise FrontmatterError(f"invalid scalar: {err}") from err
+    except RecursionError as err:
+        raise FrontmatterError("collections are nested too deeply") from err
     if data is None:
         return {}
     if not isinstance(data, dict):
@@ -236,12 +259,9 @@ def _parse_double_quoted(text, lineno):
             if esc in escapes:
                 out.append(escapes[esc])
                 idx += 1
-            elif esc == "x" and idx + 2 < length:
-                out.append(chr(int(text[idx + 1 : idx + 3], 16)))
-                idx += 3
-            elif esc == "u" and idx + 4 < length:
-                out.append(chr(int(text[idx + 1 : idx + 5], 16)))
-                idx += 5
+            elif match := HEX_ESCAPE.match(text, idx):
+                out.append(chr(int(match[0][1:], 16)))
+                idx = match.end()
             else:
                 raise FrontmatterError(f"line {lineno}: invalid escape \\{esc} in double-quoted string")
         elif ch == '"':
@@ -779,7 +799,7 @@ def check_content_edits(paths, fail):
             previous = old_body if DECISIONS.fullmatch(moved.get(rel, rel)) else None
             if previous != new_body:
                 check_decisions(
-                    rel, (previous or b"").decode("utf-8", "replace"), new_body.decode("utf-8"), fail
+                    rel, (previous or b"").decode("utf-8", "replace"), new_body.decode("utf-8", "replace"), fail
                 )
         if old_body is None or new_body is None or old_body == new_body:
             continue
@@ -790,7 +810,7 @@ def check_content_edits(paths, fail):
             continue  # the other checks report an unreadable frontmatter
         if not (isinstance(old_date, str) and isinstance(new_date, str)):
             continue
-        if not (DATE.fullmatch(old_date) and DATE.fullmatch(new_date)):
+        if not (is_date(old_date) and is_date(new_date)):
             continue
         if new_date == old_date:
             # A second edit on the day of the last one already carries its date.
@@ -815,6 +835,8 @@ def check_dates(rel, fields, template, fail):
             continue
         elif not DATE.fullmatch(value):
             fail(rel, f"`{key}` is not YYYY-MM-DD: {value!r} (STD-09 R29)")
+        elif not is_date(value):
+            fail(rel, f"`{key}` is not a calendar date: {value!r} (STD-09 R29)")
         else:
             dates[key] = value
     if len(dates) == 2 and dates["updated_date"] < dates["created_date"]:
@@ -864,6 +886,9 @@ def main():
             fields = frontmatter(path)
         except FrontmatterError as err:
             fail(rel, f"invalid YAML frontmatter: {err} (STD-09 R15)")
+            continue
+        except UnicodeDecodeError as err:
+            fail(rel, f"not UTF-8 text: {err} (STD-09 R15)")
             continue
         check_document(rel, fields, fail)
         parts = path.relative_to(ROOT).parts

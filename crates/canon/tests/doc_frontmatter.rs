@@ -170,6 +170,56 @@ fn check_doc_frontmatter_refuses_invalid_yaml() {
     )
     .unwrap();
 
+    // Each of these once ended the run with a traceback, or passed.
+    let rest = "created_date: 2026-01-01\nupdated_date: 2026-01-01\n---\n";
+    for (name, field) in [
+        ("sequence-key", "? [a, b]\n: c\n"),
+        ("flow-key", "[a, b]: c\n"),
+        ("hex", "title: \"\\xZZ\"\n"),
+        ("signed-hex", "title: \"\\x+1\"\n"),
+        ("unicode", "title: \"\\uZZZZ\"\n"),
+        ("past-unicode", "title: \"\\UFFFFFFFF\"\n"),
+    ] {
+        fs::write(
+            root.join(format!("docs/{name}.md")),
+            format!("---\ntype: guide\nsummary: One.\n{field}{rest}"),
+        )
+        .unwrap();
+    }
+    fs::write(root.join("docs/latin.md"), b"---\ntype: \xe9\n---\n").unwrap();
+    fs::write(
+        root.join("docs/date.md"),
+        "---\ntype: guide\nsummary: One.\ncreated_date: 2025-02-29\nupdated_date: 2025-02-30\n---\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("docs/leap.md"),
+        "---\ntype: guide\nsummary: One.\ncreated_date: 2024-02-29\nupdated_date: 2024-02-29\n---\n",
+    )
+    .unwrap();
+    let assert_each_reported = |stderr: &str| {
+        for name in [
+            "sequence-key",
+            "flow-key",
+            "hex",
+            "signed-hex",
+            "unicode",
+            "past-unicode",
+        ] {
+            let expected = format!("docs/{name}.md: invalid YAML frontmatter:");
+            assert!(stderr.contains(&expected), "{expected}: {stderr}");
+        }
+        for expected in [
+            "docs/latin.md: not UTF-8 text",
+            "docs/date.md: `created_date` is not a calendar date: '2025-02-29' (STD-09 R29)",
+            "docs/date.md: `updated_date` is not a calendar date: '2025-02-30' (STD-09 R29)",
+        ] {
+            assert!(stderr.contains(expected), "{expected}: {stderr}");
+        }
+        assert!(!stderr.contains("Traceback"), "{stderr}");
+        assert!(!stderr.contains("docs/leap.md"), "{stderr}");
+    };
+
     // Run once with the default Python environment (PyYAML if installed) and
     // once with `yaml` blocked so the built-in stdlib parser is exercised too.
     let default_out = temp
@@ -187,6 +237,8 @@ fn check_doc_frontmatter_refuses_invalid_yaml() {
         default_stderr.contains("docs/unclosed.md:") && default_stderr.contains("YAML"),
         "{default_stderr}"
     );
+
+    assert_each_reported(&default_stderr);
 
     let fallback_out = temp.command("python3")
         .args([
@@ -207,6 +259,7 @@ fn check_doc_frontmatter_refuses_invalid_yaml() {
         fallback_stderr.contains("docs/unclosed.md:") && fallback_stderr.contains("YAML"),
         "{fallback_stderr}"
     );
+    assert_each_reported(&fallback_stderr);
 }
 
 fn git(temp: &cw_testkit::TempRoot, args: &[&str]) {

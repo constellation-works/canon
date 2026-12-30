@@ -315,7 +315,9 @@ no local output reaches the archive. The archive holds the runnable plugin,
 `plugin/.orbit-plugin/` without its `tests/`, this README included, under the prefix
 `canon-adapter/`. It leaves out every test and fixture file: the conformance goldens in
 `tests/conformance/` and the suite beside them in `tests/`. The export refuses
-a commit whose exported files name a private task id. The JSON manifest names the commit, the
+a commit whose exported files name a private task id, or whose `plugin.yaml` does not hold exactly
+one semantic version under `metadata` (plain or quoted, with an optional comment). A refused or
+failed export never leaves a manifest beside an archive it does not describe. The JSON manifest names the commit, the
 adapter's git tree id (`git rev-parse <commit>:plugin/.orbit-plugin`), the binary revision (the same
 commit) and how to build it, the archive's SHA-256, the excluded paths, where `orbit plugin
 test` expects goldens, and every exported file with its blob id. Two commits with the same tree

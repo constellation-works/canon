@@ -9,7 +9,11 @@
 # `crate::...`, `super::...`, or `self::...`, including grouped and nested
 # `use ...::{...}` imports. Test code (`tests/` directories) is skipped. Each
 # cycle is printed once as `a -> b -> a`, naming the crate and the level. Run
-# by scripts/check-dependency-direction.sh; needs python3.
+# by scripts/check-dependency-direction.sh; needs python3, and cargo when the
+# root has a Cargo.toml. Cargo runs through scripts/bounded_run/ for at most
+# CHECK_MODULE_CYCLES_CARGO_TIMEOUT seconds (default 60). A Cargo that is
+# missing, fails or passes that deadline exits 2; without a Cargo.toml the
+# crates are `crates/*/src`.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -20,7 +24,14 @@ command -v python3 >/dev/null 2>&1 || {
 }
 
 exec python3 -I -c '
-import glob, json, os, re, subprocess, sys
+import glob, json, os, re, signal, sys
+
+# `python3 -I` leaves scripts/ off sys.path, so add it for the package, and
+# write no bytecode cache into the repository.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.abspath("scripts"))
+
+import bounded_run
 
 fails = []
 
@@ -117,7 +128,8 @@ def expand_use_trees(text):
             tok = tokens[pos]
             if tok == "{":
                 pos += 1
-                while pos < length and tokens[pos] != "}":
+                # A semicolon ends the statement, even inside an unclosed group.
+                while pos < length and tokens[pos] not in ("}", ";"):
                     pos = parse_tree(segs, pos)
                     if pos < length and tokens[pos] == ",":
                         pos += 1
@@ -248,24 +260,45 @@ def report(crate, level, graph):
     for cycle in cycles(graph):
         fails.append(f"{crate}: {level}: " + " -> ".join(cycle + (cycle[0],)))
 
+def cannot_run(reason):
+    print(f"module-cycles: cannot run: {reason}", file=sys.stderr)
+    sys.exit(2)
+
+def cargo_timeout():
+    raw = os.environ.get("CHECK_MODULE_CYCLES_CARGO_TIMEOUT", "60")
+    if not re.fullmatch(r"[1-9][0-9]{0,5}", raw):
+        cannot_run(f"CHECK_MODULE_CYCLES_CARGO_TIMEOUT must be 1 to 999999 seconds, got {raw!r}")
+    return int(raw)
+
+def cargo_metadata():
+    command = ["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline"]
+    try:
+        done = bounded_run.command_run(command, timeout=cargo_timeout())
+    except bounded_run.GitError as error:
+        cannot_run(error)
+    except bounded_run.Cancelled as cancelled:
+        name = signal.Signals(cancelled.signum).name
+        print(f"module-cycles: cancelled by {name}", file=sys.stderr)
+        sys.exit(128 + cancelled.signum)
+    if done.returncode != 0:
+        detail = done.stderr.decode("utf-8", "replace").strip() or "no error output"
+        cannot_run(f"cargo metadata exited {done.returncode}: {detail}")
+    try:
+        return json.loads(done.stdout)
+    except ValueError as error:
+        cannot_run(f"cargo metadata gave invalid JSON: {error}")
+
 def crate_srcs():
     found = {}
     if os.path.isfile("Cargo.toml"):
-        try:
-            res = subprocess.run(
-                ["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline"],
-                capture_output=True, text=True, check=True,
-            )
-            meta = json.loads(res.stdout)
-            members = set(meta.get("workspace_members") or [])
-            for pkg in meta.get("packages", []):
-                if members and pkg["id"] not in members:
-                    continue
-                src = os.path.join(os.path.dirname(pkg["manifest_path"]), "src")
-                if os.path.isdir(src):
-                    found[os.path.realpath(src)] = (pkg["name"], src)
-        except Exception:
-            pass
+        meta = cargo_metadata()
+        members = set(meta.get("workspace_members") or [])
+        for pkg in meta.get("packages", []):
+            if members and pkg["id"] not in members:
+                continue
+            src = os.path.join(os.path.dirname(pkg["manifest_path"]), "src")
+            if os.path.isdir(src):
+                found[os.path.realpath(src)] = (pkg["name"], src)
     for src in sorted(glob.glob("crates/*/src")):
         real = os.path.realpath(src)
         if real not in found:

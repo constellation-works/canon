@@ -302,7 +302,8 @@ def expand_use_trees(text):
             tok = tokens[pos]
             if tok == "{":
                 pos += 1
-                while pos < length and tokens[pos] != "}":
+                # A semicolon ends the statement, even inside an unclosed group.
+                while pos < length and tokens[pos] not in ("}", ";"):
                     pos = parse_tree(segs, pos)
                     if pos < length and tokens[pos] == ",":
                         pos += 1

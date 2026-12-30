@@ -152,6 +152,14 @@ fn check_dependency_direction_passes_on_declared_app_and_format_edges() {
     )
     .unwrap();
 
+    // One alias, two blocks: only the first names `app`, so only its edge counts.
+    // The nested block inherits it, and the inner rebinding hides it.
+    fs::write(
+        root.join("crates/canon-core/src/app/check/block.rs"),
+        "fn one() { use crate::app as m; { m::fetch::read(); } }\nfn two() { use other as m; m::status::read(); }\nfn three() { use crate::app as m; { use other as m; m::status::read(); } }\n",
+    )
+    .unwrap();
+
     let (code, stderr) = run_dependency_direction(&temp, &script);
     assert_eq!(code, Some(0), "{stderr}");
 }
@@ -210,6 +218,20 @@ fn check_dependency_direction_refuses_undeclared_imports_in_every_form() {
     )
     .unwrap();
 
+    // One alias reused across blocks, inherited by a nested one, bound twice in
+    // one scope, and chained through another alias.
+    fs::write(
+        root.join("crates/canon-core/src/app/setup/block.rs"),
+        "fn one() { use crate as m; m::app::sync::read(); }\nfn two() { use crate::app as m; { m::fetch::read(); } }\n#[cfg(unix)] use crate as c;\n#[cfg(windows)] use crate::app as c;\nfn three() { c::app::lint::read(); }\nfn four() { c::status::read(); }\nfn five() { use crate as r; use r::app as a; a::inbox::read(); }\n",
+    )
+    .unwrap();
+    // A semicolon inside an unclosed group ends that statement only.
+    fs::write(
+        root.join("crates/canon-core/src/app/setup/semicolon.rs"),
+        "use crate::app::{sync;\nuse crate::app::lint::Report;\n",
+    )
+    .unwrap();
+
     // 5. Re-export (`pub(crate) use` / `pub use`)
     fs::write(
         root.join("crates/canon-core/src/app/fetch/mod.rs"),
@@ -246,6 +268,13 @@ fn check_dependency_direction_refuses_undeclared_imports_in_every_form() {
         "crates/canon-core/src/app/lint/canon.rs:2: `app/lint` references undeclared sibling `app::status`",
         "crates/canon-core/src/app/inbox/list.rs:1: `app/inbox` imports undeclared sibling `app::fetch`",
         "crates/canon-core/src/app/setup/flow.rs:2: `app/setup` references undeclared sibling `app::sync`",
+        "crates/canon-core/src/app/setup/block.rs:1: `app/setup` references undeclared sibling `app::sync`",
+        "crates/canon-core/src/app/setup/block.rs:2: `app/setup` references undeclared sibling `app::fetch`",
+        "crates/canon-core/src/app/setup/block.rs:5: `app/setup` references undeclared sibling `app::lint`",
+        "crates/canon-core/src/app/setup/block.rs:6: `app/setup` references undeclared sibling `app::status`",
+        "crates/canon-core/src/app/setup/block.rs:7: `app/setup` references undeclared sibling `app::inbox`",
+        "crates/canon-core/src/app/setup/semicolon.rs:1: `app/setup` imports undeclared sibling `app::sync`",
+        "crates/canon-core/src/app/setup/semicolon.rs:2: `app/setup` imports undeclared sibling `app::lint`",
         "crates/canon-core/src/app/fetch/mod.rs:2: `app/fetch` imports undeclared sibling `app::sync`",
         "crates/canon-core/src/format/lint/mod.rs:1: `format/lint` imports undeclared sibling `format::vendor`",
         "crates/canon-core/src/format/lint/report.rs:1: `format/lint` imports undeclared sibling `format::vendor`",

@@ -79,6 +79,29 @@ fn rejects_process_creation_outside_the_runner() {
             "os.spawnlp",
         ),
         ("from os import execvp as become\n", "from os import execvp"),
+        // One alias bound to a different module in each function.
+        (
+            "def one():\n    import subprocess as proc\n    proc.run([\"git\"])\ndef two():\n    import os as proc\n    proc.getcwd()\n",
+            "plant.py:3: subprocess.run",
+        ),
+        // Two bindings in one scope both count.
+        (
+            "try:\n    import subprocess as proc\nexcept ImportError:\n    import os as proc\nproc.run([\"git\"])\n",
+            "plant.py:5: subprocess.run",
+        ),
+        // An outer import read by a closure and by a method, past the class's own name.
+        (
+            "import subprocess as proc\nclass Job:\n    proc = None\n    def start(self):\n        return [proc.run(item) for item in ()]\n",
+            "plant.py:5: subprocess.run",
+        ),
+        (
+            "def load():\n    global proc\n    import os as proc\ndef start():\n    proc.system(\"git\")\n",
+            "plant.py:5: os.system",
+        ),
+        (
+            "def outer():\n    proc = None\n    def load():\n        nonlocal proc\n        import os as proc\n    proc.system(\"git\")\n",
+            "plant.py:6: os.system",
+        ),
     ] {
         std::fs::write(&plant, source).unwrap();
         let result = guard(&fixture, &root);
@@ -92,13 +115,20 @@ fn rejects_process_creation_outside_the_runner() {
 
     // Names that create no process, and a file below a package, which no
     // top-level allowance covers.
-    std::fs::write(
-        &plant,
+    for source in [
         "import os\nimport subprocess\nos.environ.get(\"A\")\nsubprocess.DEVNULL\n",
-    )
-    .unwrap();
-    let result = guard(&fixture, &root);
-    assert!(result.status.success(), "{}", text(&result.stderr));
+        // Another function's import, a parameter and a local hide nothing else.
+        "def one():\n    import subprocess as proc\n    proc.DEVNULL\ndef two():\n    import job as proc\n    proc.run()\n",
+        "import subprocess as proc\ndef one(proc):\n    proc.run()\ndef two():\n    proc = one\n    proc.run()\n",
+    ] {
+        std::fs::write(&plant, source).unwrap();
+        let result = guard(&fixture, &root);
+        assert!(
+            result.status.success(),
+            "{source}: {}",
+            text(&result.stderr)
+        );
+    }
     let nested = root.join("scripts/source_style/test-plant.py");
     std::fs::write(nested, "import os\nos.popen(\"git\")\n").unwrap();
     let result = guard(&fixture, &root);

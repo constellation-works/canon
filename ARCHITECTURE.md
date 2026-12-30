@@ -4,7 +4,7 @@ summary: The crates, their allowed and forbidden edges, the shared layering rule
 reader: "Someone about to change canon's code or add a crate, module or dependency"
 question: "Which crate owns each part of canon, which dependencies are allowed or banned, and what enforces those boundaries?"
 created_date: 2026-09-26
-updated_date: 2026-12-29
+updated_date: 2026-12-30
 ---
 
 # Architecture
@@ -94,7 +94,7 @@ Three mechanisms enforce module and boundary rules, each where it is exact:
 
 ### Source-level rules by crate
 
-Non-test source scans and companion scripts in `make structure` hold the rules Clippy cannot state. `scripts/check-module-cycles.sh` parses `crate::`, `super::`, and `self::` imports (including grouped `use` trees) and fails on any import cycle (STD-02 R6, R39); shared code moves to the lower module.
+Non-test source scans and companion scripts in `make structure` hold the rules Clippy cannot state. `scripts/check-module-cycles.sh` parses `crate::`, `super::`, and `self::` imports (including grouped `use` trees) and fails on any import cycle (STD-02 R6, R39); shared code moves to the lower module. With a `Cargo.toml` at the root it takes the crates from `cargo metadata`, and exits 2 when that fails or passes its deadline.
 
 - **`canon-store`:** No `std::net`, `tempfile`, or `rustix`; `rusqlite` only via `cw_sqlite::rusqlite`. No `db` module and no file-system driver. No public item names a `rusqlite` or `cw_sqlite` type (or `Connection`, `Transaction`, `Reader`, or `Db`), and no non-test code (comments aside) names `cw_app`, the audit log (`<root>/audit.jsonl`, `<root>/.audit.lock`), or its types (`AuditEvent`, `AuditStatus`, `AuditLine`, `AuditGuard`). Doc comments in `crates/canon-store/src/lib.rs` and `crates/canon-store/src/store.rs` mention `cw_app` to explain that audit ownership lies outside the store; `scripts/check-dependency-direction.sh` skips `//` comment lines and `tests/` directories.
 - **`canon-store` schema and contracts:** Schema-changing statements (`CREATE`, `ALTER`, `DROP` on tables, indexes, views, or triggers, `PRAGMA user_version`, or `Step`) live only under `driver/sqlite/schema/`, and only `schema/mod.rs` lists steps. `contract/` imports no `driver`, `repository`, `Store`, file access, or SQLite, defines no `check_*`, and reads no clock.

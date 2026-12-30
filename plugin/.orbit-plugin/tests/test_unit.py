@@ -4,6 +4,7 @@ the inbox item's friction form, the envelope's refusals and the export script.""
 import copy
 import errno
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -22,6 +23,21 @@ from canon_orbit import (canon_cli, cli, context, durable, inbox_backend, orbit_
                          schema)
 from canon_orbit.errors import ToolError
 from canon_orbit.tools import drift, intake, misses, notes, resolve, sync
+
+
+def load_script(name):
+    """A script under scripts/ as a module; its name is not an identifier."""
+    path = os.path.join(support.REPO, "scripts", name + ".py")
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# How plugin.yaml may spell its version, and spellings the release check and the export refuse.
+VERSION_SPELLINGS = ("1.2.3", '"1.2.3"', "'1.2.3'", "1.2.3 # note", '"1.2.3"  # note',
+                     "1.2.3-rc.1")
+REFUSED_VERSIONS = ("", '""', '"1.2.3', "1.2.3#note", '"1.2.3"#note', "one", "1.2.3\n  version: 1.2.3")
 
 
 class Schemas(unittest.TestCase):
@@ -45,8 +61,19 @@ class Schemas(unittest.TestCase):
         with open(os.path.join(support.REPO, "Cargo.toml"), encoding="utf-8") as handle:
             cargo = re.search(r'^version = "([^"]+)"$', handle.read(), re.MULTILINE).group(1)
         with open(os.path.join(support.PLUGIN, "plugin.yaml"), encoding="utf-8") as handle:
-            manifest = re.search(r"^  version: (\S+)$", handle.read(), re.MULTILINE).group(1)
-        self.assertEqual(manifest, cargo)
+            manifest = load_script("check-release-version").yaml_version(handle.read())
+        self.assertEqual(manifest, [cargo])
+
+    def test_the_release_check_reads_each_version_spelling(self):
+        parse = load_script("check-release-version").yaml_version
+        for spelling in VERSION_SPELLINGS:
+            with self.subTest(spelling=spelling):
+                value = spelling.split(" ")[0].strip("\"'")
+                self.assertEqual(parse("metadata:  # note\n  version: %s\n" % spelling), [value])
+        for spelling in REFUSED_VERSIONS:
+            with self.subTest(spelling=spelling):
+                self.assertNotEqual(parse("metadata:\n  version: %s\n" % spelling), ["1.2.3"])
+        self.assertEqual(parse("spec:\n  version: 1.2.3\n"), [])
 
     def test_patterns_and_bounds(self):
         sync_schema = schema.load("sync.request")
@@ -857,8 +884,9 @@ class Export(unittest.TestCase):
     def commit_plugin(self, tmp):
         repo = os.path.join(tmp, "repo")
         os.makedirs(os.path.join(repo, "scripts"))
-        shutil.copy(os.path.join(support.REPO, "scripts", "export-orbit-plugin.py"),
-                    os.path.join(repo, "scripts"))
+        for script in ("export-orbit-plugin.py", "check-release-version.py"):
+            shutil.copy(os.path.join(support.REPO, "scripts", script),
+                        os.path.join(repo, "scripts"))
         shutil.copytree(os.path.join(support.REPO, "scripts", "bounded_run"),
                         os.path.join(repo, "scripts", "bounded_run"),
                         ignore=shutil.ignore_patterns("__pycache__"))
@@ -871,12 +899,31 @@ class Export(unittest.TestCase):
         support.git(repo, "commit", "-q", "-m", "plugin")
         return repo, support.git(repo, "rev-parse", "HEAD")
 
-    def export(self, repo, rev, out):
-        os.makedirs(out)
-        done = subprocess.run(["python3", "-I", os.path.join(repo, "scripts",
-                                                              "export-orbit-plugin.py"),
+    def run_export(self, repo, rev, out):
+        return subprocess.run(["python3", "-I", os.path.join(repo, "scripts",
+                                                             "export-orbit-plugin.py"),
                                "--rev", rev, "--out", out],
                               capture_output=True, text=True, timeout=60, check=False)
+
+    def commit_version(self, repo, spelling):
+        path = os.path.join(repo, "plugin", ".orbit-plugin", "plugin.yaml")
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(re.sub(r"(?m)^  version:.*\n(?:  version:.*\n)*",
+                                lambda _: "  version: %s\n" % spelling, text))
+        support.git(repo, "commit", "-q", "-am", "version")
+
+    def outputs(self, out):
+        found = {}
+        for name in sorted(os.listdir(out)):
+            with open(os.path.join(out, name), "rb") as handle:
+                found[name] = handle.read()
+        return found
+
+    def export(self, repo, rev, out):
+        os.makedirs(out)
+        done = self.run_export(repo, rev, out)
         self.assertEqual(done.returncode, 0, done.stderr)
         with open(os.path.join(out, "canon-adapter-export.json"), encoding="utf-8") as handle:
             manifest = json.load(handle)
@@ -913,11 +960,71 @@ class Export(unittest.TestCase):
             support.git(repo, "commit", "-q", "-am", "leak")
             out = os.path.join(tmp, "out")
             os.makedirs(out)
-            done = subprocess.run(["python3", "-I", os.path.join(repo, "scripts",
-                                                              "export-orbit-plugin.py"),
-                                   "--rev", "HEAD", "--out", out],
-                                  capture_output=True, text=True, timeout=60, check=False)
+            done = self.run_export(repo, "HEAD", out)
             self.assertEqual((done.returncode, os.listdir(out)), (1, []))
+
+    def test_each_version_spelling_exports_its_value(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = self.commit_plugin(tmp)
+            for index, spelling in enumerate(VERSION_SPELLINGS):
+                with self.subTest(spelling=spelling):
+                    self.commit_version(repo, spelling)
+                    manifest, _ = self.export(repo, "HEAD", os.path.join(tmp, str(index)))
+                    self.assertEqual(manifest["version"], spelling.split(" ")[0].strip("\"'"))
+
+    def test_a_refused_version_leaves_the_previous_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, commit = self.commit_plugin(tmp)
+            out = os.path.join(tmp, "out")
+            self.export(repo, commit, out)
+            before = self.outputs(out)
+            for spelling in REFUSED_VERSIONS:
+                with self.subTest(spelling=spelling):
+                    self.commit_version(repo, spelling)
+                    done = self.run_export(repo, "HEAD", out)
+                    self.assertEqual(done.returncode, 1)
+                    self.assertIn("plugin/.orbit-plugin/plugin.yaml: ", done.stderr)
+                    self.assertNotIn("Traceback", done.stderr)
+                    self.assertEqual(self.outputs(out), before)
+
+    def test_a_failed_write_leaves_no_mismatched_pair(self):
+        names = ("canon-adapter-export.tar.gz", "canon-adapter-export.json")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, _ = self.commit_plugin(tmp)
+            # An output that cannot be replaced refuses before the other changes.
+            for blocked, other in (names, names[::-1]):
+                out = os.path.join(tmp, blocked)
+                os.makedirs(os.path.join(out, blocked))
+                with open(os.path.join(out, other), "w") as handle:
+                    handle.write("old\n")
+                done = self.run_export(repo, "HEAD", out)
+                self.assertEqual(done.returncode, 1)
+                self.assertIn("cannot write the export", done.stderr)
+                self.assertEqual(sorted(os.listdir(out)), sorted(names))
+                with open(os.path.join(out, other)) as handle:
+                    self.assertEqual(handle.read(), "old\n")
+            # Each rename in turn fails: the previous pair, or none, is back.
+            export = load_script("export-orbit-plugin")
+            rename = os.rename
+            for previous in ({}, {name: b"old " + name.encode() for name in names}):
+                for failing in range(1, 3 + len(previous)):
+                    with self.subTest(previous=bool(previous), failing=failing):
+                        with tempfile.TemporaryDirectory(dir=tmp) as out:
+                            for name, data in previous.items():
+                                with open(os.path.join(out, name), "wb") as handle:
+                                    handle.write(data)
+                            calls = []
+
+                            def fail_once(source, target):
+                                calls.append(target)
+                                if len(calls) == failing:
+                                    raise OSError(errno.ENOSPC, "full")
+                                rename(source, target)
+
+                            with mock.patch.object(export.os, "rename", fail_once):
+                                with self.assertRaises(OSError):
+                                    export.publish(out, [(name, b"new") for name in names])
+                            self.assertEqual(self.outputs(out), previous)
 
 
 class CallbackRefusal(unittest.TestCase):

@@ -32,6 +32,85 @@ def without_code(text):
     return re.sub(r"(?ms)^ {0,3}(```+|~~~+)[^\n]*\n.*?^ {0,3}\1[ \t]*$", "", text)
 
 
+# Where an inline code span cannot continue: a blank line, a heading, a list item,
+# a table row, a thematic break or a setext underline.
+BLOCK_START = re.compile(r"\s*(?:$|#{1,6}(?:\s|$)|(?:[-*+]|\d{1,9}[.)])\s|\||([-=_*])(?:[ \t]*\1){2,}\s*$)")
+ESCAPE_OR_TICKS = re.compile(r"\\[^\n]|`+")
+ESCAPED_PUNCTUATION = re.compile(r"\\([!-/:-@\[-`{-~])")
+
+
+def blocks(text):
+    """Split `text` where an inline code span has to end, losing no character."""
+    block = []
+    quoted = after_heading = False
+    for line in text.splitlines(keepends=True):
+        quote = re.match(r" {0,3}>", line) is not None
+        content = re.sub(r"^(?: {0,3}> ?)+", "", line)
+        if block and (after_heading or quote and not quoted or BLOCK_START.match(content)):
+            yield "".join(block)
+            block = []
+        block.append(line)
+        quoted = quote
+        after_heading = re.match(r" {0,3}#{1,6}(?:\s|$)", content) is not None
+    yield "".join(block)
+
+
+def without_inline_code(text):
+    """Blank each inline code span, delimiters included, keeping every offset and newline.
+
+    A span closes at the next backtick run of the opener's length in the same
+    block. An unmatched or backslash-escaped backtick is literal.
+    """
+    out = []
+    for block in blocks(text):
+        runs = [(run.start(), run.end()) for run in re.finditer(r"`+", block)]
+        position = 0
+        while opener := ESCAPE_OR_TICKS.search(block, position):
+            start, end = opener.span()
+            closer = None
+            if block[start] == "`":
+                closer = next((stop for begin, stop in runs
+                               if begin >= end and stop - begin == end - start), None)
+            if closer is None:
+                out.append(block[position:end])
+                position = end
+                continue
+            out.append(block[position:start])
+            out.append(re.sub(r"[^\n]", " ", block[start:closer]))
+            position = closer
+        out.append(block[position:])
+    return "".join(out)
+
+
+def inline_destinations(text):
+    """The destination of each `](...)`, with balanced or escaped parentheses kept.
+
+    A destination whose parentheses never balance is not a link in CommonMark. It
+    is still returned as written, so a mistyped link is reported, not skipped.
+    """
+    for opening in re.finditer(r"\]\(\s*", text):
+        start = opening.end()
+        bracketed = re.compile(r"<[^>]+>").match(text, start)
+        if bracketed:
+            yield bracketed[0]
+            continue
+        depth = 0
+        end = start
+        while end < len(text) and not text[end].isspace():
+            if text[end] == "\\" and ESCAPED_PUNCTUATION.match(text, end):
+                end += 2
+                continue
+            if text[end] == "(":
+                depth += 1
+            elif text[end] == ")":
+                if depth == 0:
+                    break
+                depth -= 1
+            end += 1
+        if end > start:
+            yield text[start:end]
+
+
 def anchors(path):
     text = without_code(path.read_text(encoding="utf-8"))
     html = HtmlLinks()
@@ -50,13 +129,17 @@ def anchors(path):
 
 
 def local_links(text):
-    text = without_code(text)
+    """Yield `(link, path, fragment)` for each local link in `text`, code excluded."""
+    text = without_inline_code(without_code(text))
     html = HtmlLinks()
     html.feed(text)
-    inline = re.findall(r"\]\(\s*(<[^>]+>|[^\s)]+)", text)
     references = re.findall(r"^ {0,3}\[[^\]]+\]:\s*(<[^>]+>|\S+)", text, re.M)
-    for link in sorted(set(inline + references + html.links)):
-        target = urlsplit(link.strip("<>"))
+    # A backslash escapes punctuation in a Markdown destination, not in an HTML attribute.
+    links = {(link, ESCAPED_PUNCTUATION.sub(r"\1", link))
+             for link in [*inline_destinations(text), *references]}
+    links.update((link, link) for link in html.links)
+    for link, destination in sorted(links):
+        target = urlsplit(destination.strip("<>"))
         if not target.scheme and not target.netloc:
             yield link, unquote(target.path), unquote(target.fragment)
 
@@ -116,7 +199,7 @@ def check_readme_structure(text, errors):
             (offset for offset, _ in headings if offset > learn_more),
             default=len(body),
         )
-        learn_text = body[learn_more:learn_end]
+        learn_text = without_inline_code(body[learn_more:learn_end])
         if not re.search(r"\]\((?:\./)?docs/INDEX\.md(?:#[^)]*)?\)", learn_text):
             errors.append("README.md Learn more section must link docs/INDEX.md")
 
