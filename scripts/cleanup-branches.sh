@@ -28,6 +28,9 @@
 #
 # A missing worktree with staged, unmerged, locked or unreadable index state
 # is kept, preserving its index and objects, and counted as a failed removal.
+# Its HEAD is unborn only when the branch it names does not exist; a branch
+# whose tip is a missing object, a blob or a tree is unreadable and kept the
+# same way.
 # With --confirm (DESTRUCTIVE): saves each dirty worktree's uncommitted
 # changes (staged and working-tree) as patch files in a reported directory
 # (not deleted) and its ignored files, which may be user data, as a
@@ -1774,6 +1777,20 @@ worktree_links_own_git_dir() {
   [[ "$resolved_git_dir" -ef "$found_wt_git_dir" ]]
 }
 
+# True when git directory $1 has a symbolic HEAD whose target branch ref does
+# not exist: a truly unborn branch, with no commit to lose. A target that exists
+# but names a missing object or a non-commit also fails `HEAD^{commit}`, yet is
+# not unborn, so `show-ref` must report exactly 1 (absent); any other status
+# (such as 128 for a missing object) keeps the checkout as unreadable.
+head_is_unborn() {
+  local git_dir=$1 target rc=0
+  target=$(git --no-optional-locks --git-dir="$git_dir" symbolic-ref -q HEAD \
+    </dev/null 2>/dev/null) || return 1
+  git --no-optional-locks --git-dir="$git_dir" show-ref --verify -q "$target" \
+    </dev/null >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -eq 1 ]]
+}
+
 # Classify a missing checkout's index without reading its absent working tree.
 # Only a readable, unlocked index identical to HEAD is safe to discard; on an
 # unborn branch, identical to the empty tree (there is no commit to compare).
@@ -1810,8 +1827,7 @@ missing_index_is_clean_read() {
   if git --no-optional-locks --git-dir="$git_dir" \
     rev-parse --verify -q "HEAD^{commit}" </dev/null >/dev/null 2>&1; then
     base=HEAD
-  elif git --no-optional-locks --git-dir="$git_dir" \
-    symbolic-ref -q HEAD </dev/null >/dev/null 2>&1; then
+  elif head_is_unborn "$git_dir"; then
     base=$(git --no-optional-locks --git-dir="$git_dir" \
       hash-object -t tree /dev/null </dev/null 2>/dev/null) || return 1
   else
@@ -1857,8 +1873,7 @@ inspect_worktree_git_dir() {
     if ! is_merged_commit "$wt_head"; then
       git_dir_unmerged=1
     fi
-  elif ! git --no-optional-locks --git-dir="$wt_git_dir" \
-    symbolic-ref -q HEAD </dev/null >/dev/null 2>&1; then
+  elif ! head_is_unborn "$wt_git_dir"; then
     git_dir_unreadable=1
   fi
 }
@@ -2278,8 +2293,7 @@ prune_missing_worktree() {
       record_kept_item worktree "$wt_path"
       return 0
     fi
-  elif git --no-optional-locks --git-dir="$wt_git_dir" \
-    symbolic-ref -q HEAD </dev/null >/dev/null 2>&1; then
+  elif head_is_unborn "$wt_git_dir"; then
     wt_base="" # unborn branch: no commit to lose
   else
     keep_missing_worktrees=1

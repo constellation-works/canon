@@ -3571,6 +3571,86 @@ fn missing_unborn_worktree_with_staged_or_intent_entries_is_kept() {
     }
 }
 
+/// Points the loose branch `branch` of `fixture.primary` at `oid` and returns the ref file.
+/// `git update-ref` refuses a missing object or a non-commit as a branch tip, so the file
+/// is written directly.
+fn write_branch_tip(fixture: &RepoFixture, branch: &str, oid: &str) -> PathBuf {
+    let tip = fixture.primary.join(".git/refs/heads").join(branch);
+    fs::write(&tip, format!("{oid}\n")).unwrap();
+    tip
+}
+
+/// Stores `body` as an object of `kind` in `fixture.primary` and returns its id.
+fn write_object(fixture: &RepoFixture, kind: &str, body: &str) -> String {
+    let file = fixture.temp.elsewhere("object-input");
+    fs::write(&file, body).unwrap();
+    let out = git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["hash-object", "-w", "-t", kind, file.to_str().unwrap()],
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn missing_worktree_with_broken_branch_ref_and_empty_index_is_kept() {
+    // HEAD names a branch that exists, so the branch is not unborn: its tip is a missing
+    // object, a blob or a tree. Each fails `HEAD^{commit}`, yet an empty index must not
+    // be compared against the empty tree as if the branch had no commit.
+    for state in ["missing-oid", "blob", "tree"] {
+        let fixture = setup_repo_fixture();
+        let name = format!("wt-broken-{state}");
+        let branch = format!("broken-{state}");
+        let wt = fixture.temp.elsewhere(&name);
+        add_worktree(&fixture, &wt, &branch, "refs/heads/main");
+        git_in(&fixture.temp, &wt, &["rm", "-r", "-q", "--cached", "."]);
+        let gitdir = worktree_git_dir(&fixture.temp, &wt);
+        let registered = wt.canonicalize().unwrap();
+        fs::remove_dir_all(&wt).unwrap();
+        let oid = match state {
+            "missing-oid" => "1111111111111111111111111111111111111111".to_owned(),
+            "blob" => write_object(&fixture, "blob", "not a commit\n"),
+            _ => write_object(&fixture, "tree", ""),
+        };
+        let tip = write_branch_tip(&fixture, &branch, &oid);
+
+        let plan = dry_run_plan(&fixture);
+        let line = listed(&plan, &name);
+        assert!(
+            line.contains("MISSING")
+                && line.contains("UNSAVABLE")
+                && line.contains("UNREADABLE")
+                && !line.contains("PRUNABLE"),
+            "{state}: {line}"
+        );
+        let branch_line = plan
+            .lines()
+            .map(str::trim_start)
+            .find(|line| line.starts_with(&format!("{branch}  [")))
+            .unwrap_or_else(|| panic!("{state}: no branch line for {branch} in:\n{plan}"));
+        assert!(
+            branch_line.contains("IN_KEPT_WORKTREE"),
+            "{state}: {branch_line}"
+        );
+
+        let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{state}: {stderr}");
+        assert!(stderr.contains("unreadable"), "{state}: {stderr}");
+        assert!(
+            !stderr.contains("changed since discovery"),
+            "{state}: {stderr}"
+        );
+        assert!(gitdir.is_dir(), "{state}: {stderr}");
+        assert!(list_worktree_paths(&fixture.temp, &fixture.primary).contains(&registered));
+        assert_eq!(
+            fs::read_to_string(&tip).unwrap(),
+            format!("{oid}\n"),
+            "{state}"
+        );
+    }
+}
+
 #[test]
 fn missing_worktree_with_an_ignored_staged_gitlink_is_kept() {
     for key in ["diff.ignoreSubmodules", "submodule.m.ignore"] {
