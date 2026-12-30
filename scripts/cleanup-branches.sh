@@ -9,7 +9,7 @@
 # (dirty or ignored worktrees whose backup cannot be saved, such as unmerged
 # index entries, an untracked directory or symlink to one, an unreadable file,
 # a patch write failure, a .ignored.tar over CLEANUP_BRANCHES_IGNORED_MAX_BYTES,
-# or no surviving backup location), MISSING worktrees (PRUNABLE or LOCKED), UNMERGED
+# or no surviving backup location), MISSING worktrees (PRUNABLE, UNSAVABLE or LOCKED), UNMERGED
 # worktrees/branches, and orbit/* branches, and changes nothing. A selected
 # worktree that exists with a valid .git link is also marked CONTAINS_DAMAGED
 # when it contains a damaged registered worktree, CONTAINS_PRIMARY when it
@@ -26,6 +26,8 @@
 # whether a worktree that stays holds a selected branch, that branch is also
 # marked IN_KEPT_WORKTREE: --confirm keeps it and counts a failed removal.
 #
+# A missing worktree with staged, unmerged, locked or unreadable index state
+# is kept, preserving its index and objects, and counted as a failed removal.
 # With --confirm (DESTRUCTIVE): saves each dirty worktree's uncommitted
 # changes (staged and working-tree) as patch files in a reported directory
 # (not deleted) and its ignored files, which may be user data, as a
@@ -122,8 +124,9 @@ checkouts, main, agent-main and their checked-out branches.
               CLEANUP_BRANCHES_IGNORED_MAX_BYTES, or no surviving backup
               location), which --confirm keeps. A failed or incomplete path
               inventory keeps the affected worktree (UNREADABLE, or UNSAVABLE
-              during backup checks). A selected worktree that exists
-              with a valid .git link is also marked
+              during backup checks). A missing worktree with staged, unmerged,
+              locked or unreadable index state is marked UNSAVABLE and kept.
+              A selected worktree that exists with a valid .git link is also marked
               CONTAINS_DAMAGED when it contains a damaged registered worktree,
               CONTAINS_PRIMARY when it contains the primary worktree,
               CONTAINS_INVOKING when it contains the invoking checkout,
@@ -1655,6 +1658,23 @@ worktree_links_own_git_dir() {
   [[ "$resolved_git_dir" -ef "$found_wt_git_dir" ]]
 }
 
+# Classify a missing checkout's index without reading its absent working tree.
+# Only a readable, unlocked index identical to HEAD is safe to discard.
+# Intent-to-add entries are made visible to diff; unmerged entries and Git
+# errors are kept just like staged changes.
+missing_index_is_clean() {
+  local git_dir=$1 rc=0 unmerged
+  [[ -f "$git_dir/index" && -r "$git_dir/index" && ! -L "$git_dir/index" ]] || return 1
+  [[ ! -e "$git_dir/index.lock" && ! -L "$git_dir/index.lock" ]] || return 1
+  unmerged=$(GIT_INDEX_FILE="$git_dir/index" git --no-optional-locks --git-dir="$git_dir" \
+    ls-files --unmerged </dev/null 2>/dev/null) || return 1
+  [[ -z "$unmerged" ]] || return 1
+  GIT_INDEX_FILE="$git_dir/index" git --no-optional-locks --git-dir="$git_dir" \
+    diff --cached --quiet --no-ext-diff --ita-visible-in-index HEAD -- \
+    </dev/null 2>/dev/null || rc=$?
+  [[ "$rc" -eq 0 ]]
+}
+
 # Inspects a linked worktree's own admin git directory without running Git in
 # the working tree. Sets git_dir_unreadable, git_dir_submodule and
 # git_dir_unmerged to 0 or 1.
@@ -1664,11 +1684,15 @@ inspect_worktree_git_dir() {
   git_dir_unreadable=0
   git_dir_submodule=0
   git_dir_unmerged=0
+  git_dir_index_kept=0
   if ! find_worktree_git_dir "$wt_path"; then
     git_dir_unreadable=1
     return 0
   fi
   wt_git_dir=$found_wt_git_dir
+  if ! missing_index_is_clean "$wt_git_dir"; then
+    git_dir_index_kept=1
+  fi
   if [[ -e "$wt_git_dir/modules" || -L "$wt_git_dir/modules" ]]; then
     checked_module_gitdirs=()
     held_submodules=()
@@ -2058,6 +2082,13 @@ prune_missing_worktree() {
   fi
   wt_git_dir=$found_wt_git_dir
 
+  if ! missing_index_is_clean "$wt_git_dir"; then
+    keep_missing_worktrees=1
+    record_kept_item worktree "$wt_path" \
+      "missing worktree index has staged or unreadable state; keeping: $wt_path"
+    return 0
+  fi
+
   if [[ -e "$wt_git_dir/modules" || -L "$wt_git_dir/modules" ]]; then
     checked_module_gitdirs=()
     held_submodules=()
@@ -2118,6 +2149,13 @@ prune_missing_worktree() {
     keep_missing_worktrees=1
     record_kept_item worktree "$wt_path" \
       "missing worktree reappeared before pruning; keeping: $wt_path"
+    return 0
+  fi
+
+  if ! missing_index_is_clean "$wt_git_dir"; then
+    keep_missing_worktrees=1
+    record_kept_item worktree "$wt_path" \
+      "missing worktree index changed or is unreadable; keeping: $wt_path"
     return 0
   fi
 
@@ -2310,9 +2348,13 @@ if [[ "$confirm" -eq 0 ]]; then
           marks+=("LOCKED")
         elif [[ "$lock_rc" -eq 2 ]]; then
           git_dir_unreadable=1
-        elif [[ "$git_dir_unreadable" -eq 0 && "$git_dir_submodule" -eq 0 ]]; then
+        elif [[ "$git_dir_unreadable" -eq 0 && "$git_dir_submodule" -eq 0 &&
+          "$git_dir_index_kept" -eq 0 ]]; then
           marks+=("PRUNABLE")
           simulated_removed_paths+=("$wt_path")
+        fi
+        if [[ "$git_dir_index_kept" -eq 1 ]]; then
+          marks+=("UNSAVABLE")
         fi
         if [[ "$git_dir_unreadable" -eq 1 ]]; then
           marks+=("UNREADABLE")
@@ -2537,11 +2579,8 @@ kept_damaged_paths=()
 simulated_removed_paths=()
 remaining_wt_indices=()
 
-# Inspect and prune safe missing worktrees individually before any global
-# `git worktree prune`, which would otherwise delete `.git/worktrees/<name>`
-# entries whose `modules/` hold unpushed commits or whose unmerged tip could
-# not be pinned, or entries for damaged worktrees whose directory still exists
-# without a valid `.git` link.
+# Inspect and prune safe missing worktrees individually, preserving index and
+# module state and pinning unmerged tips before removing a registration.
 for wt_idx in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
   wt_path=${wt_paths[wt_idx]}
   branch=${wt_branches[wt_idx]}
@@ -2556,10 +2595,8 @@ for wt_idx in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
   fi
 done
 
-if [[ "$keep_missing_worktrees" -eq 0 ]]; then
-  echo "Pruning unreachable worktrees..."
-  git worktree prune </dev/null
-fi
+# Do not run global prune: a checkout can disappear after discovery, before
+# its index has been inspected. Each missing registration is handled above.
 
 order_contained_worktrees
 
@@ -2575,7 +2612,7 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
     continue
   fi
 
-  # The selection was made before `git worktree prune`. Recheck the target
+  # The selection was made before removals began. Recheck the target
   # itself: a checkout that became protected or was re-registered is kept.
   if ! changed=$(selection_unchanged "$wt_path" "$branch"); then
     record_kept_item worktree "$wt_path" \
