@@ -2,7 +2,9 @@
 //! handler maps its arguments to the `inbox` app's `Command`, calls
 //! `app::inbox::exec`, and turns the `Outcome` into a payload (STD-02 R2).
 
-use canon_core::app::inbox::{self, Filter, Imported, Listed, Outcome, Resolution, Scribe};
+use canon_core::app::inbox::{
+    self, Filter, Imported, Listed, Outcome, Resolution, Scribe, Unnoted,
+};
 use canon_core::contract::{ItemId, Kind, StateName, WireItem};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::{Args, Subcommand, ValueEnum};
@@ -15,7 +17,7 @@ use super::change::{input, written};
 use crate::error::usage_error;
 use crate::output::{
     InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxLinked, InboxListPayload,
-    InboxSkipped, InboxUnnoted, Output, Payload,
+    InboxSkipped, Output, Payload,
 };
 
 pub(super) const INBOX_EXAMPLES: &str = "\
@@ -416,7 +418,7 @@ fn import_output(imported: Imported) -> Output {
             .map(|filed| InboxImported {
                 entry: filed.entry,
                 item: WireItem::from(&filed.item),
-                unnoted: filed.unnoted.map(InboxUnnoted::from),
+                unnoted: filed.unnoted,
             })
             .collect(),
         already: already
@@ -424,7 +426,7 @@ fn import_output(imported: Imported) -> Output {
             .map(|linked| InboxLinked {
                 entry: linked.entry,
                 id: linked.id.to_string(),
-                unnoted: linked.unnoted.map(InboxUnnoted::from),
+                unnoted: linked.unnoted,
             })
             .collect(),
         skipped: skipped
@@ -456,12 +458,10 @@ fn import_output(imported: Imported) -> Output {
     let mut warnings: Vec<String> = unnoted
         .filter_map(|(entry, issue)| match issue {
             None => None,
-            Some(InboxUnnoted::NotNoted(why)) => Some(format!(
+            Some(Unnoted::NotNoted(why)) => Some(format!(
                 "scribe entry {entry}: pickup not noted or queued, a later import retries it while the entry is active and not yet picked up: {why}"
             )),
-            Some(InboxUnnoted::OutcomeUnknown(why)) => {
-                Some(format!("scribe entry {entry}: {why}"))
-            }
+            Some(Unnoted::OutcomeUnknown(why)) => Some(format!("scribe entry {entry}: {why}")),
         })
         .collect();
     warnings.extend(payload.bad.iter().map(InboxBad::warning));
