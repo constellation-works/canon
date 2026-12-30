@@ -8,6 +8,13 @@ shares the version never stands in for one), and the manifest fields in SHIPPED.
 A missing, unequal or prefix-matching value fails, and its diagnostic names the
 file or package. A file that cannot be read or parsed fails too, so the gate
 prints `ok` only when every field matches (STD-04 R10).
+
+For a version above 0.2.0 the gate also fails while either install doc still
+carries the pre-manifest notice that no published release carries
+`canon-release.txt`: releases through 0.2.0 lack the manifest, so the next
+release is the first to carry it and the notice stops being true there.
+Retire that notice before the bump (RELEASING.md step 6); the npm package
+ships `npm/README.md` immutably.
 """
 
 import json
@@ -28,6 +35,13 @@ SHIPPED = (
     (".claude-plugin/marketplace.json", "marketplace"),
     ("plugin/.orbit-plugin/plugin.yaml", "yaml"),
 )
+
+# The pre-manifest install notice and the docs that carried it. Releases
+# through 0.2.0 lack `canon-release.txt`; above that version the notice is
+# stale and must be retired before release (RELEASING.md step 6).
+MANIFEST_NOTICE = "No published release carries `canon-release.txt` yet"
+NOTICE_FILES = ("docs/reference/install.md", "npm/README.md")
+FIRST_MANIFEST_VERSION = (0, 2, 0)
 
 
 def read(root, rel):
@@ -137,6 +151,32 @@ def lock_problems(text, expected):
     return problems
 
 
+def version_tuple(text):
+    """The leading `MAJOR.MINOR.PATCH` numbers of a version, or None."""
+    match = re.match(r"(\d+)\.(\d+)\.(\d+)", text)
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def notice_problems(root, expected):
+    """Stale pre-manifest notices in the install docs, for versions above 0.2.0."""
+    version = version_tuple(expected)
+    if version is None or version <= FIRST_MANIFEST_VERSION:
+        return []
+    problems = []
+    for rel in NOTICE_FILES:
+        try:
+            text = read(root, rel)
+        except OSError as err:
+            problems.append(f"{rel}: cannot read: {err}")
+            continue
+        if MANIFEST_NOTICE in text:
+            problems.append(
+                f"{rel}: still carries the pre-manifest notice {MANIFEST_NOTICE!r}; "
+                f"remove or rewrite it before release {expected}"
+            )
+    return problems
+
+
 def report(problems, ok_message):
     if problems:
         for problem in problems:
@@ -172,6 +212,7 @@ def main(argv):
             problems.append(f"{rel}: cannot read the version: {err}")
             continue
         problems += check_field(rel, values, expected)
+    problems += notice_problems(root, expected)
     return report(
         problems,
         f"{expected} in Cargo.toml matches {len(CANON_PACKAGES)} canon lockfile packages "
