@@ -1221,16 +1221,17 @@ fn confirm_preserves_intent_to_add_files_without_duplicating_them_in_staged_patc
 
 #[test]
 fn confirm_omits_absent_intent_to_add_deletions_and_agrees_with_dry_run() {
+    const ABSENT_ITA: &str = "absent\x01ita.txt";
     let fixture = setup_repo_fixture();
     let wt_only = &fixture.wt_dirty;
 
     // Worktree 1: only change is an intent-to-add entry whose file was removed from disk.
     git_in(&fixture.temp, wt_only, &["reset", "--hard", "-q", "HEAD"]);
     fs::remove_file(wt_only.join("untracked.txt")).unwrap();
-    fs::write(wt_only.join("absent.txt"), "discarded\n").unwrap();
-    git_in(&fixture.temp, wt_only, &["add", "-N", "absent.txt"]);
+    fs::write(wt_only.join(ABSENT_ITA), "discarded\n").unwrap();
+    git_in(&fixture.temp, wt_only, &["add", "-N", ABSENT_ITA]);
     make_stat_stale(&fixture.temp, wt_only);
-    fs::remove_file(wt_only.join("absent.txt")).unwrap();
+    fs::remove_file(wt_only.join(ABSENT_ITA)).unwrap();
 
     // Worktree 2: absent intent-to-add file beside a staged edit, an unstaged edit,
     // an untracked file, an existing intent-to-add file, a real tracked deletion,
@@ -2284,7 +2285,10 @@ fn listed<'plan>(plan: &'plan str, name: &str) -> &'plan str {
 fn ignored_files_are_marked_saved_and_recoverable_but_build_output_is_not() {
     const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n";
     let fixture = setup_repo_fixture();
-    ignore(&fixture, "*.local\n-odd\ntarget/\nbuilt/\n");
+    ignore(
+        &fixture,
+        "*.local\n-odd\nignored\npart\nignored\x01part\ntarget/\nbuilt/\n",
+    );
     let clean = &fixture.wt_merged;
     let clean_path = clean.canonicalize().unwrap();
     write_below(clean, "target/CACHEDIR.TAG", TAG);
@@ -2297,6 +2301,9 @@ fn ignored_files_are_marked_saved_and_recoverable_but_build_output_is_not() {
         (".env.local", "secret\n"),
         ("notes/deep file\nname.local", "nested\n"),
         ("-odd", "a name like an option\n"),
+        ("ignored", "prefix file\n"),
+        ("part", "suffix file\n"),
+        ("ignored\x01part", "distinct contents\u{0000}after NUL\n"),
         ("sub/target/data", "no tag\n"),
         ("built/CACHEDIR.TAG", "Signature: another\n"),
     ];
@@ -2396,13 +2403,18 @@ fn submodule_source(fixture: &RepoFixture, name: &str) -> PathBuf {
 /// Commits `source` as the submodule `m` of the checkout at `dir`, with its own
 /// submodules populated, and returns its directory. Git ignores `*.local` there.
 fn add_submodule(fixture: &RepoFixture, dir: &Path, source: &Path) -> PathBuf {
+    add_submodule_at(fixture, dir, source, "m")
+}
+
+/// Like `add_submodule`, using the supplied path and module name.
+fn add_submodule_at(fixture: &RepoFixture, dir: &Path, source: &Path, name: &str) -> PathBuf {
     const FILE_OK: &str = "protocol.file.allow=always";
     let temp = &fixture.temp;
     let source = source.to_str().unwrap();
     git_in(
         temp,
         dir,
-        &["-c", FILE_OK, "submodule", "add", "-q", source, "m"],
+        &["-c", FILE_OK, "submodule", "add", "-q", source, name],
     );
     git_in(
         temp,
@@ -2418,7 +2430,7 @@ fn add_submodule(fixture: &RepoFixture, dir: &Path, source: &Path) -> PathBuf {
         ],
     );
     git_in(temp, dir, &["commit", "-q", "-m", "add submodule"]);
-    let module = dir.join("m");
+    let module = dir.join(name);
     let nested = module.join("m");
     for repo in [&module, &nested] {
         if repo.join(".git").exists() {
@@ -3832,17 +3844,19 @@ fn confirm_keeps_a_worktree_containing_an_agent_main_checkout() {
 
 #[test]
 fn confirm_keeps_worktrees_with_skip_worktree_or_assume_unchanged_edits() {
+    const SKIP: &str = "skip\x01part";
     let fixture = setup_repo_fixture();
     let wt_skip = &fixture.wt_merged;
     let wt_assume = &fixture.wt_detached;
 
     // 1. Tracked file marked skip-worktree and edited.
+    commit_file(&fixture.temp, wt_skip, SKIP, "base\n", "add skip file");
     git_in(
         &fixture.temp,
         wt_skip,
-        &["update-index", "--skip-worktree", "README.md"],
+        &["update-index", "--skip-worktree", SKIP],
     );
-    fs::write(wt_skip.join("README.md"), "hidden skip-worktree edit\n").unwrap();
+    fs::write(wt_skip.join(SKIP), "hidden skip-worktree edit\n").unwrap();
     assert!(
         git_in(&fixture.temp, wt_skip, &["status", "--porcelain"])
             .stdout
@@ -3943,7 +3957,7 @@ fn confirm_keeps_worktrees_with_skip_worktree_or_assume_unchanged_edits() {
         );
     }
     assert_eq!(
-        fs::read_to_string(wt_skip.join("README.md")).unwrap(),
+        fs::read_to_string(wt_skip.join(SKIP)).unwrap(),
         "hidden skip-worktree edit\n"
     );
     assert_eq!(
@@ -4161,8 +4175,11 @@ fn confirm_checks_hidden_mode_symlink_and_filtered_content() {
 
 #[test]
 fn confirm_keeps_worktree_with_hidden_edit_in_populated_submodule() {
+    const MODULE: &str = "mod\x01ule";
+    const SKIP: &str = "skip\x01part";
     let fixture = setup_repo_fixture();
     let source = submodule_source(&fixture, "sub-source");
+    commit_file(&fixture.temp, &source, SKIP, "base\n", "add skip file");
     let (wt_skip, wt_assume, wt_clean) =
         (&fixture.wt_merged, &fixture.wt_detached, &fixture.wt_dirty);
 
@@ -4170,13 +4187,13 @@ fn confirm_keeps_worktree_with_hidden_edit_in_populated_submodule() {
     git_in(&fixture.temp, wt_clean, &["reset", "--hard", "-q", "HEAD"]);
     fs::remove_file(wt_clean.join("untracked.txt")).unwrap();
 
-    let mod_skip = add_submodule(&fixture, wt_skip, &source);
+    let mod_skip = add_submodule_at(&fixture, wt_skip, &source, MODULE);
     git_in(
         &fixture.temp,
         &mod_skip,
-        &["update-index", "--skip-worktree", "f"],
+        &["update-index", "--skip-worktree", SKIP],
     );
-    fs::write(mod_skip.join("f"), "hidden sub skip edit\n").unwrap();
+    fs::write(mod_skip.join(SKIP), "hidden sub skip edit\n").unwrap();
     assert!(
         git_in(&fixture.temp, &mod_skip, &["status", "--porcelain"])
             .stdout
@@ -4205,8 +4222,12 @@ fn confirm_keeps_worktree_with_hidden_edit_in_populated_submodule() {
 
     assert_submodule_work_is_kept(
         &fixture,
-        &[(wt_skip, "m/f"), (wt_assume, "m/f")],
+        &[(wt_skip, &format!("{MODULE}/{SKIP}")), (wt_assume, "m/f")],
         &[wt_clean],
+    );
+    assert_eq!(
+        fs::read_to_string(mod_skip.join(SKIP)).unwrap(),
+        "hidden sub skip edit\n"
     );
 }
 
@@ -5991,10 +6012,14 @@ fn files_beside_a_removable_inner_worktree_in_a_submodule_keep_the_outer_one() {
     write_below(&untracked, "m/extra.txt", "keep me\n");
     let ignored = add_outer(&fixture, "ignored", true);
     let ignored_in = add_inner(&fixture, "ignored", ignored.join("m/ign/in"));
-    write_below(&ignored, "m/ign/secret.local", "keep ignored\n");
+    write_below(
+        &ignored,
+        "m/ign/in\x01ign/in/secret.local",
+        "keep ignored\n",
+    );
     let stray = add_outer(&fixture, "stray", false);
     let stray_in = add_inner(&fixture, "stray", stray.join("m/in"));
-    write_below(&stray, "m/stray.txt", "stray\n");
+    write_below(&stray, "m/in\x01stray.txt", "stray\n");
 
     let plan = assert_plan_holds(
         &fixture,
@@ -6461,6 +6486,16 @@ fn confirm_keeps_readable_update_refs_and_later_holders_despite_unreadable_head_
         &fixture.primary,
         &["worktree", "lock", late.to_str().unwrap()],
     );
+    // Use a literal control byte in the admin directory, regardless of how
+    // Git derives directory names from the checkout path.
+    let late_git_dir = worktree_git_dir(&fixture.temp, &late);
+    let renamed_git_dir = late_git_dir.with_file_name("wt-02-late\x01bisect");
+    fs::rename(late_git_dir, &renamed_git_dir).unwrap();
+    fs::write(
+        late.join(".git"),
+        format!("gitdir: {}\n", renamed_git_dir.display()),
+    )
+    .unwrap();
 
     let head_name = worktree_git_dir(&fixture.temp, &early).join("rebase-merge/head-name");
     let _guard = ModeGuard(vec![head_name.clone()]);
@@ -6741,7 +6776,7 @@ fn confirm_keeps_worktrees_when_registration_listing_lacks_final_record_terminat
             "#!/bin/sh\n\
 if [ \"$1\" = worktree ] && [ \"$2\" = prune ]; then\n\
   : > '{marker}'\n\
-elif [ -e '{marker}' ] && [ \"$1\" = worktree ] && [ \"$2\" = list ]; then\n\
+elif {{ [ \"$TEST_TRUNCATE_INITIAL\" = 1 ] || [ -e '{marker}' ]; }} && [ \"$1\" = worktree ] && [ \"$2\" = list ]; then\n\
   cat '{listing}'\n\
   exit 0\n\
 fi\n\
@@ -6755,20 +6790,36 @@ exec '{real}' \"$@\"\n",
     path.push(":");
     path.push(&inherited);
 
-    let out = fixture
-        .temp
-        .command(&fixture.script)
-        .arg("--confirm")
-        .current_dir(&fixture.wt_invoking)
-        .env("TMPDIR", &fixture.tmpdir)
-        .env("PATH", &path)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_NAME", "test")
-        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
-        .env("GIT_COMMITTER_NAME", "test")
-        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
-        .output_with_deadline()
-        .unwrap();
+    let run = |truncate_initial| {
+        fixture
+            .temp
+            .command(&fixture.script)
+            .arg("--confirm")
+            .current_dir(&fixture.wt_invoking)
+            .env("TMPDIR", &fixture.tmpdir)
+            .env("PATH", &path)
+            .env(
+                "TEST_TRUNCATE_INITIAL",
+                if truncate_initial { "1" } else { "0" },
+            )
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output_with_deadline()
+            .unwrap()
+    };
+    let initial = run(true);
+    let initial_stderr = String::from_utf8_lossy(&initial.stderr);
+    assert_eq!(initial.status.code(), Some(1), "{initial_stderr}");
+    assert!(
+        initial_stderr.contains("worktree inventory is empty or incomplete"),
+        "{initial_stderr}"
+    );
+    assert!(initial.stdout.is_empty(), "{initial:?}");
+
+    let out = run(false);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(
@@ -6778,4 +6829,89 @@ exec '{real}' \"$@\"\n",
     assert!(fixture.wt_merged.exists());
     assert!(fixture.wt_detached.exists());
     assert!(fixture.wt_dirty.exists());
+}
+
+#[test]
+fn incomplete_or_failed_path_inventories_keep_worktrees() {
+    let fixture = setup_repo_fixture();
+    ignore(&fixture, "*.local\n");
+    let ignored = fixture.wt_merged.join("secret\x01part.local");
+    fs::write(&ignored, "ignored user data\n").unwrap();
+    let inherited = fixture
+        .temp
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap_or_default();
+    let shim_dir = fixture.temp.elsewhere("inventory-shim");
+    fs::create_dir_all(&shim_dir).unwrap();
+    support::write_executable(
+        &shim_dir.join("git"),
+        r#"#!/bin/sh
+if [ "$1" = --no-optional-locks ] && [ "$2" = -C ]; then
+  case "${3##*/}:$4:$5:$6" in
+    wt-merged:ls-files:--others:--ignored)
+      if [ "${10}" = . ]; then
+        # Exit zero with a path missing its NUL terminator.
+        printf 'secret\001part.local'
+        exit 0
+      fi
+      ;;
+    wt-detached:status:--porcelain:*)
+      # A complete-looking record from a failed producer is still unsafe.
+      printf '?? partial\000'
+      exit 128
+      ;;
+    wt-dirty:ls-files:--others:--exclude-standard)
+      printf 'untracked.txt'
+      exit 0
+      ;;
+  esac
+fi
+PATH="$TEST_REAL_PATH" exec git "$@"
+"#,
+    );
+    let path =
+        std::env::join_paths(std::iter::once(shim_dir).chain(std::env::split_paths(&inherited)))
+            .unwrap();
+    let run = |args: &[&str]| {
+        fixture
+            .temp
+            .command(&fixture.script)
+            .args(args)
+            .current_dir(&fixture.wt_invoking)
+            .env("TMPDIR", &fixture.tmpdir)
+            .env("PATH", &path)
+            .env("TEST_REAL_PATH", &inherited)
+            .output_with_deadline()
+            .unwrap()
+    };
+
+    let dry = run(&[]);
+    assert_eq!(dry.status.code(), Some(0), "{dry:?}");
+    let plan = String::from_utf8_lossy(&dry.stdout);
+    for name in ["wt-merged", "wt-detached"] {
+        let line = listed(&plan, name);
+        assert!(line.contains("UNREADABLE"), "{line}");
+    }
+    let dirty = listed(&plan, "wt-dirty");
+    assert!(dirty.contains("DIRTY, UNSAVABLE"), "{dirty}");
+
+    let confirmed = run(&["--confirm"]);
+    let stderr = String::from_utf8_lossy(&confirmed.stderr);
+    assert_eq!(confirmed.status.code(), Some(1), "{stderr}");
+    for reason in [
+        "failed to list ignored files",
+        "failed to read worktree status",
+        "failed to save uncommitted changes",
+    ] {
+        assert!(stderr.contains(reason), "{stderr}");
+    }
+    assert_eq!(fs::read_to_string(ignored).unwrap(), "ignored user data\n");
+    assert!(fixture.wt_detached.join("detach.txt").is_file());
+    assert_eq!(
+        fs::read_to_string(fixture.wt_dirty.join("untracked.txt")).unwrap(),
+        "brand new file\n"
+    );
 }
