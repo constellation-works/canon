@@ -362,9 +362,14 @@ pub(crate) fn check_cannot_run(path: &str, why: &str) -> Error {
 }
 
 /// A command line that is not usable as typed, as the workspace's error
-/// type, which `Sink::report` exits 2 for: clap's sentence without its
-/// `error: ` prefix, or a check of the surface's own that clap cannot
-/// express (`GlobalArgs::check`). A command handler raises one the same
+/// type, which `Sink::report` exits 2 for. The message is clap's sentence
+/// without its `error: ` prefix, a check of the surface's own that clap
+/// cannot express (`GlobalArgs::check`), or, for a help-only parse
+/// failure, the sentence `help_only_usage_message` synthesizes from
+/// clap's help (`'canon inbox' requires a subcommand; run 'canon inbox
+/// --help' for available commands`). That synthesized message carries
+/// its own remedy: `usage_error` has no entry in `hint`, so JSON mode
+/// reports it with `hint: null`. A command handler raises one the same
 /// way.
 pub(crate) fn usage_error(message: &str) -> Error {
     SurfaceError::Usage(message.to_owned()).into()
