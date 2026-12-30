@@ -99,9 +99,11 @@ canon check --by-rule --standard STD-01 --json
 
 `canon check --by-rule` counts the findings a repository has, per rule. It runs the
 repository's generated `check.sh`, and so each portable script selected for
-it, exactly as [`canon check`](#running-a-check) runs it (the same refusals, the same
-stamps of the vendor generation, and the same process group, 600-second
-deadline, 1 MiB output cap and allow-listed environment), and reads the
+it, through the same launcher [`canon check`](#running-a-check) uses (the same
+launch refusals, the same vendor-generation stamp, and the same process group,
+600-second deadline, 1 MiB output cap and allow-listed environment), then
+applies the report's own declaration and baseline stamp comparisons described
+below, and reads the
 finding lines the scripts print, `STD-nn §Rn <path>[:<line>]: <what>`. Lines
 that are not of that form, such as `check.sh`'s own notices, are not
 findings. It does not run a script on its own: the integrity stage runs
@@ -146,12 +148,12 @@ ids) returns that same JSON.
 Findings never fail it: it exits 0 whatever the scripts found, a finding
 over the baseline included.
 
-The report stamps the vendor generation (`canon.toml`, the vendored
-directory and the instruction file) before it reads the rule list, the
-`--standard` selection and `canon.baseline`, and stamps `canon.baseline`
-and reads it before the scripts run, then compares both stamps after they
-finish, without taking the repository lock while the tree is read or the
-scripts run. The stamps hold each file's kind, size and modification time
+The report stamps `canon.toml` before it reads the declaration, stamps the
+vendor generation (`canon.toml`, the vendored directory and the instruction
+file) before it reads the rule list and the `--standard` selection, and stamps
+`canon.baseline` and reads it before the scripts run, then compares the stamps
+after the scan returns, without taking the repository lock while the tree is
+read or the scripts run. The stamps hold each file's kind, size and modification time
 and, on Unix, its device, inode and change time. The comparison is
 therefore of file metadata, not of bytes, and a rewrite that keeps the
 same bytes can also be refused. A complete generation switch between the
@@ -162,10 +164,15 @@ zero row for the earlier rule and omitting the later one. `BASELINE` is
 the total of the file as read before the scripts ran; a file stamped
 absent counts as 0.
 
-It refuses with `concurrent_edit` (exit 1, no payload) when the comparison
-finds `canon.baseline` created, changed or removed since its stamp, but only
-once the scripts ran to a count: a refusal of the run itself, described next,
-comes first, whenever the file changed. `check.sh` tests the baseline's kind
+It refuses with `concurrent_edit` (exit 1, no payload) when the declaration
+comparison finds `canon.toml` created, changed or removed since its initial
+stamp. That comparison runs after the scan returns but before the scan's own
+refusal is propagated, so a declaration change wins even when the scan did not
+run to a count. It refuses with `concurrent_edit` (exit 1, no payload) when the
+baseline comparison finds `canon.baseline` created, changed or removed since
+its stamp, but only once the scripts ran to a count: a refusal of the run
+itself, including the vendor-generation comparison inside the scan and
+described next, comes before the baseline comparison, whenever the file changed. `check.sh` tests the baseline's kind
 before the scripts run and parses it at its comparison after them. A
 baseline that is not a regular file at that test, or that is missing at the
 parse (when the start test found one) or malformed there — including a
@@ -346,7 +353,7 @@ With `--json`, `check` returns one object:
 | 1 | Lint code | no | Declaration rejected by `canon lint` (including an unsupported `[adopt] format`) |
 | 1 | `format_unsupported` | no | `canon.lock` uses a format this tool does not read (a missing lock is not this) |
 | 1 | `checks_stale` | no | Format 2 `check.sh` was generated for another effective profile or decline list |
-| 1 | `concurrent_edit` | no | Writer holds repository lock, pins changed before launch, stamped files changed while `check.sh` ran or the record was read, or, with `--by-rule`, `canon.baseline` differs from its stamp when the scripts finish and the scan ran to a count (not seen if absent at both points; a baseline the checker cannot read or parse, including one made unreadable during the run, is `check_cannot_run` first) |
+| 1 | `concurrent_edit` | no | Writer holds repository lock, pins changed before launch, stamped files changed while `check.sh` ran or the record was read, or, with `--by-rule`, `canon.toml` differs from its initial declaration stamp when the scan returns (compared before the scan's refusal is propagated, even when the scan did not run to a count), or `canon.baseline` differs from its stamp when the scripts finish and the scan ran to a count (not seen if absent at both points; a baseline the checker cannot read or parse, including one made unreadable during the run, is `check_cannot_run` first) |
 | 1 | `canon_not_fetched` or canon read code | no | Explicit `--to` or `--canon` could not be read |
 | 1 | `baseline_raised` | no | With `--base`, a `canon.baseline` entry new or higher than at the base while its standard's pinned tree is unchanged |
 | 1 | `base_unreadable` | no | With `--base`, the base commit's `canon.toml` or `canon.lock` does not parse |
