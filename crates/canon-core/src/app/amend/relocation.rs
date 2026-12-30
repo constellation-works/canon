@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use super::change::{COMMON, Change, Op};
 use super::draft::{Book, Draft};
-use super::edit::{invalid, next_rule_number, refused};
+use super::edit::{invalid, next_rule_number, refused, stamp_changed};
 use super::text::{self, check, standard, why};
 use super::{Amended, Error};
 use crate::composition::Ctx;
@@ -357,11 +357,7 @@ pub(super) fn place(
     let fact = entry(&mut facts, &book, number)?;
     fact.cluster.clone_from(&cluster);
     if moved {
-        let added_now =
-            matches!(&fact.added, Stamp::Known(added) if added.version == stamp.version);
-        if !added_now {
-            fact.changed = Some(stamp);
-        }
+        stamp_changed(&fact.added, &mut fact.changed, stamp);
     }
     let reach = facts.reach.entry(number).or_default();
     reach.subgroup.clone_from(&to);
@@ -566,11 +562,7 @@ pub(super) fn split(
     }
     draft.put_lines(&file, &lines);
     let original = entry(&mut facts, &book, number)?;
-    let added_now =
-        matches!(&original.added, Stamp::Known(added) if added.version == stamp.version);
-    if !added_now {
-        original.changed = Some(stamp.clone());
-    }
+    stamp_changed(&original.added, &mut original.changed, stamp.clone());
     let original = original.clone();
     let cluster = off.cluster.clone().or(found.cluster);
     let refs = off.refs.clone().unwrap_or_default();
