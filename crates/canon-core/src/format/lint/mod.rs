@@ -33,7 +33,7 @@ const REQUIRED_FIELDS: [&str; 8] = [
 ];
 
 /// The code of a key Canon accepts for one more release and does not use.
-pub(crate) const KEY_RETIRED: &str = "key_retired";
+pub const KEY_RETIRED: &str = "key_retired";
 
 /// Whether a problem fails the lint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

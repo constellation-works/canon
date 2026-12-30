@@ -5,6 +5,7 @@
 
 use canon_core::app::inbox::{Unresolved, timestamp};
 use canon_core::app::status::{self, Adopter, Outcome, Reading};
+use canon_core::format::lint::KEY_RETIRED;
 use canon_core::format::vendor::integrity::State;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
@@ -94,6 +95,12 @@ fn output(outcome: Outcome) -> Output {
             inbox,
         } => {
             let dir = dir.display().to_string();
+            let retired: Vec<String> = report
+                .problems
+                .iter()
+                .filter(|problem| problem.code == KEY_RETIRED)
+                .map(|problem| problem.message.clone())
+                .collect();
             let linted = LintPayload::new(dir.clone(), Some(commit.clone()), &report);
             let lint = StatusLint {
                 ok: linted.ok,
@@ -163,6 +170,7 @@ fn output(outcome: Outcome) -> Output {
                 inbox: status_inbox(inbox),
             };
             let mut output = Output::new(Payload::Status(payload));
+            output.warnings.extend(retired);
             output.warnings.extend(decisions);
             output.warnings.extend(shadowed);
             output.warnings.extend(unsupported);
