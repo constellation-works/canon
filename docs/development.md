@@ -4,7 +4,7 @@ summary: "The code and test rules a change to canon follows beyond the adopted s
 reader: "A contributor or coding agent changing Rust code or tests under crates/"
 question: "Which architecture, lint, surface, store, and test rules must a change under crates/ follow?"
 created_date: 2026-11-29
-updated_date: 2026-12-29
+updated_date: 2026-12-30
 ---
 
 # Development rules
@@ -116,7 +116,7 @@ Read each variable only through its declaration; no other source file spells its
 
 - **Typed translation:** Each unit keeps a typed `thiserror` enum and translates it into `cw_base::Error` in one `From` impl beside the enum, stating its `Kind` and stable code (STD-02 R10 to R12).
 - **No call-site conversion:** `exec` returns that one error type; nothing converts an error at a call site.
-- **Rendering and remedies:** Errors reach stderr and the exit code through `cw_cli::Sink::report` (STD-01 R19, R20), which returns the `Exit` for the error's `Kind`. The one exception is the text-mode missing-subcommand case in `crates/canon/src/output/common/error.rs#finish_parse_error`: clap's multiline help goes through `Sink::notice_lines` to stderr (stdout stays empty) and the caller returns `Exit::of(Kind::Usage)` directly — exit 2 — without `Sink::report`; in JSON mode that same missing-subcommand error goes through `Sink::report` as a usage error. The surface supplies the remedy (`error.rs`, `hint`) and maps no kind to a numeric code.
+- **Rendering and remedies:** Errors reach stderr and the exit code through `cw_cli::Sink::report` (STD-01 R19, R20), which returns the `Exit` for the error's `Kind`. `finish_parse_error` in `crates/canon/src/output/common/error.rs#finish_parse_error` branches on whether the first line of clap's rendering starts with `error: `, and only the help-rendered missing-subcommand form is an exception in text mode: with no subcommand and no explicit user value (`canon`, table-mode `canon inbox`) clap renders multiline help with no leading `error: `, which goes through `Sink::notice_lines` to stderr (stdout stays empty) while the caller returns `Exit::of(Kind::Usage)` directly — exit 2 — without `Sink::report`. A missing subcommand with an explicit global flag value (`canon --root .`, `canon inbox --format table`) is ordinary: it begins stderr with `error:`, goes through `Sink::report` as a `usage_error`, and clap's remaining subcommands, usage and tip lines follow through `Sink::notice_lines` — still exit 2 with empty stdout. In JSON mode no help text is printed: the help-rendered form (`CANON_FORMAT=json canon`) is one structured `usage_error` object on stderr with help's first line as `error` and `hint: null`, and the explicit-flag form is one `Sink::report` `usage_error` object with the subcommands line joined to `error` and the usage and tip lines as `hint`. The surface supplies the remedy (`error.rs`, `hint`) and maps no kind to a numeric code.
 
 ### Contracts and schema migrations
 
