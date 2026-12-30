@@ -5,7 +5,6 @@
 //! the script's exit as the command's (STD-02 R2).
 
 use canon_core::app::check::{self, ByRule, Outcome, ScriptFailure};
-use canon_core::format::lint::Severity;
 use canon_core::format::vendor::distance::Distance;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
@@ -16,7 +15,7 @@ use std::path::PathBuf;
 use crate::error;
 use crate::output::{
     CheckBase, CheckByRulePayload, CheckCanon, CheckDeclaration, CheckFinding, CheckPayload,
-    CheckRaised, CheckRule, CheckStandard, Failure, Output, Payload,
+    CheckRaised, CheckRule, CheckStandard, Failure, Output, Payload, severity_label,
 };
 
 pub(super) const CHECK_EXAMPLES: &str = "\
@@ -305,11 +304,7 @@ fn output(outcome: Outcome) -> Output {
                 declaration: declaration
                     .into_iter()
                     .map(|problem| CheckDeclaration {
-                        severity: match problem.severity {
-                            Severity::Error => "error",
-                            Severity::Warning => "warning",
-                            Severity::Note => "note",
-                        },
+                        severity: severity_label(problem.severity),
                         code: problem.code,
                         message: problem.message,
                     })

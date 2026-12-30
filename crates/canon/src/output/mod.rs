@@ -44,7 +44,7 @@ pub(crate) use inbox::{
     InboxSkipped,
 };
 pub(crate) use init::InitPayload;
-pub(crate) use lint::LintPayload;
+pub(crate) use lint::{LintPayload, severity_label};
 pub(crate) use resolve::{
     ResolveBound, ResolveCitation, ResolveCluster, ResolveError, ResolveHeading, ResolveIndex,
     ResolvePayload, ResolveReason, ResolveRule, ResolveStandard,
