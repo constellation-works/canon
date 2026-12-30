@@ -73,17 +73,14 @@ sign_checksums() {
         "$fixture/assets/canon-checksums.txt"
 }
 
+# `canon <semver>`, then the build's commit in parentheses when it has one.
+version=${2:-"v$("$binary" --version | cut -d ' ' -f 2)"}
+
 write_checksums() {
-    : > "$fixture/assets/canon-checksums.txt"
-    for name in "$asset" "$gnu_asset"; do
-        printf '%s  %s\n' "$(sed 's/ .*//' "$fixture/assets/$name.sha256")" "$name"
-    done | sort -u >> "$fixture/assets/canon-checksums.txt"
+    sh scripts/fixture-release.sh "$fixture/assets" "$version"
 }
 write_checksums
 sign_checksums "$fixture/key.pem"
-
-# `canon <semver>`, then the build's commit in parentheses when it has one.
-version=${2:-"v$("$binary" --version | cut -d ' ' -f 2)"}
 
 cat > "$fixture/bin/curl" <<'FETCH'
 #!/bin/sh
@@ -95,6 +92,7 @@ printf '%s\n' "$url" >> "$FIXTURE_LOG"
 release_base=https://github.com/constellation-works/canon/releases/download/$EXPECTED_TAG
 case "$url" in
     "$release_base/$EXPECTED_ASSET" | \
+    "$release_base/canon-release.txt" | \
     "$release_base/canon-checksums.txt" | \
     "$release_base/canon-checksums.txt.sig")
         cp "$FIXTURE_ASSETS/${url##*/}" "$output"
@@ -235,7 +233,9 @@ done
 # Keep only the commands needed to get as far as the fake download, with no
 # ldd on PATH, so the old fallback would try the GNU checksum URL.
 mkdir "$fixture/no-ldd-bin"
-for command in grep sha256sum mktemp rm cp cat mkdir install mv; do
+checksum_tool=sha256sum
+command -v sha256sum >/dev/null 2>&1 || checksum_tool=shasum
+for command in grep "$checksum_tool" mktemp rm cp cat mkdir install mv; do
     ln -s "$(command -v "$command")" "$fixture/no-ldd-bin/$command"
 done
 ln -s "$fixture/bin/uname" "$fixture/no-ldd-bin/uname"
@@ -253,6 +253,17 @@ grep -F 'could not confirm glibc from ldd' "$fixture/error" > /dev/null ||
     fail "no actionable error when ldd is absent"
 [ ! -s "$FIXTURE_LOG" ] || fail "installer downloaded without an ldd report"
 cmp "$binary" "$installed"
+
+# On macOS the same minimal PATH reaches the verification tool checks without ldd.
+for tool in awk cmp; do
+    if PATH="$fixture/no-ldd-bin" FAKE_UNAME_S=Darwin FAKE_UNAME_M="$test_arch" \
+        /bin/sh install.sh "$version" > "$fixture/error" 2>&1; then
+        fail "installer accepted missing $tool"
+    fi
+    grep -F "$tool is required" "$fixture/error" >/dev/null || fail "no missing $tool error"
+    [ ! -s "$FIXTURE_LOG" ] || fail "installer downloaded without $tool"
+    ln -s "$(command -v "$tool")" "$fixture/no-ldd-bin/$tool"
+done
 
 # An installed but unusable ldd report is also insufficient evidence for GNU.
 : > "$FIXTURE_LOG"
@@ -316,9 +327,8 @@ grep -F 'SHA-256 mismatch' "$fixture/error" > /dev/null || fail "no checksum err
 cmp "$binary" "$installed"
 cp "$fixture/good-binary" "$fixture/assets/$EXPECTED_ASSET"
 
-# A checksum list whose signature does not verify is refused before the binary
-# is downloaded, and nothing is installed over the previous binary. Each case
-# starts from a good, signed list.
+# Refuse invalid signatures or identities before downloading the binary.
+# Each case starts from a good, signed list.
 install_refused() {
     # install_refused CASE MESSAGE: the installer exits 1 with MESSAGE, never
     # fetches the binary and leaves the installed one alone.
@@ -376,6 +386,53 @@ cp "$fixture/twice" "$fixture/assets/canon-checksums.txt"
 sign_checksums "$fixture/key.pem"
 install_refused "a signed list naming the asset twice" "must list $EXPECTED_ASSET exactly once"
 restore_signed
+
+manifest=$fixture/assets/canon-release.txt
+list=$fixture/assets/canon-checksums.txt
+mv "$manifest" "$fixture/absent"
+hint="Releases through v0.2.0 lack canon-release.txt. For an older release, build from a trusted"
+install_refused "missing manifest" "$hint"
+mv "$fixture/absent" "$manifest"
+echo altered >> "$manifest"
+install_refused "altered manifest" "SHA-256 mismatch for canon-release.txt"
+restore_signed
+grep -v '  canon-release\.txt$' "$list" > "$fixture/legacy"
+cp "$fixture/legacy" "$list"
+sign_checksums "$fixture/key.pem"
+install_refused "legacy list" "$hint"
+restore_signed
+
+grep '  canon-release\.txt$' "$list" > "$fixture/duplicate"
+cat "$fixture/duplicate" >> "$list"
+sign_checksums "$fixture/key.pem"
+install_refused "duplicate manifest digest" "must list canon-release.txt exactly once"
+restore_signed
+sed 's/  install.sh$/  install.sh extra/' "$list" > "$fixture/extra"
+cp "$fixture/extra" "$list"
+sign_checksums "$fixture/key.pem"
+install_refused "extra field in signed list" "release identity"
+restore_signed
+
+# Sign the changed identity itself, so a valid signature and manifest digest
+# are insufficient to install the wrong release or a partial asset set.
+awk '{ printf "%s\r\n", $0 }' "$list" > "$fixture/crlf"
+cp "$fixture/crlf" "$list"
+sign_checksums "$fixture/key.pem"
+install_refused "CRLF signed list" "must list $EXPECTED_ASSET exactly once"
+restore_signed
+case "$test_arch" in aarch64) sibling=x86_64 ;; *) sibling=aarch64 ;; esac
+for edit in "s/ $test_arch-unknown-linux-gnu / $sibling-unknown-linux-gnu /" \
+    '1s/ canon / other /' '1s/ v/ v99/' "s/ $test_arch-unknown-linux-gnu / other /" \
+    '1d' '2d' '2p' '2s/ [0-9a-f]*$/ bad/' '2s/^canon-/other-/'; do
+    sed "$edit" "$manifest" > "$fixture/change"
+    cp "$fixture/change" "$manifest"
+    digest=$(openssl dgst -sha256 -r "$manifest" | cut -d ' ' -f 1)
+    sed "s/^.*  canon-release\.txt\$/$digest  canon-release.txt/" "$list" > "$fixture/change"
+    cp "$fixture/change" "$list"
+    sign_checksums "$fixture/key.pem"
+    install_refused "signed identity changed by $edit" "release identity"
+    restore_signed
+done
 
 # Without the override, the installer trusts only its embedded canon release
 # key: a list signed by any other key, this fixture's included, is refused.

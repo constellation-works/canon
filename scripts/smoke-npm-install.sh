@@ -141,8 +141,8 @@ make_offline_release() {
   mkdir -p "$ASSETS"
   cp "$binary" "$ASSETS/$ASSET"
   digest_of "$ASSETS/$ASSET" >"$ASSETS/$ASSET.sha256"
-  printf '%s  %s\n' "$(cat "$ASSETS/$ASSET.sha256")" "$ASSET" >"$ASSETS/canon-checksums.txt"
   require_bin openssl
+  sh "$ROOT/scripts/fixture-release.sh" "$ASSETS" "v$PKG_VERSION"
   openssl genrsa -out "$SCRATCH/smoke-key.pem" 3072 2>/dev/null
   openssl rsa -in "$SCRATCH/smoke-key.pem" -pubout -out "$SCRATCH/smoke-key.pub" 2>/dev/null
   openssl dgst -sha256 -sign "$SCRATCH/smoke-key.pem" -out "$ASSETS/canon-checksums.txt.sig" \
@@ -207,8 +207,9 @@ check_postinstall() {
   locate_install "$prefix"
   [[ -x "$INSTALLED" ]] || fail "postinstall did not install an executable binary"
   assert_equal "postinstall requests the v$PKG_VERSION release assets" \
-    "$(printf '%s\n%s\n%s' "$RELEASE_URL/canon-checksums.txt" \
-      "$RELEASE_URL/canon-checksums.txt.sig" "$RELEASE_URL/$ASSET")" \
+    "$(printf '%s\n%s\n%s\n%s' "$RELEASE_URL/canon-checksums.txt" \
+      "$RELEASE_URL/canon-checksums.txt.sig" \
+      "$RELEASE_URL/canon-release.txt" "$RELEASE_URL/$ASSET")" \
     "$(cat "$REQUEST_LOG")"
   assert_equal "installed binary SHA-256 equals the sidecar" \
     "$(cat "$ASSETS/$ASSET.sha256")" "$(digest_of "$INSTALLED")"
@@ -262,6 +263,19 @@ FIXTURE
     fail "the forged install did not report the signature: $(cat "$SCRATCH/forged.log")"
   assert_equal "binaries left by a forged release" "" \
     "$(find "$SCRATCH/prefix-forged" -path '*/binaries/*' 2>/dev/null)"
+
+  # A different tag with the same payload and a valid signature is still a replay.
+  sh "$ROOT/scripts/fixture-release.sh" "$ASSETS" "v99$PKG_VERSION"
+  openssl dgst -sha256 -sign "$SCRATCH/smoke-key.pem" -out "$ASSETS/canon-checksums.txt.sig" \
+    "$ASSETS/canon-checksums.txt"
+  status=0
+  install_candidate "$SCRATCH/prefix-replay" >"$SCRATCH/replay.log" 2>&1 || status=$?
+  [[ "$status" -ne 0 ]] || fail "the install accepted another signed tag"
+  grep -F "release identity does not match" "$SCRATCH/replay.log" >/dev/null ||
+    fail "the replay did not report the identity: $(cat "$SCRATCH/replay.log")"
+  assert_equal "binaries left by a replay" "" \
+    "$(find "$SCRATCH/prefix-replay" -path '*/binaries/*' 2>/dev/null)"
+  sh "$ROOT/scripts/fixture-release.sh" "$ASSETS" "v$PKG_VERSION"
   cp "$SCRATCH/good.sig" "$ASSETS/canon-checksums.txt.sig"
 
   # A damaged binary fails the install and leaves nothing to run.

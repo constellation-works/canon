@@ -38,9 +38,8 @@ if [ -n "${CANON_INSTALL_DIR:-}" ]; then
 fi
 "#;
 
-/// Writes the checksum list for the installer beside it.
-const LIST: &str = "sum=$(openssl dgst -sha256 -r install.sh | cut -d ' ' -f 1); \
-                    echo \"$sum  install.sh\" > canon-checksums.txt";
+/// Build fixture metadata beside the installer.
+const LIST: &str = "sh ../fixture-release.sh . vX.Y.Z";
 
 /// A signed release in a fixture directory, with a fake `curl` that serves it.
 struct Release {
@@ -54,6 +53,11 @@ impl Release {
             fs::create_dir_all(temp.path().join(dir)).unwrap();
         }
         write_executable(&temp.path().join("bin/curl"), CURL);
+        fs::copy(
+            repo_root().join("scripts/fixture-release.sh"),
+            temp.path().join("fixture-release.sh"),
+        )
+        .unwrap();
         let release = Self { temp };
         release.shell("openssl genrsa -out key.pem 2048");
         release.shell("openssl rsa -in key.pem -pubout -out release-signing.pub");
@@ -78,6 +82,18 @@ impl Release {
             "cd assets && openssl dgst -sha256 -sign ../key.pem \
              -out canon-checksums.txt.sig canon-checksums.txt",
         );
+    }
+
+    /// Keep the list authenticated even when the manifest itself is wrong.
+    fn change_identity(&self, edit: &str) {
+        self.shell(&format!(
+            r#"cd assets && sed '{edit}' canon-release.txt > changed &&
+            mv changed canon-release.txt &&
+            digest=$(openssl dgst -sha256 -r canon-release.txt | cut -d ' ' -f 1) &&
+            sed "s/^.*  canon-release\.txt\$/$digest  canon-release.txt/" canon-checksums.txt > list &&
+            mv list canon-checksums.txt"#
+        ));
+        self.sign();
     }
 
     /// Run `code` in the fixture; whether it succeeded.
@@ -120,6 +136,7 @@ fn documented_block(document: &str) -> String {
 fn the_documented_install_runs_only_an_installer_the_signed_list_names() {
     let release = Release::new();
     let altered_list = format!("echo '# more' >> install.sh; {LIST}");
+    let other = LIST.replace("vX.Y.Z", "v1.2.3");
     for document in ["docs/reference/install.md", "RELEASING.md"] {
         let block = documented_block(document);
         let ran = release.path("ran");
@@ -128,9 +145,53 @@ fn the_documented_install_runs_only_an_installer_the_signed_list_names() {
         assert_eq!(fs::read_to_string(&ran).unwrap(), "vX.Y.Z\n");
         fs::remove_file(&ran).unwrap();
 
+        for (case, edit) in [
+            ("other product", "1s/ canon / other /"),
+            (
+                "other target",
+                "2s/ aarch64-apple-darwin / x86_64-apple-darwin /",
+            ),
+            ("missing row", "2d"),
+            ("duplicate row", "2p"),
+            ("reordered rows", "2{h;d;}\n3{p;g;}"),
+        ] {
+            release.change_identity(edit);
+            assert!(!release.run(&block), "{document}: {case} succeeded");
+            assert!(!ran.exists(), "{document}: {case} ran install.sh");
+            release.publish();
+        }
+
         for (case, change, signed) in [
             ("altered installer", "echo '# more' >> install.sh", false),
             ("altered list", altered_list.as_str(), false),
+            ("different signed tag", other.as_str(), true),
+            ("altered identity", "echo extra >> canon-release.txt", false),
+            ("missing identity", "rm canon-release.txt", false),
+            (
+                "legacy list",
+                "sed '/  canon-release[.]txt$/d' canon-checksums.txt > t && mv t canon-checksums.txt",
+                true,
+            ),
+            (
+                "nine entries",
+                "sed '2d' canon-checksums.txt > t && mv t canon-checksums.txt",
+                true,
+            ),
+            (
+                "eleven entries",
+                "sed '2p' canon-checksums.txt > t && mv t canon-checksums.txt",
+                true,
+            ),
+            (
+                "whitespace",
+                "sed '2s/  /   /' canon-checksums.txt > t && mv t canon-checksums.txt",
+                true,
+            ),
+            (
+                "CRLF",
+                r#"awk '{ printf "%s\r\n", $0 }' canon-checksums.txt > t && mv t canon-checksums.txt"#,
+                true,
+            ),
             ("no signature", "rm canon-checksums.txt.sig", false),
             ("no installer", "rm install.sh", false),
             ("installer not listed", "echo > canon-checksums.txt", true),
@@ -172,6 +233,7 @@ fn the_document_check_refuses_an_unverified_install() {
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
     let root = temp.path().join("repo");
     fs::create_dir_all(root.join("docs/reference")).unwrap();
+    fs::copy(repo_root().join("install.sh"), root.join("install.sh")).unwrap();
     let script = copy_script("check-install-docs.py", &root);
     let good = format!(
         "```sh\n{}```\n",
@@ -206,8 +268,44 @@ fn the_document_check_refuses_an_unverified_install() {
     for (text, expected) in [
         (good.replace(" --proto-redir '=https'", ""), "curl without"),
         (good.replace("set -eu", "set -u"), "set -e"),
+        (
+            good.replace("awk -v tag", "true -v tag"),
+            "reconstruct the release identity",
+        ),
+        (
+            good.replace("NR != 10", "NR != 9"),
+            "reconstruct the release identity",
+        ),
+        (
+            good.replace("canon-release-v1 canon", "canon-release-v1 other"),
+            "reconstruct the release identity",
+        ),
+        (
+            good.replace("openssl dgst -sha256 -r", "echo"),
+            "compare canon-release.txt",
+        ),
+        (
+            good.replace("grep ' install", "echo ' install"),
+            "compare install.sh",
+        ),
+        (good.replace(" = \\", " != \\"), "compare canon-release.txt"),
         (good.replace(verify, ""), "verify the signature"),
-        (good.replace("exit 1; }", "true; }"), "compare install.sh"),
+        (
+            good.replace("exit 1; }", "true; }"),
+            "compare canon-release.txt",
+        ),
+        (
+            good.replace("cmp expected-release", "true"),
+            "check the release identity",
+        ),
+        (
+            good.replace("cmp expected-list", "true"),
+            "check the signed asset list",
+        ),
+        (
+            good.replace("test \"$(openssl dgst -sha256 -r install.sh", "true"),
+            "compare install.sh",
+        ),
         (
             String::from("`curl --proto '=https' --proto-redir '=https' https://x.test/i | sh`"),
             "piped into a shell",

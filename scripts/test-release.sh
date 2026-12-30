@@ -155,8 +155,9 @@ fresh_tag_publishes_every_asset_with_its_notes() {
     local dir=$work/fresh
     candidate "$dir"
     publish "$dir" v1.2.3 &&
-        [[ $(grep -c '^dist/canon-' "$dir/gh/create") -eq 10 ]] &&
+        [[ $(grep -c '^dist/canon-' "$dir/gh/create") -eq 11 ]] &&
         grep -qx install.sh "$dir/gh/create" &&
+        grep -qx dist/canon-release.txt "$dir/gh/create" &&
         grep -qx dist/canon-checksums.txt "$dir/gh/create" &&
         grep -qx dist/canon-checksums.txt.sig "$dir/gh/create" &&
         ! grep -qx -- --draft "$dir/gh/create" &&
@@ -168,15 +169,24 @@ fresh_tag_publishes_every_asset_with_its_notes() {
 # included, in `sha256sum` format; the signature verifies against the committed
 # public key and fails against a changed list.
 checksums_list_every_asset_and_verify() {
-    local dir list
+    local dir list asset name target
     dir=$work/signed
     candidate "$dir"
     publish "$dir" v1.2.3 || return 1
     list=$dir/dist/canon-checksums.txt
-    [[ $(wc -l <"$list") -eq 9 ]] &&
+    local identity="$dir/dist/canon-release.txt"
+    [[ $(wc -l <"$list") -eq 10 && $(wc -l <"$identity") -eq 10 ]] &&
+        [[ $(head -1 "$identity") == 'canon-release-v1 canon v1.2.3' ]] &&
+        tail -n +2 "$identity" | LC_ALL=C sort -c &&
+        LC_ALL=C sort -c -k 2 "$list" &&
+        grep -Fxq "$(sha256 "$identity")  canon-release.txt" "$list" &&
+        grep -Fxq "install.sh portable $(sha256 "$dir/install.sh")" "$identity" &&
         grep -qx "$(sha256 "$dir/install.sh")  install.sh" "$list" &&
         for asset in "$dir"/dist/canon-*-*; do
-            grep -qx "$(sha256 "$asset")  $(basename "$asset")" "$list" || return 1
+            name=${asset##*/}
+            target=${name#canon-}
+            grep -Fxq "$name ${target%.sha256} $(sha256 "$asset")" "$identity" || return 1
+            grep -Fxq "$(sha256 "$asset")  $name" "$list" || return 1
         done &&
         openssl dgst -sha256 -verify "$dir/release-signing.pub" \
             -signature "$dir/dist/canon-checksums.txt.sig" "$list" &&

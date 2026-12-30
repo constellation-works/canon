@@ -11,7 +11,9 @@ updated_date: 2026-12-30
 
 Validate the exact reviewed commit on `agent-main` with CI and version checks, then push an annotated `vX.Y.Z` tag: the release workflow builds, verifies and publishes the GitHub release. Promote the tag to `main` afterwards, as a separate step. Canon adopts [STD-16](docs/standards/STD-16-release-engineering/STD-16.md).
 
-Pushing the tag is the operator action that publishes; preparation, pull requests, manual workflow runs and merges to `main` create no GitHub release, and nothing publishes npm. Choose an unused version and use the exact commit from the release handoff. Canon is not published to crates.io (`publish = false`): a release is the tag, its GitHub release (`install.sh`, four platform binaries and a signed checksum list), and the `@orbit-tools/canon` npm proxy package.
+Only the operator’s tag push publishes a GitHub release. Preparation, pull requests, manual workflow runs and merges to `main` leave it unpublished. Choose an unused version and use the exact commit from the release handoff.
+
+Canon disables crates.io publication (`publish = false`). A release consists of the tag, its GitHub release (`install.sh`, four platform binaries, their checksum files, the release manifest and a signed checksum list), and the `@orbit-tools/canon` npm proxy package. The operator publishes npm separately.
 
 ## Validate the candidate
 
@@ -71,10 +73,14 @@ git push origin vX.Y.Z
 
 The tag push triggers the [release workflow](.github/workflows/release.yml). It fails if the tag does not match `v` plus the second word of `canon --version` (the commit follows in parentheses). Wait for all four native builds and installer smoke tests: `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, and `x86_64-unknown-linux-gnu`.
 
-When every build passed, the workflow's publish job runs [`scripts/release-publish.sh`](scripts/release-publish.sh). It refuses, writing nothing, if an asset is missing, a binary does not match its `.sha256`, `CHANGELOG.md` has no section for the version, or the signing secret is missing. Otherwise it writes `canon-checksums.txt`, signs it, checks the signature against the committed `release-signing.pub` (see [Release signing key](#release-signing-key)), and publishes `install.sh`, the four `canon-<target>` binaries, their `.sha256` files, `canon-checksums.txt` and `canon-checksums.txt.sig`, with that section as the notes, in one public release; there is no draft to publish by hand. A re-run never replaces a release: it finishes without writing when the public release's asset digests equal the rebuilt ones, and fails otherwise or when a draft exists for the tag.
+After all four builds pass, the workflow runs [`scripts/release-publish.sh`](scripts/release-publish.sh). It stops before signing if a required asset is missing, a binary disagrees with its `.sha256` file, `CHANGELOG.md` lacks a section for the version or the signing secret is missing.
 
-1. Confirm the tag resolves to the approved SHA and the release lists all eight binary and checksum assets, `canon-checksums.txt`, `canon-checksums.txt.sig` and `install.sh`.
-2. Smoke-test the published release from this checkout, whose committed `release-signing.pub` verifies the installer before it runs. The commands install into a disposable directory and stop at the first failure; confirm the last line prints the expected version (they need `openssl`):
+The publisher writes `canon-release.txt` and signs the checksum list that covers it. It verifies the signature with the committed [release key](#release-signing-key) and checks both files against the staged assets. It publishes the assets below in one public release with the changelog section as its notes. There is no draft to publish by hand.
+
+A retry never replaces a release. It finishes without writing when the public release's asset digests equal the rebuilt ones. It fails if the assets differ or a draft exists for the tag.
+
+1. Confirm the tag resolves to the approved SHA and the release lists all eight binary and checksum assets, `canon-release.txt`, `canon-checksums.txt`, `canon-checksums.txt.sig` and `install.sh`.
+2. Smoke-test the published release from this checkout, whose committed `release-signing.pub` verifies the installer before it runs. The commands install into a disposable directory and stop at the first failure; confirm the last line prints the expected version (they need `curl`, `openssl`, `awk`, `cmp` and either `sha256sum` or `shasum`).
 
    ```sh
    (
@@ -84,11 +90,34 @@ When every build passed, the workflow's publish job runs [`scripts/release-publi
      dir=$(mktemp -d)
      cd "$dir"
      release=https://github.com/constellation-works/canon/releases/download/$version
-     for asset in install.sh canon-checksums.txt canon-checksums.txt.sig; do
+     for asset in install.sh canon-release.txt canon-checksums.txt canon-checksums.txt.sig; do
        curl --fail --show-error --location --proto '=https' --proto-redir '=https' \
          --output "$asset" "$release/$asset"
      done
      openssl dgst -sha256 -verify "$key" -signature canon-checksums.txt.sig canon-checksums.txt
+     test "$(openssl dgst -sha256 -r canon-release.txt | cut -d ' ' -f 1)  canon-release.txt" = \
+       "$(grep ' canon-release\.txt$' canon-checksums.txt)" ||
+       { echo 'Release identity digest mismatch' >&2; exit 1; }
+     LC_ALL=C awk -v tag="$version" '
+       BEGIN { print "canon-release-v1 canon " tag }
+       {
+         if (NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-f]/ || $2 <= prev) exit 1
+         prev = $2
+         print $1 "  " $2 > "expected-list"
+         if ($2 == "canon-release.txt") next
+         if ($2 == "install.sh") target = "portable"
+         else {
+           if ($2 !~ /^canon-(aarch64|x86_64)-(apple-darwin|unknown-linux-gnu)([.]sha256)?$/) exit 1
+           target = $2
+           sub(/^canon-/, "", target)
+           sub(/[.]sha256$/, "", target)
+         }
+         print $2, target, $1
+       }
+       END { if (NR != 10) exit 1 }
+     ' canon-checksums.txt > expected-release
+     cmp expected-list canon-checksums.txt
+     cmp expected-release canon-release.txt
      test "$(openssl dgst -sha256 -r install.sh | cut -d ' ' -f 1)  install.sh" = \
        "$(grep ' install\.sh$' canon-checksums.txt)" ||
        { echo 'install.sh does not match the signed checksum list' >&2; exit 1; }
@@ -101,7 +130,13 @@ When every build passed, the workflow's publish job runs [`scripts/release-publi
 
 ## Release signing key
 
-Every release carries `canon-checksums.txt`, a [`sha256sum`](https://www.gnu.org/software/coreutils/manual/html_node/sha256sum-invocation.html)-format list of every other asset (`install.sh` included, but not itself or its signature), and `canon-checksums.txt.sig`, a detached RSA PKCS#1 v1.5 signature over its SHA-256 made as Orbit's release is:
+The publisher writes `canon-release.txt` in UTF-8 with LF after each line. Its first line is `canon-release-v1 canon vX.Y.Z` with the exact release tag. Nine rows follow in byte order by filename. Each row gives the bare filename, target and lowercase SHA-256 hex digest separated by single spaces. Each binary and its `.sha256` file use the same target. The target for `install.sh` is `portable`.
+
+The signed list covers these nine assets and the manifest itself, sorted by bare filename with two spaces after each digest. Installers verify the signature, then the manifest digest, then compare both files against the requested identity and complete expected asset set before downloading a binary. Missing, duplicate, malformed or inconsistent entries stop installation. The smoke commands above apply the same checks before executing `install.sh`.
+
+Leave published assets unchanged. Releases through `v0.2.0` lack the manifest and the new installers refuse them. For an older version, build from a trusted checkout of its tag. Older installers still recognize the existing filenames and keep their original checks without authenticating the tag.
+
+Each new release carries `canon-checksums.txt` in [`sha256sum` format](https://www.gnu.org/software/coreutils/manual/html_node/sha256sum-invocation.html) and `canon-checksums.txt.sig`, a detached RSA PKCS#1 v1.5 signature over the list's SHA-256. The publisher signs and verifies the list with these commands.
 
 ```sh
 openssl dgst -sha256 -sign "$key" -out canon-checksums.txt.sig canon-checksums.txt
@@ -110,7 +145,9 @@ openssl dgst -sha256 -verify release-signing.pub -signature canon-checksums.txt.
 
 - **Public key.** [`release-signing.pub`](release-signing.pub) (key id `canon-release-key-1`; RSA 3072-bit, DER SHA-256 `82b413a94819422839126be7d14ab338c583e6d695c53b45503b4b93ca1fc16c`). Both installers, `install.sh` and `npm/scripts/install-binary.js`, embed these bytes; `make release-key-check` fails when either copy differs from the committed key. The constellation CLI compiles the key into itself to install canon.
 - **Private key.** Actions secret `CANON_RELEASE_SIGNING_KEY_PEM` of `constellation-works/canon`, a PEM private key whose public half is `release-signing.pub`. It is canon's own key, not shared with another tool. The publish job passes it only to `scripts/release-publish.sh`, which refuses to publish when it is missing or its signature does not verify against the committed key.
-- **Verification.** `install.sh` downloads `canon-checksums.txt` and its signature, verifies the signature with the embedded key, and only then reads the binary's checksum from the list; it refuses a missing or invalid signature, a list that does not name the binary exactly once, or a binary that does not match. `openssl` is required. `CANON_RELEASE_PUBLIC_KEY_FILE` replaces the key for tests, and only with `CANON_RELEASE_PUBLIC_KEY_FILE_ACKNOWLEDGE_TRUST_CHANGE=1`. The `@orbit-tools/canon` npm package does the same with Node's `crypto` and its own embedded copy of the key (`npm/scripts/install-binary.js`), so it needs no `openssl`; neither installer reads the per-binary `.sha256` files.
+- **Verification.** Both installers require a valid signature, a matching release identity and a unique signed digest matching the downloaded binary. Neither reads the per-binary `.sha256` files.
+- **Shell installer.** `install.sh` requires `openssl`. For tests, `CANON_RELEASE_PUBLIC_KEY_FILE` replaces the key only with `CANON_RELEASE_PUBLIC_KEY_FILE_ACKNOWLEDGE_TRUST_CHANGE=1`.
+- **npm installer.** `npm/scripts/install-binary.js` uses Node's `crypto` and its own embedded copy of the key. It needs no `openssl`.
 
 ### Set up the key (one-time, operator)
 
@@ -167,7 +204,9 @@ scripts/release-promote.sh verify vX.Y.Z
 
 ## Publish to npm
 
-`@orbit-tools/canon` ([npm/](npm/README.md)) is a proxy and carries no binary. Its postinstall downloads `canon-checksums.txt` and `canon-checksums.txt.sig` from the GitHub Release whose tag is `v` plus the package version, verifies the signature with the key embedded in the package, then downloads `canon-<target>` and installs it only when its digest matches the signed list. Publication is an operator action; no workflow publishes, and an agent never runs `npm publish`.
+`@orbit-tools/canon` ([npm/](npm/README.md)) is a proxy and carries no binary. Its postinstall downloads `canon-checksums.txt` and `canon-checksums.txt.sig` from the GitHub Release whose tag is `v` plus the package version, verifies the signature with the key embedded in the package, checks `canon-release.txt` against the signed list and requested tag, then downloads `canon-<target>` and installs it only when its digest matches the signed list.
+
+Only the operator publishes npm. No workflow publishes it, and an agent never runs `npm publish`.
 
 You need publish rights on the `@orbit-tools` npm scope and its one-time password. The manifest sets `publishConfig.access` to `public`. npm versions are immutable.
 
@@ -180,7 +219,7 @@ Do these steps in order after the GitHub Release is public:
    python3 -I scripts/check-release-version.py
    ```
 
-2. Confirm the GitHub Release for `vX.Y.Z` is public and holds all eight binary and checksum assets, `canon-checksums.txt`, `canon-checksums.txt.sig`, and `install.sh`. **npm must never be ahead of its release.**
+2. Confirm the GitHub Release for `vX.Y.Z` is public and holds all eight binary and checksum assets, `canon-release.txt`, `canon-checksums.txt`, `canon-checksums.txt.sig`, and `install.sh`. **npm must never be ahead of its release.**
 3. Run the local npm tests, offline smoke checks, and dry run (none publishes):
 
    ```sh
@@ -230,7 +269,7 @@ Do not move an existing tag; resolve a tag collision with Daniel. Fix a broken r
 
 ## A dry run
 
-Open a pull request touching `.github/workflows/release.yml`, `Cargo.toml`, `install.sh`, `scripts/test-install.sh`, `scripts/release-publish.sh`, or `release-signing.pub` for an automatic dry run. For any other change, start Actions -> `release binaries` -> **Run workflow** to request one by hand. Either way it builds and runs installer smoke tests on all four targets, as a tag does. Those tests sign fixture checksums with a throwaway key; the dry run does not use the release signing key or publish a release.
+Open a pull request touching `.github/workflows/release.yml`, `Cargo.toml`, `install.sh`, `scripts/test-install.sh`, `scripts/fixture-release.sh`, `scripts/release-publish.sh`, or `release-signing.pub` for an automatic dry run. For any other change, start Actions -> `release binaries` -> **Run workflow** to request one by hand. Either way it builds and runs installer smoke tests on all four targets, as a tag does. Those tests sign fixture checksums with a throwaway key; the dry run does not use the release signing key or publish a release.
 
 ## Install
 
