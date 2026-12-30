@@ -11,6 +11,15 @@ use crate::app::check::rule::{
 use crate::app::check::{Finding, Raised, Rule};
 use crate::format::baseline::Entry;
 
+/// The largest `u64`, as a decimal count.
+const MAX: &str = "18446744073709551615";
+
+/// One past the largest `u64`, as a decimal count.
+const PAST_MAX: &str = "18446744073709551616";
+
+/// Two past the largest `u64`, as a decimal count.
+const PAST_MAX_TWO: &str = "18446744073709551617";
+
 /// A baseline entry.
 fn entry(rule: &str, count: &str, path: &str) -> Entry {
     Entry {
@@ -22,12 +31,12 @@ fn entry(rule: &str, count: &str, path: &str) -> Entry {
 }
 
 /// An entry new or higher than at the base.
-fn raised(rule: &str, path: &str, count: u64, was: Option<u64>) -> Raised {
+fn raised(rule: &str, path: &str, count: &str, was: Option<&str>) -> Raised {
     Raised {
         rule: rule.to_owned(),
         path: path.to_owned(),
-        count,
-        was,
+        count: count.to_owned(),
+        was: was.map(ToOwned::to_owned),
     }
 }
 
@@ -67,8 +76,8 @@ fn a_new_or_higher_entry_is_refused_while_its_pin_is_unchanged() {
     assert_eq!(
         refused,
         [
-            raised("STD-02 §R5", "b.rs", 1, None),
-            raised("STD-12 §R1", "a.rs", 3, Some(2)),
+            raised("STD-02 §R5", "b.rs", "1", None),
+            raised("STD-12 §R1", "a.rs", "3", Some("2")),
         ]
     );
     assert!(admitted.is_empty());
@@ -83,8 +92,53 @@ fn a_moved_pin_admits_only_its_own_standards_entries() {
 
     let (refused, admitted) = ratchet(&current, &[], |standard| standard == "STD-12");
 
-    assert_eq!(refused, [raised("STD-02 §R5", "b.rs", 1, None)]);
-    assert_eq!(admitted, [raised("STD-12 §R1", "a.rs", 3, None)]);
+    assert_eq!(refused, [raised("STD-02 §R5", "b.rs", "1", None)]);
+    assert_eq!(admitted, [raised("STD-12 §R1", "a.rs", "3", None)]);
+}
+
+#[test]
+fn a_raise_across_the_u64_boundary_is_refused_while_its_pin_is_unchanged() {
+    for (was, now) in [(MAX, PAST_MAX), (PAST_MAX, PAST_MAX_TWO)] {
+        let base = [entry("STD-12 §R1", was, "a.rs")];
+        let current = [entry("STD-12 §R1", now, "a.rs")];
+        let (refused, admitted) = ratchet(&current, &base, |_| false);
+        assert_eq!(
+            refused,
+            [raised("STD-12 §R1", "a.rs", now, Some(was))],
+            "{was} -> {now}"
+        );
+        assert!(admitted.is_empty(), "{was} -> {now}");
+    }
+}
+
+#[test]
+fn an_equal_or_lowered_count_across_the_u64_boundary_passes() {
+    for (was, now) in [
+        (MAX, MAX),
+        (PAST_MAX, PAST_MAX),
+        (PAST_MAX_TWO, PAST_MAX),
+        (PAST_MAX, MAX),
+    ] {
+        let base = [entry("STD-12 §R1", was, "a.rs")];
+        let current = [entry("STD-12 §R1", now, "a.rs")];
+        assert_eq!(
+            ratchet(&current, &base, |_| false),
+            (vec![], vec![]),
+            "{was} -> {now}"
+        );
+    }
+}
+
+#[test]
+fn a_moved_pin_admits_a_raise_across_the_u64_boundary() {
+    let base = [entry("STD-12 §R1", MAX, "a.rs")];
+    let current = [entry("STD-12 §R1", PAST_MAX, "a.rs")];
+    let (refused, admitted) = ratchet(&current, &base, |_| true);
+    assert!(refused.is_empty());
+    assert_eq!(
+        admitted,
+        [raised("STD-12 §R1", "a.rs", PAST_MAX, Some(MAX))]
+    );
 }
 
 #[test]

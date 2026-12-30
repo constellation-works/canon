@@ -52,8 +52,10 @@ merges into, it first compares canon.baseline with the one at <rev>, read
 from git objects. An entry that is new or higher than there is refused
 (baseline_raised, exit 1, before the script runs), unless canon.lock pins
 its standard at another tree than <rev> does: a sync that brings a new or
-stricter script may admit what it finds, and no other change may. Lowered
-and removed entries pass. A <rev> that names no commit is refused
+stricter script may admit what it finds, and no other change may. Counts
+are compared as exact decimal integers, however large, so a count past
+18446744073709551615 still raises; the message names the exact counts.
+Lowered and removed entries pass. A <rev> that names no commit is refused
 (rev_unknown), and a declaration or lock there that does not parse is
 refused (base_unreadable); neither is a pass.
 
@@ -249,7 +251,8 @@ fn output(outcome: Outcome) -> Output {
                 for entry in &base.admitted {
                     let was = entry
                         .was
-                        .map_or_else(|| "no entry".to_owned(), |was| format!("{was}"));
+                        .as_deref()
+                        .map_or_else(|| "no entry".to_owned(), ToOwned::to_owned);
                     warnings.push(format!(
                         "canon.baseline admits {} {}: {} finding(s), {was} at {}; the pin of \
                          its standard moved since",
@@ -296,8 +299,8 @@ fn output(outcome: Outcome) -> Output {
                         .map(|entry| CheckRaised {
                             rule: entry.rule,
                             path: entry.path,
-                            count: entry.count,
-                            was: entry.was,
+                            count: entry.count.parse().unwrap_or(u64::MAX),
+                            was: entry.was.map(|was| was.parse().unwrap_or(u64::MAX)),
                         })
                         .collect(),
                 }),

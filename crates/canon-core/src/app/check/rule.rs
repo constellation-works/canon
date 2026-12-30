@@ -34,26 +34,30 @@ pub(super) fn ratchet(
     base: &[Entry],
     moved: impl Fn(&str) -> bool,
 ) -> (Vec<Raised>, Vec<Raised>) {
-    let earlier: BTreeMap<(&str, &str), u64> = base
+    let earlier: BTreeMap<(&str, &str), &str> = base
         .iter()
-        .map(|entry| ((entry.rule.as_str(), entry.path.as_str()), count(entry)))
+        .map(|entry| {
+            (
+                (entry.rule.as_str(), entry.path.as_str()),
+                entry.count.as_str(),
+            )
+        })
         .collect();
     let mut refused = Vec::new();
     let mut admitted = Vec::new();
     for entry in current {
-        let now = count(entry);
         let was = earlier
             .get(&(entry.rule.as_str(), entry.path.as_str()))
             .copied();
-        if was.is_some_and(|was| now <= was) {
+        if was.is_some_and(|was| !is_raised(&entry.count, was)) {
             continue;
         }
         let standard = parse_citation(&entry.rule).map_or_else(String::new, |cited| cited.id);
         let raised = Raised {
             rule: entry.rule.clone(),
             path: entry.path.clone(),
-            count: now,
-            was,
+            count: entry.count.clone(),
+            was: was.map(ToOwned::to_owned),
         };
         if moved(&standard) {
             admitted.push(raised);
@@ -67,9 +71,14 @@ pub(super) fn ratchet(
     (refused, admitted)
 }
 
-/// An entry's count; one past `u64` reads as the largest.
-fn count(entry: &Entry) -> u64 {
-    entry.count.parse().unwrap_or(u64::MAX)
+/// Whether the decimal count `now` is higher than `was`, compared exactly
+/// however many digits either holds: by length, then digit by digit, after
+/// dropping any leading zeros. The counts [`crate::format::baseline`]
+/// accepts have none, but a count built by a caller may.
+fn is_raised(now: &str, was: &str) -> bool {
+    let now = now.trim_start_matches('0');
+    let was = was.trim_start_matches('0');
+    now.len() > was.len() || (now.len() == was.len() && now > was)
 }
 
 /// The finding `line` prints, when it is one: `STD-nn §Rn <path>[:<line>]:

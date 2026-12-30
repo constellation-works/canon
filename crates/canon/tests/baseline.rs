@@ -349,6 +349,73 @@ fn check_base_refuses_an_entry_new_or_raised_while_the_pin_is_unchanged() {
 }
 
 #[test]
+fn check_base_refuses_a_raise_across_the_u64_boundary_while_the_pin_is_unchanged() {
+    let fx = Fixture::new();
+    let canon = canon(&fx);
+    let dir = committed(&fx, &canon);
+    let commit_baseline = |text: &str, message: &str| {
+        std::fs::write(dir.join("canon.baseline"), text).unwrap();
+        fx.git(&dir, &["add", "-A"]);
+        fx.git(&dir, &["commit", "-q", "-m", message]);
+    };
+    commit_baseline(
+        "STD-01 §R1\t18446744073709551615\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n",
+        "max base",
+    );
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t18446744073709551616\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n",
+    )
+    .unwrap();
+    let (code, payload, error) = json_in(&fx, &dir, &["check", "--base", "HEAD"]);
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(payload, Value::Null, "refused before the script runs");
+    assert_eq!(error["code"], "baseline_raised");
+    assert!(
+        error
+            .to_string()
+            .contains("18446744073709551616 (was 18446744073709551615)"),
+        "{error}"
+    );
+
+    commit_baseline(
+        "STD-01 §R1\t18446744073709551616\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n",
+        "past max base",
+    );
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t18446744073709551617\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n",
+    )
+    .unwrap();
+    let (code, payload, error) = json_in(&fx, &dir, &["check", "--base", "HEAD"]);
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(payload, Value::Null, "refused before the script runs");
+    assert_eq!(error["code"], "baseline_raised");
+    assert!(
+        error
+            .to_string()
+            .contains("18446744073709551617 (was 18446744073709551616)"),
+        "{error}"
+    );
+
+    // Equal and lowered counts across the boundary pass.
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t18446744073709551616\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n",
+    )
+    .unwrap();
+    let (code, _, error) = json_in(&fx, &dir, &["check", "--base", "HEAD"]);
+    assert_eq!(code, Some(0), "equal past max: {error}");
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t18446744073709551615\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n",
+    )
+    .unwrap();
+    let (code, _, error) = json_in(&fx, &dir, &["check", "--base", "HEAD"]);
+    assert_eq!(code, Some(0), "lowered to max: {error}");
+}
+
+#[test]
 fn check_base_passes_a_lowered_baseline_and_says_what_it_compared() {
     let fx = Fixture::new();
     let canon = canon(&fx);

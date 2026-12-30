@@ -60,9 +60,11 @@ pub(crate) struct CheckRaised {
     pub(crate) rule: String,
     /// The path, relative to the root.
     pub(crate) path: String,
-    /// Its count in the working tree.
+    /// Its count in the working tree, saturated at the largest `u64` when
+    /// the exact count the baseline holds is past it.
     pub(crate) count: u64,
-    /// Its count at the base; `null` when it had no entry.
+    /// Its count at the base, saturated the same way; `null` when it had
+    /// no entry.
     pub(crate) was: Option<u64>,
 }
 

@@ -50,8 +50,10 @@ merges into, it first compares canon.baseline with the one at <rev>, read
 from git objects. An entry that is new or higher than there is refused
 (baseline_raised, exit 1, before the script runs), unless canon.lock pins
 its standard at another tree than <rev> does: a sync that brings a new or
-stricter script may admit what it finds, and no other change may. Lowered
-and removed entries pass. A <rev> that names no commit is refused
+stricter script may admit what it finds, and no other change may. Counts
+are compared as exact decimal integers, however large, so a count past
+18446744073709551615 still raises; the message names the exact counts.
+Lowered and removed entries pass. A <rev> that names no commit is refused
 (rev_unknown), and a declaration or lock there that does not parse is
 refused (base_unreadable); neither is a pass.
 
