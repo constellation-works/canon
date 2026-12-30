@@ -191,7 +191,8 @@ fn check_architecture_map_fails_when_imports_clause_omits_a_referenced_sibling_m
     .unwrap();
     fs::write(
         root.join("crates/demo/src/error.rs"),
-        "//! Defines store errors; imports no sibling modules.\nuse crate::contract::RecordId;\n",
+        // The unclosed group ends at its semicolon and hides no later import.
+        "//! Defines store errors; imports no sibling modules.\nuse other::{gone;\nuse crate::{contract::RecordId};\n",
     )
     .unwrap();
     let main = fs::read_to_string(root.join("crates/demo/src/main.rs")).unwrap();

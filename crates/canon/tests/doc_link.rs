@@ -27,6 +27,12 @@ fn check_doc_links_refuses_root_relative_and_symlink_escape() {
     fs::create_dir_all(root.join("docs")).unwrap();
     fs::write(temp.path().join("outside.txt"), "secret\n").unwrap();
     std::os::unix::fs::symlink(temp.path().join("outside.txt"), root.join("escape.txt")).unwrap();
+    fs::write(
+        root.join("docs/guide(old).md"),
+        "---\ntype: guide\nsummary: Old.\n\
+         created_date: 2026-01-01\nupdated_date: 2026-01-01\n---\n",
+    )
+    .unwrap();
 
     let script = copy_script("check-doc-links.py", &root);
     copy_script("check-readme.py", &root);
@@ -38,7 +44,16 @@ fn check_doc_links_refuses_root_relative_and_symlink_escape() {
          created_date: 2026-01-01\nupdated_date: 2026-01-01\n---\n\n\
          [root-up](/../outside.txt)\n\
          [root-link](/escape.txt)\n\
-         [rel-link](../escape.txt)\n",
+         [rel-link](../escape.txt)\n\
+         \n[plain](guide(old).md)\n\
+         [escaped](guide\\(old\\).md)\n\
+         [angle](<guide(old).md>)\n\
+         [`code`](guide(old).md)\n\
+         An example `[a](example.md)`, ``[b](two`ticks.md)`` and `[c]\n\
+         (wrapped.md) [d](wrapped.md)`.\n\n\
+         [gone](gone(old).md) and \\`[tick](literal.md)\\`\n\n\
+         An unmatched ` here\n\n\
+         [later](later.md) and ` there\n",
     )
     .unwrap();
 
@@ -53,7 +68,13 @@ fn check_doc_links_refuses_root_relative_and_symlink_escape() {
         "link leaves the repository: /../outside.txt",
         "link leaves the repository: /escape.txt",
         "link leaves the repository: ../escape.txt",
+        "link has no target: gone(old).md",
+        "link has no target: literal.md",
+        "link has no target: later.md",
     ] {
         assert!(stderr.contains(expected), "{expected}: {stderr}");
+    }
+    for unexpected in ["target: guide", "example.md", "ticks.md", "wrapped.md"] {
+        assert!(!stderr.contains(unexpected), "{unexpected}: {stderr}");
     }
 }

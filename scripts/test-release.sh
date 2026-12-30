@@ -2,7 +2,9 @@
 # scripts/test-release.sh — offline tests for scripts/release-publish.sh and
 # scripts/release-promote.sh (STD-16 R3 to R10). A fake `gh` keeps one release
 # in a scratch directory; the promotion cases run on scratch repositories.
-# Nothing reaches GitHub. Run by `make release-test`.
+# Nothing reaches GitHub. Run by `make release-test`. The evidence step and the
+# final ref comparison run through scripts/bounded_run/ with a deadline, so a
+# stalled child fails its case.
 set -euo pipefail
 
 # Git's repository-local environment can override even `git -C`. Clear it
@@ -281,17 +283,49 @@ promote() {
         bash "$root/scripts/release-promote.sh" "$@")
 }
 
-# Exercise the documented body against the actual workflow step, offline.
-promotion_body_satisfies_evidence_workflow() {
-    python3 - "$root" "$work" <<'PY'
-import json
+# Prepended to the embedded Python that waits for a child: the bounded runner,
+# and a cancellation that ends this process by the same signal, so the shell
+# above sees an interrupted child as it would without the runner.
+bounded_python=$(cat <<'PY'
 import os
-from pathlib import Path
-import subprocess
+import signal
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.environ["RELEASE_TEST_SCRIPTS"])
+
+import bounded_run
+
+
+def end_by_signal(kind, error, trace):
+    if not issubclass(kind, bounded_run.Cancelled):
+        sys.__excepthook__(kind, error, trace)
+        return
+    print(f"cancelled by signal {error.signum}", file=sys.stderr, flush=True)
+    signal.signal(error.signum, signal.SIG_DFL)
+    os.kill(os.getpid(), error.signum)
+
+
+sys.excepthook = end_by_signal
+PY
+)
+
+run_bounded_python() {
+    RELEASE_TEST_SCRIPTS="$root/scripts" python3 -c "$bounded_python
+$(cat)" "$@"
+}
+
+# Exercise the documented body against the actual workflow step, offline.
+# Arguments: the repository holding the guide and workflow, and the seconds
+# each run of the step may take.
+promotion_body_satisfies_evidence_workflow() {
+    run_bounded_python "${1:-$root}" "$work" "${2:-30}" <<'PY'
+import json
+from pathlib import Path
 import textwrap
 
-root, work = map(Path, sys.argv[1:])
+root, work = map(Path, sys.argv[1:3])
+timeout = int(sys.argv[3])
 guide = (root / "RELEASING.md").read_text(encoding="utf-8")
 promotion = guide.split("## Promote to main\n", 1)[1].split("```sh\n", 1)[1].split("\n```", 1)[0]
 command, body = promotion.split("--body-file - <<'EOF'\n", 1)
@@ -310,11 +344,11 @@ for label, candidate, expected in (
         json.dumps({"pull_request": {"draft": False, "body": candidate}}),
         encoding="utf-8",
     )
-    result = subprocess.run([sys.executable, "-c", step], env=env, capture_output=True, text=True)
+    result = bounded_run.command_run([sys.executable, "-c", step], env=env, timeout=timeout)
     if result.returncode != expected:
         raise AssertionError(
             f"{label}: exit {result.returncode}, expected {expected}: "
-            f"{result.stderr}"
+            f"{result.stderr.decode('utf-8', 'replace')}"
         )
 PY
 }
@@ -453,11 +487,14 @@ gate_reports_gh_failure_details() {
         { echo "unexpected killed-quiet refusal (status $status): $said"; return 1; }
 }
 
+# Arguments: the git that lists the refs after the cancellation, and the seconds
+# it may take.
 gate_preserves_cancellation_exit_status() {
-    local dir=$work/cancel before real_git real_python
+    local dir=$work/cancel before real_git real_python ref_git ref_timeout=${2:-30}
     history "$dir" || return 1
     before=$(git -C "$dir" show-ref) || return 1
     real_git=$(command -v git)
+    ref_git=${1:-$real_git}
     real_python=$(command -v python3)
     mkdir -p "$dir/bin"
     cat >"$dir/bin/git" <<'EOF'
@@ -472,17 +509,15 @@ mv "$FAKE_GH/helper.pid.tmp" "$FAKE_GH/helper.pid"
 exec "$REAL_PYTHON" "$@"
 EOF
     chmod +x "$dir/bin/git" "$dir/bin/python3"
-    python3 - "$root" "$work" "$dir" "$real_git" "$real_python" "$before" <<'PY'
+    run_bounded_python "$root" "$work" "$dir" "$real_git" "$real_python" "$before" \
+        "$ref_git" "$ref_timeout" <<'PY'
 import contextlib
-import os
 from pathlib import Path
-import signal
 import subprocess
-import sys
 import time
 
 root, work, dir_path = map(Path, sys.argv[1:4])
-real_git, real_python, before = sys.argv[4:7]
+real_git, real_python, before, ref_git, ref_timeout = sys.argv[4:9]
 pid_file = dir_path / "helper.pid"
 ready_file = dir_path / "gh-ready"
 env = {
@@ -531,13 +566,61 @@ if "within 10 seconds" in err or "allow_merge_commit" in err:
     raise AssertionError(f"cancellation swallowed into refusal: {err!r}")
 if (dir_path / "merge-tree-called").exists():
     raise AssertionError("merge-tree was called after cancellation")
-refs = subprocess.run(
-    [real_git, "-C", str(dir_path), "show-ref"],
-    check=True, capture_output=True, text=True,
+refs = bounded_run.command_run(
+    [ref_git, "-C", str(dir_path), "show-ref"], timeout=int(ref_timeout),
 )
-if refs.stdout.strip() != before.strip():
+if refs.returncode != 0:
+    raise AssertionError(f"show-ref exited {refs.returncode}: {refs.stderr!r}")
+if refs.stdout.decode().strip() != before.strip():
     raise AssertionError(f"refs changed: {refs.stdout!r}")
 PY
+}
+
+# A stalled child must fail its case at the deadline, not hold the suite.
+stalled_evidence_step_fails() {
+    local dir=$work/stalled-evidence said
+    mkdir -p "$dir/.github/workflows" || return 1
+    cp "$root/RELEASING.md" "$dir/" &&
+        cp "$root/.github/pull_request_template.md" "$dir/.github/" || return 1
+    printf '        run: |\n          import time\n          time.sleep(60)\n' \
+        >"$dir/.github/workflows/test-evidence.yml"
+    if said=$(promotion_body_satisfies_evidence_workflow "$dir" 1 2>&1); then
+        echo "a stalled evidence step passed: $said"
+        return 1
+    fi
+    [[ $said == *'did not finish within 1 seconds'* ]] || { echo "$said"; return 1; }
+}
+
+stalled_ref_listing_fails() {
+    local stalled=$work/stalled-git said
+    printf '#!/usr/bin/env bash\nexec sleep 60\n' >"$stalled" && chmod +x "$stalled" || return 1
+    if said=$(gate_preserves_cancellation_exit_status "$stalled" 1 2>&1); then
+        echo "a stalled ref listing passed: $said"
+        return 1
+    fi
+    [[ $said == *'show-ref'*'did not finish within 1 seconds'* ]] || { echo "$said"; return 1; }
+}
+
+# Stopping the suite ends the embedded Python by the signal it was sent, and
+# its child with it.
+cancelled_wait_ends_by_the_signal() {
+    local ready=$work/cancel-ready pid child runner status=0 tries=0
+    rm -f "$ready"
+    run_bounded_python "$ready" <<'PY' &
+child = 'echo $$ $PPID >"$0.tmp"; mv "$0.tmp" "$0"; exec sleep 60'
+bounded_run.command_run(["bash", "-c", child, sys.argv[1]], timeout=30)
+PY
+    pid=$!
+    until [[ -e $ready ]]; do
+        tries=$((tries + 1))
+        [[ $tries -le 250 ]] || { kill "$pid"; echo "the child did not start"; return 1; }
+        sleep 0.02
+    done
+    read -r child runner <"$ready"
+    kill -TERM "$runner"
+    wait "$pid" || status=$?
+    [[ $status -eq 143 ]] || { echo "status $status, expected 143"; return 1; }
+    ! kill -0 "$child" 2>/dev/null
 }
 
 gate_times_out_before_merge_tree() {
@@ -694,6 +777,9 @@ done
 if [[ ${1:-} != --skip-isolation-regression ]]; then
     check baseline_uses_the_published_tag baseline_uses_the_published_tag
     check registry_requires_an_exact_version registry_requires_an_exact_version
+    check stalled_evidence_step_fails stalled_evidence_step_fails
+    check stalled_ref_listing_fails stalled_ref_listing_fails
+    check cancelled_wait_ends_by_the_signal cancelled_wait_ends_by_the_signal
     check inherited_git_environment_leaves_caller_untouched \
         inherited_git_environment_leaves_caller_untouched
 fi

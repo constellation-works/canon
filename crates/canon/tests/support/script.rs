@@ -10,6 +10,13 @@ use std::path::{Path, PathBuf};
 
 use super::{CommandDeadline, write_executable};
 
+/// The shell gates whose embedded Python imports a package under `scripts/`.
+const SHELL_WITH_PACKAGES: [&str; 3] = [
+    "check-dependency-direction.sh",
+    "check-module-cycles.sh",
+    "check-terminal-guard.sh",
+];
+
 /// The repository root containing the `scripts/` directory.
 pub(crate) fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -21,8 +28,8 @@ pub(crate) fn repo_root() -> PathBuf {
 }
 
 /// Copy a gate script into the fixture and make it executable. A Python script,
-/// and the dependency-direction script for its embedded Python, is copied with
-/// the packages beside it, which `python3 -I` imports from there.
+/// and each shell gate in `SHELL_WITH_PACKAGES`, is copied with the packages
+/// beside it, which `python3 -I` imports from there.
 pub(crate) fn copy_script(name: &str, dest_root: &Path) -> PathBuf {
     let source = repo_root().join("scripts").join(name);
     let destination = dest_root.join("scripts").join(name);
@@ -32,7 +39,7 @@ pub(crate) fn copy_script(name: &str, dest_root: &Path) -> PathBuf {
         &destination,
         fs::read(&source).expect("read fixture script"),
     );
-    if name.ends_with(".py") || name == "check-dependency-direction.sh" {
+    if name.ends_with(".py") || SHELL_WITH_PACKAGES.contains(&name) {
         copy_packages(&repo_root().join("scripts"), &dest_root.join("scripts"));
     }
     destination

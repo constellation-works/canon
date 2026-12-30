@@ -24,42 +24,35 @@ OUTPUT_DIR=crates/canon/src/output
 exec python3 -I -c '
 import os, re, sys
 
+# `python3 -I` leaves scripts/ off sys.path, so add it for the package, and
+# write no bytecode cache into the repository.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.abspath("scripts"))
+
+from source_style.lexer import lex
+
 output_dir = os.path.normpath(sys.argv[1])
 pattern = re.compile(
     r"\"NO_COLOR\"|\"CLICOLOR_FORCE\"|\"TERM\"|\"COLUMNS\"|CANON_FORMAT"
 )
 token_re = re.compile(r"::|[A-Za-z_][A-Za-z0-9_]*|[{}(),;*]")
 
-def strip_comments(text):
-    """Replace comments with spaces, keeping newlines so line numbers stay exact."""
-    out = []
-    index = 0
-    length = len(text)
-    while index < length:
-        ch = text[index]
-        nxt = text[index + 1] if index + 1 < length else ""
-        if ch == "/" and nxt == "/":
-            index += 2
-            while index < length and text[index] != "\n":
-                index += 1
-            continue
-        if ch == "/" and nxt == "*":
-            depth = 1
-            index += 2
-            while index < length and depth > 0:
-                if index + 1 < length and text[index] == "/" and text[index + 1] == "*":
-                    depth += 1
-                    index += 2
-                elif index + 1 < length and text[index] == "*" and text[index + 1] == "/":
-                    depth -= 1
-                    index += 2
-                else:
-                    out.append("\n" if text[index] == "\n" else " ")
-                    index += 1
-            continue
-        out.append(ch)
-        index += 1
-    return "".join(out)
+def views(text):
+    """The source without comments, and the same with literal contents blanked too.
+
+    Both keep every line and column. Import scanning reads the second, so sample
+    code inside a string is not an import; the variable names are in the first.
+    """
+    lines, literals = lex(text)
+    code = [list(line.code_text) for line in lines]
+    for start, end in literals:
+        for line, chars in zip(lines, code):
+            low = max(start, line.start) - line.start
+            high = min(end, line.start + len(line.text)) - line.start
+            if low < high:
+                chars[low:high] = line.text[low:high]
+    named = ["".join(chars) for chars in code]
+    return named, [line.code_text for line in lines]
 
 def imported_stdio_lines(cleaned):
     """Line numbers of `use` statements importing `io::stdout` or `io::stderr`."""
@@ -76,7 +69,8 @@ def imported_stdio_lines(cleaned):
             tok, lineno = tokens[pos]
             if tok == "{":
                 pos += 1
-                while pos < length and tokens[pos][0] != "}":
+                # A semicolon ends the statement, even inside an unclosed group.
+                while pos < length and tokens[pos][0] not in ("}", ";"):
                     pos = parse_tree(segs, pos)
                     if pos < length and tokens[pos][0] == ",":
                         pos += 1
@@ -133,16 +127,14 @@ for dirpath, dirnames, filenames in os.walk("crates"):
             continue
         path = os.path.join(dirpath, filename)
         raw_text = open(path, encoding="utf-8").read()
-        raw_lines = raw_text.splitlines()
-        cleaned = strip_comments(raw_text)
-        cleaned_lines = cleaned.splitlines()
-        matched_lines = set(imported_stdio_lines(cleaned))
-        for idx, line in enumerate(cleaned_lines, 1):
+        raw_lines = raw_text.split("\n")
+        named_lines, code_lines = views(raw_text)
+        matched_lines = set(imported_stdio_lines("\n".join(code_lines)))
+        for idx, line in enumerate(named_lines, 1):
             if pattern.search(line):
                 matched_lines.add(idx)
         for lineno in sorted(matched_lines):
-            text = raw_lines[lineno - 1] if lineno <= len(raw_lines) else ""
-            hits.append(f"{path}:{lineno}:{text}")
+            hits.append(f"{path}:{lineno}:{raw_lines[lineno - 1]}")
 
 if hits:
     for hit in hits:

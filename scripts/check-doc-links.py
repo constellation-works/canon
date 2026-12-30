@@ -8,7 +8,8 @@ Markdown target names a heading or an HTML id there. A path resolves from
 the linking document's directory, or from the repository root when it starts
 with `/`, and must stay inside the repository: a path into a neighbouring
 checkout resolves only on a machine that has one. Links with a scheme or a host (`https:`, `mailto:`) are not
-fetched. The parsing is `check-readme.py`'s, which holds the README to the
+fetched, and a link written inside a fenced block or an inline code span is an
+example, not a link. The parsing is `check-readme.py`'s, which holds the README to the
 same rule (R12). No network access.
 
 Prints one line per broken link and exits 1 when there is one.

@@ -502,7 +502,12 @@ def extract_refs(path):
     length = len(tokens)
     mod_stack = []
     brace_stack = []
+    # One lexical scope per brace pair: `parents[scope]` is the scope outside it,
+    # or None for the file and for an inline module, which inherit no alias.
+    parents = [None]
+    scope_stack = [0]
     use_entries = []
+    use_scopes = []  # the scope of each entry in use_entries
     path_refs = []
 
     def parse_use_tree(prefix, pos, cur_mod, leading_global):
@@ -512,7 +517,8 @@ def extract_refs(path):
             tok, lineno = tokens[pos]
             if tok == "{":
                 pos += 1
-                while pos < length and tokens[pos][0] != "}":
+                # A semicolon ends the statement, even inside an unclosed group.
+                while pos < length and tokens[pos][0] not in ("}", ";"):
                     before = pos
                     pos = parse_use_tree(segs, pos, cur_mod, leading_global)
                     if pos < length and tokens[pos][0] == ",":
@@ -593,6 +599,8 @@ def extract_refs(path):
         ):
             mod_stack.append(strip_raw(tokens[index + 1][0]))
             brace_stack.append(True)
+            parents.append(None)
+            scope_stack.append(len(parents) - 1)
             index += 3
             continue
         if (
@@ -606,18 +614,24 @@ def extract_refs(path):
             if pos < length and tokens[pos][0] == "::":
                 leading_global = True
                 pos += 1
+            before = len(use_entries)
             pos = parse_use_tree([], pos, cur_mod, leading_global)
+            use_scopes.extend([scope_stack[-1]] * (len(use_entries) - before))
             if pos < length and tokens[pos][0] == ";":
                 pos += 1
             index = pos
             continue
         if tok == "{":
             brace_stack.append(False)
+            parents.append(scope_stack[-1])
+            scope_stack.append(len(parents) - 1)
             index += 1
             continue
         if tok == "}":
-            if brace_stack and brace_stack.pop():
-                mod_stack.pop()
+            if brace_stack:
+                scope_stack.pop()
+                if brace_stack.pop():
+                    mod_stack.pop()
             index += 1
             continue
         if (
@@ -633,32 +647,70 @@ def extract_refs(path):
             while pos + 1 < length and tokens[pos][0] == "::" and is_ident(tokens[pos + 1][0]):
                 segs.append(strip_raw(tokens[pos + 1][0]))
                 pos += 2
-            path_refs.append((cur_mod, lineno, tuple(segs)))
+            path_refs.append((cur_mod, lineno, tuple(segs), scope_stack[-1]))
             index = pos
             continue
         index += 1
 
-    return use_entries, path_refs
+    return use_entries, use_scopes, path_refs, parents
 
 
-def resolve_segs(cur_mod, segs, aliases):
+def resolve_segs(cur_mod, segs, targets):
+    """Every module path `segs` can name; `targets(name)` gives an alias's own paths."""
     if not segs:
-        return None
+        return set()
     head = segs[0]
     if head == "crate":
-        return segs[1:]
+        return {segs[1:]}
     if head == "self":
-        return cur_mod + segs[1:]
+        return {cur_mod + segs[1:]}
     if head == "super":
         ups = 0
         while ups < len(segs) and segs[ups] == "super":
             ups += 1
         if ups > len(cur_mod):
-            return None
-        return cur_mod[:-ups] + segs[ups:]
-    if head in aliases:
-        return aliases[head] + segs[1:]
-    return None
+            return set()
+        return {cur_mod[:-ups] + segs[ups:]}
+    return {target + segs[1:] for target in targets(head)}
+
+
+def resolve_aliases(use_entries, use_scopes, parents):
+    """A lookup `(scope, name, skip) -> paths` over the file's `use` aliases.
+
+    The innermost scope that declares `name` decides, so two blocks can give
+    one alias different meanings. Declarations in one scope (behind `cfg`) all
+    count. Only paths leading to the parent module are kept, so each entry's
+    set grows within a finite range and the loop ends.
+    """
+    declared_in = [{} for _ in parents]
+    for index, entry in enumerate(use_entries):
+        alias, is_glob = entry[3], entry[4]
+        if alias and alias != "_" and not is_glob:
+            declared_in[use_scopes[index]].setdefault(alias, []).append(index)
+    values = [set() for _ in use_entries]
+
+    def lookup(scope, name, skip=None):
+        while scope is not None:
+            # An entry's own path resolves outside the alias it introduces.
+            entries = [index for index in declared_in[scope].get(name, ()) if index != skip]
+            if entries:
+                return set().union(*(values[index] for index in entries))
+            scope = parents[scope]
+        return set()
+
+    changed = True
+    while changed:
+        changed = False
+        for index, entry in enumerate(use_entries):
+            cur_mod, _line, segs, _alias, is_glob, leading_global = entry
+            if leading_global or is_glob:
+                continue
+            scope = use_scopes[index]
+            for path in resolve_segs(cur_mod, segs, lambda name: lookup(scope, name, index)):
+                if parent_prefix[:len(path)] == path and path not in values[index]:
+                    values[index].add(path)
+                    changed = True
+    return lookup
 
 
 # 1. Parse declared rows.
@@ -727,69 +779,46 @@ all_subdomains = on_disk | set(declared)
 
 
 def check_file(path, current_subdomain, owner_label, allowed):
-    use_entries, path_refs = extract_refs(path)
-    aliases_by_mod = {}
-    changed = True
-    while changed:
-        changed = False
-        for cur_mod, _line, segs, alias, is_glob, leading_global in use_entries:
-            if leading_global or is_glob or not alias or alias == "_":
-                continue
-            mod_aliases = aliases_by_mod.setdefault(cur_mod, {})
-            resolved = resolve_segs(cur_mod, segs, mod_aliases)
-            if (
-                resolved is not None
-                and len(resolved) <= len(parent_prefix)
-                and parent_prefix[:len(resolved)] == resolved
-            ):
-                if mod_aliases.get(alias) != resolved:
-                    mod_aliases[alias] = resolved
-                    changed = True
+    use_entries, use_scopes, path_refs, parents = extract_refs(path)
+    lookup = resolve_aliases(use_entries, use_scopes, parents)
 
     rel_file = os.path.relpath(path, os.getcwd())
     allowed_desc = ", ".join(sorted(allowed)) if allowed else "none"
     seen = set()
 
-    for cur_mod, lineno, segs, _alias, is_glob, leading_global in use_entries:
+    def check_path(resolved, lineno, verb):
+        if len(resolved) <= len(parent_prefix) or resolved[:len(parent_prefix)] != parent_prefix:
+            return
+        target = resolved[len(parent_prefix)]
+        if target not in all_subdomains or target == current_subdomain or target in allowed:
+            return
+        if (lineno, target) in seen:
+            return
+        seen.add((lineno, target))
+        fails.append(
+            f"{rel_file}:{lineno}: `{owner_label}` {verb} undeclared sibling "
+            f"`{parent}::{target}` (allowed: {allowed_desc}) (STD-02 R61)"
+        )
+
+    for index, (cur_mod, lineno, segs, _alias, is_glob, leading_global) in enumerate(use_entries):
         if leading_global:
             continue
-        resolved = resolve_segs(cur_mod, segs, aliases_by_mod.get(cur_mod, {}))
-        if resolved is None:
-            continue
-        if is_glob and resolved == parent_prefix:
-            key = (lineno, "*")
-            if key not in seen:
-                seen.add(key)
+        scope = use_scopes[index]
+        for resolved in sorted(
+            resolve_segs(cur_mod, segs, lambda name: lookup(scope, name, index))
+        ):
+            if not (is_glob and resolved == parent_prefix):
+                check_path(resolved, lineno, "imports")
+            elif (lineno, "*") not in seen:
+                seen.add((lineno, "*"))
                 fails.append(
                     f"{rel_file}:{lineno}: `{owner_label}` uses wildcard import of `{parent}`, "
                     f"which imports every sibling subdomain (STD-02 R61)"
                 )
-            continue
-        if len(resolved) > len(parent_prefix) and resolved[:len(parent_prefix)] == parent_prefix:
-            target = resolved[len(parent_prefix)]
-            if target in all_subdomains and target != current_subdomain and target not in allowed:
-                key = (lineno, target)
-                if key not in seen:
-                    seen.add(key)
-                    fails.append(
-                        f"{rel_file}:{lineno}: `{owner_label}` imports undeclared sibling "
-                        f"`{parent}::{target}` (allowed: {allowed_desc}) (STD-02 R61)"
-                    )
 
-    for cur_mod, lineno, segs in path_refs:
-        resolved = resolve_segs(cur_mod, segs, aliases_by_mod.get(cur_mod, {}))
-        if resolved is None:
-            continue
-        if len(resolved) > len(parent_prefix) and resolved[:len(parent_prefix)] == parent_prefix:
-            target = resolved[len(parent_prefix)]
-            if target in all_subdomains and target != current_subdomain and target not in allowed:
-                key = (lineno, target)
-                if key not in seen:
-                    seen.add(key)
-                    fails.append(
-                        f"{rel_file}:{lineno}: `{owner_label}` references undeclared sibling "
-                        f"`{parent}::{target}` (allowed: {allowed_desc}) (STD-02 R61)"
-                    )
+    for cur_mod, lineno, segs, scope in path_refs:
+        for resolved in sorted(resolve_segs(cur_mod, segs, lambda name: lookup(scope, name))):
+            check_path(resolved, lineno, "references")
 
 
 for name in sorted(on_disk):

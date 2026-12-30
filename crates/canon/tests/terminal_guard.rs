@@ -38,9 +38,35 @@ fn check_terminal_guard_catches_imported_stdout_and_stderr() {
     )
     .unwrap();
 
+    // An unclosed group ends at its semicolon; a comment marker inside a string
+    // hides nothing after it; a variable name is a breach inside a literal.
+    for (name, source) in [
+        (
+            "semicolon.rs",
+            "use other::{gone;\nuse std::io::{stdout};\n",
+        ),
+        (
+            "marker.rs",
+            "const URL: &str = \"https://x\"; use std::io::stderr;\n",
+        ),
+        ("variable.rs", "const NAME: &str = \"NO_COLOR\";\n"),
+    ] {
+        fs::write(root.join("crates/canon/src").join(name), source).unwrap();
+    }
+    // Sample code in strings and comments is neither an import nor a hang.
+    fs::write(
+        root.join("crates/canon/src/sample.rs"),
+        "const A: &str = \"use std::io::{stdout; more\";\nconst B: &str = r#\"\nuse std::io::stderr;\n\"#;\n// use std::io::stdout; \"TERM\"\n",
+    )
+    .unwrap();
+
     let out = temp.command(&script).output_with_deadline().unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
+    for expected in ["semicolon.rs:2:", "marker.rs:1:", "variable.rs:1:"] {
+        assert!(stderr.contains(expected), "{expected}: {stderr}");
+    }
+    assert!(!stderr.contains("sample.rs"), "{stderr}");
     assert!(
         stderr.contains("crates/canon/src/cli.rs"),
         "expected cli.rs in {stderr}"

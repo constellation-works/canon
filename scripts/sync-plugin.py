@@ -10,7 +10,9 @@ source no longer has. With --check it writes nothing and fails on:
   is not the workspace version in Cargo.toml ([workspace.package] version);
 - an MCP entry, in plugin/.mcp.json (Claude Code), the Codex manifest's
   mcpServers or plugin/mcp.json (Antigravity), other than `canon mcp`, the
-  binary found on PATH.
+  binary found on PATH;
+- a JSON file that is unreadable, or holds another shape than the object, list
+  or entry expected at the place the failure names.
 
 Each failure is one line on stderr, and any failure exits 1.
 """
@@ -32,11 +34,11 @@ MANIFESTS = (
     "plugin/.codex-plugin/plugin.json",
     "plugin/plugin.json",
 )
-# Each file holding an MCP entry, and the keys that lead to its servers.
+# Each file holding an MCP entry, and the key that holds its servers.
 SERVERS = (
-    ("plugin/.mcp.json", ("mcpServers",)),
-    ("plugin/.codex-plugin/plugin.json", ("mcpServers",)),
-    ("plugin/mcp.json", ("mcpServers",)),
+    ("plugin/.mcp.json", "mcpServers"),
+    ("plugin/.codex-plugin/plugin.json", "mcpServers"),
+    ("plugin/mcp.json", "mcpServers"),
 )
 MARKETPLACES = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
 
@@ -64,12 +66,28 @@ def workspace_version():
         return tomllib.load(handle)["workspace"]["package"]["version"]
 
 
+JSON_TYPES = {
+    dict: "an object", list: "a list", str: "a string", bool: "a boolean",
+    int: "a number", float: "a number", type(None): "null",
+}
+
+
+def has_type(value, wanted, where, report):
+    """Whether `value` is a `wanted`; report the type found at `where` when it is not."""
+    if isinstance(value, wanted):
+        return True
+    report(f"{where}: {JSON_TYPES[type(value)]}, expected {JSON_TYPES[wanted]}")
+    return False
+
+
 def read_json(relative, report):
+    """The JSON object in a file, or None once its problem is reported."""
     try:
-        return json.loads((ROOT / relative).read_text(encoding="utf-8"))
+        document = json.loads((ROOT / relative).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         report(f"{relative}: unreadable: {error}")
         return None
+    return document if has_type(document, dict, relative, report) else None
 
 
 def check_mirror(report):
@@ -99,7 +117,14 @@ def check_manifests(report):
         marketplace = read_json(relative, report)
         if marketplace is None:
             continue
-        entries = [entry for entry in marketplace.get("plugins", []) if entry.get("name") == NAME]
+        plugins = marketplace.get("plugins", [])
+        if not has_type(plugins, list, f"{relative}: plugins", report):
+            continue
+        objects = [
+            entry for index, entry in enumerate(plugins)
+            if has_type(entry, dict, f"{relative}: plugins[{index}]", report)
+        ]
+        entries = [entry for entry in objects if entry.get("name") == NAME]
         if len(entries) != 1:
             report(f"{relative}: {len(entries)} entries named {NAME!r}, expected 1")
         for entry in entries:
@@ -108,16 +133,19 @@ def check_manifests(report):
 
 
 def check_servers(report):
-    for relative, keys in SERVERS:
+    for relative, key in SERVERS:
         document = read_json(relative, report)
         if document is None:
             continue
-        for key in keys:
-            document = document.get(key, {}) if isinstance(document, dict) else {}
-        if set(document) != {NAME}:
-            report(f"{relative}: servers {sorted(document)}, expected [{NAME!r}]")
+        servers = document.get(key, {})
+        if not has_type(servers, dict, f"{relative}: {key}", report):
             continue
-        entry = dict(document[NAME])
+        if set(servers) != {NAME}:
+            report(f"{relative}: servers {sorted(servers)}, expected [{NAME!r}]")
+            continue
+        if not has_type(servers[NAME], dict, f"{relative}: {key}.{NAME}", report):
+            continue
+        entry = dict(servers[NAME])
         if entry.pop("type", "stdio") != "stdio" or entry != SERVER:
             report(f"{relative}: the {NAME!r} server is not `canon mcp` over stdio")
 
@@ -148,6 +176,8 @@ def main():
     check_mirror(failures.append)
     check_manifests(failures.append)
     check_servers(failures.append)
+    # The Codex manifest is read by both checks; name its problem once.
+    failures = list(dict.fromkeys(failures))
     if failures:
         print("\n".join(failures), file=sys.stderr)
         print(f"plugin: {len(failures)} problem(s)", file=sys.stderr)
