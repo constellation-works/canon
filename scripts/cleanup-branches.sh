@@ -32,7 +32,9 @@
 # changes (staged and working-tree) as patch files in a reported directory
 # (not deleted) and its ignored files, which may be user data, as a
 # .ignored.tar beside them, then force-removes the selected worktrees and
-# force-deletes the selected local branches. A directory with a valid
+# deletes the selected local branch refs only at their inspected commits.
+# A branch whose tip moves before deletion is kept and reported. Branch
+# configuration stays in place. A directory with a valid
 # CACHEDIR.TAG (Cargo's target/) is build output: it is named and not saved. A
 # worktree whose ignored files cannot be saved, or whose .ignored.tar would
 # hold more than CLEANUP_BRANCHES_IGNORED_MAX_BYTES bytes (default 268435456),
@@ -48,8 +50,10 @@
 # into main or agent-main is removed (including a missing worktree whose
 # registration is about to be pruned), its tip is pinned under
 # refs/cleanup-backups/<run>/ in the repository and reported with its SHA; when
-# the ref cannot be created the worktree or branch is kept. Each saved patch
-# reports the base commit it applies to. The patch directory is created under
+# the ref cannot be created the worktree or branch is kept. If a branch's
+# worktree and branch removals inspect different unmerged tips, the later
+# tip gets a separate ref so the earlier restore ref stays valid. Each saved
+# patch reports the base commit it applies to. The patch directory is created under
 # TMPDIR, /tmp or /var/tmp, whichever is the first whose canonical path lies
 # outside every selected worktree; when none does, the dirty worktree is kept
 # and the failure is reported, and a worktree with only ignored files is kept
@@ -79,9 +83,9 @@
 # reported without removing it or writing backups. A branch that a worktree
 # which stays holds (checked out there, or held by an in-progress rebase or
 # bisect there) is kept, named and counted as a failed removal, with no backup
-# ref written during the branch step; that is decided from Git's registrations
-# when the branch is reached. Exception: if a selected worktree checked out on
-# an unmerged branch is kept only after the worktree step pinned its tip (such
+# ref written if the holder is found before backup. Holders are checked again
+# after backup and any pin already written stays. If a selected worktree checked
+# out on an unmerged branch is kept only after the worktree step pinned its tip (such
 # as an unsavable backup, a late registration, containment, or lock change, a
 # missing worktree that reappeared or changed, or a failed removal), the
 # heads/<branch> ref written during the worktree step stays. When it cannot be
@@ -155,10 +159,13 @@ checkouts, main, agent-main and their checked-out branches.
               unmerged worktree (including missing worktrees
               before pruning) and of every unmerged branch it deletes under
               refs/cleanup-backups/<run>/ (restore with `git branch <name>
-              <ref>`), then force-remove selected worktrees and force-delete
-              selected local branches (DESTRUCTIVE). A directory with a valid
-              CACHEDIR.TAG, such as
-              Cargo's target/, is build output: it is named, not saved. A
+              <ref>`), then force-remove selected worktrees and delete selected
+              local branch refs only at their inspected commits (DESTRUCTIVE).
+              A branch whose tip moves before deletion is kept and reported.
+              Branch configuration stays in place. Different unmerged tips
+              seen for the same branch get separate restore refs. A directory
+              with a valid CACHEDIR.TAG, such as Cargo's target/, is build
+              output: it is named, not saved. A
               worktree is kept when its other ignored files cannot be saved
               or their .ignored.tar would hold more than
               CLEANUP_BRANCHES_IGNORED_MAX_BYTES (default 268435456). A failed
@@ -191,8 +198,10 @@ checkouts, main, agent-main and their checked-out branches.
               worktree which stays holds (checked out there, or held by an
               in-progress rebase or bisect there) is kept, named and counted as
               a failed removal, with no backup ref written during the branch
-              step. Exception: if a selected worktree checked out on an
-              unmerged branch is kept only after the worktree step pinned its
+              step if the holder is found before backup. Holders are checked
+              again after backup and any pin already written stays. If a
+              selected worktree checked out on an unmerged branch is kept
+              only after the worktree step pinned its
               tip (such as an unsavable backup, a late registration,
               containment, or lock change, a missing worktree that reappeared
               or changed, or a failed removal), the heads/<branch> ref written
@@ -1361,32 +1370,43 @@ verify_worktree_backup() {
 
 # Pin $2 (a commit) under the recovery namespace as $1 so the tip outlives the
 # removal of every ref and checkout that reached it. An existing ref that
-# already holds the same commit is reused. Fails unless the ref ends up on $2.
+# already holds the same commit is reused. Returns 2 if the name already
+# holds a different object, or 1 if the pin cannot be made.
 pin_tip() {
   local ref=$1
   local sha=$2
   local held
-  if held=$(git rev-parse --verify -q "$ref^{commit}" </dev/null 2>/dev/null) &&
-    [[ "$held" == "$sha" ]]; then
-    return 0
+  if held=$(git rev-parse --verify -q "$ref" </dev/null 2>/dev/null); then
+    if [[ "$held" != "$sha" ]]; then
+      return 2
+    fi
+    # A symbolic ref could stop reaching the commit when its target moves.
+    ! git symbolic-ref -q "$ref" </dev/null >/dev/null 2>&1
+    return
   fi
-  git update-ref "$ref" "$sha" </dev/null || return 1
-  held=$(git rev-parse --verify -q "$ref^{commit}" </dev/null 2>/dev/null) || return 1
-  [[ "$held" == "$sha" ]]
+  git update-ref --no-deref "$ref" "$sha" "" </dev/null || return 1
 }
 
 # Pin the unmerged tip $2 under $1 (a path below the run's namespace) and report
 # how to restore it. Merged tips stay reachable from main or agent-main and
-# need no pin. Returns 1, after reporting, when the pin cannot be made.
+# need no pin. Keep the first pin when the same name is seen at a new tip.
+# Returns 1, after reporting, when the pin cannot be made.
 preserve_unmerged_tip() {
   local name=$1
   local sha=$2
   local what=$3
   local ref="$recovery_ns/$name"
+  local pin_status=0
   if is_merged_commit "$sha"; then
     return 0
   fi
-  if ! pin_tip "$ref" "$sha"; then
+  pin_tip "$ref" "$sha" || pin_status=$?
+  if [[ "$pin_status" -eq 2 ]]; then
+    ref="$recovery_ns/tips/$sha/$name"
+    pin_status=0
+    pin_tip "$ref" "$sha" || pin_status=$?
+  fi
+  if [[ "$pin_status" -ne 0 ]]; then
     warn "failed to pin unmerged tip $sha as $ref; keeping $what"
     return 1
   fi
@@ -2856,8 +2876,9 @@ done
 
 echo "Removing branches..."
 for branch in ${selected_branches[@]+"${selected_branches[@]}"}; do
+  branch_ref="refs/heads/$branch"
   if ! branch_tip=$(
-    git rev-parse --verify -q "refs/heads/$branch^{commit}" </dev/null 2>/dev/null
+    git rev-parse --verify -q "$branch_ref^{commit}" </dev/null 2>/dev/null
   ); then
     record_kept_item branch "$branch" "failed to read branch tip; keeping: $branch"
     continue
@@ -2881,9 +2902,26 @@ for branch in ${selected_branches[@]+"${selected_branches[@]}"}; do
     record_kept_item branch "$branch"
     continue
   fi
+
+  # The ref transaction checks the old object ID, but does not check worktree
+  # holders. Refresh that guard after backup, immediately before deletion.
+  if ! branch_holder "$branch"; then
+    holder_reason="cannot establish whether a worktree holds it"
+  fi
+  if [[ -n "$holder_reason" ]]; then
+    record_kept_item branch "$branch" "keeping branch $branch: $holder_reason"
+    continue
+  fi
+
   echo "Deleting branch: $branch"
-  if ! git branch -D "$branch" </dev/null; then
-    record_kept_item branch "$branch" "failed to delete branch: $branch"
+  if ! git update-ref --no-deref -d "$branch_ref" "$branch_tip" </dev/null; then
+    if current_tip=$(git rev-parse --verify -q "$branch_ref^{commit}" </dev/null 2>/dev/null) &&
+      [[ "$current_tip" != "$branch_tip" ]]; then
+      record_kept_item branch "$branch" \
+        "branch tip changed since inspection ($branch_tip to $current_tip); keeping: $branch"
+    else
+      record_kept_item branch "$branch" "failed to delete branch: $branch"
+    fi
   fi
 done
 

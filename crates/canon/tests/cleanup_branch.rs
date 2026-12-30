@@ -1853,12 +1853,49 @@ fn backup_moves_out_of_a_selected_worktree_reached_through_a_symlink() {
 #[test]
 fn confirm_pins_unmerged_branch_tips_so_removed_commits_can_be_restored() {
     let fixture = setup_repo_fixture();
-    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let late_tip = fixture_git_text(
+        &fixture,
+        &[
+            "commit-tree",
+            "refs/heads/agent-main^{tree}",
+            "-p",
+            "refs/heads/agent-main",
+            "-m",
+            "late branch tip",
+        ],
+    );
+    // Advance the branch after the script's last inspection, at the Git
+    // deletion call itself. Match the old deletion too to exercise the base.
+    let out = confirm_with_ref_move(
+        &fixture,
+        &late_tip,
+        r#"
+case "$*" in
+  'branch -D unmerged-local'|'update-ref --no-deref -d refs/heads/unmerged-local '*)
+    git update-ref refs/heads/unmerged-local "$TEST_LATE_TIP" || exit 99
+    ;;
+esac
+"#,
+    );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "{stderr}");
     let stdout = String::from_utf8_lossy(&out.stdout);
+    let branches = list_branches(&fixture.temp, &fixture.primary);
+    assert!(
+        branches.iter().any(|name| name == "unmerged-local"),
+        "cleanup deleted the advanced branch: {stdout}\n{stderr}"
+    );
+    assert_eq!(
+        fixture_git_text(&fixture, &["rev-parse", "refs/heads/unmerged-local"]),
+        late_tip
+    );
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("branch tip changed since inspection") && stderr.contains("unmerged-local"),
+        "{stderr}"
+    );
+    assert!(!branches.iter().any(|name| name == "orbit/task-1"));
 
-    // A branch with no checkout, and one that was checked out in a removed worktree.
+    // The inspected tip of the moved branch and the tip of a removed branch.
     let (local_ref, local_sha) = reported_tip(&stdout, "branch: unmerged-local");
     let (orbit_ref, orbit_sha) = reported_tip(&stdout, "branch: orbit/task-1");
     assert!(
@@ -1890,33 +1927,17 @@ fn confirm_pins_unmerged_branch_tips_so_removed_commits_can_be_restored() {
             .all(|line| !line.contains("merged-topic") && !line.contains("orbit/branch-only")),
         "{stdout}"
     );
-    assert!(!list_branches(&fixture.temp, &fixture.primary).contains(&"unmerged-local".into()));
-
     expire_unreachable(&fixture);
+    assert_reported_tips_resolve(&fixture, &stdout);
     for (git_ref, sha, subject) in [
         (&local_ref, &local_sha, "unmerged local"),
         (&orbit_ref, &orbit_sha, "orbit work"),
     ] {
-        let resolved = String::from_utf8(
-            git_in(
-                &fixture.temp,
-                &fixture.primary,
-                &["rev-parse", &format!("{git_ref}^{{commit}}")],
-            )
-            .stdout,
-        )
-        .unwrap();
-        assert_eq!(resolved.trim(), sha);
-        let log = String::from_utf8(
-            git_in(
-                &fixture.temp,
-                &fixture.primary,
-                &["log", "-1", "--format=%s", git_ref],
-            )
-            .stdout,
-        )
-        .unwrap();
-        assert_eq!(log.trim(), subject);
+        assert_ne!(sha, &late_tip);
+        assert_eq!(
+            fixture_git_text(&fixture, &["log", "-1", "--format=%s", git_ref]),
+            subject
+        );
     }
 
     // The operator restores a branch from the reported ref alone.
@@ -1941,6 +1962,96 @@ fn confirm_pins_unmerged_branch_tips_so_removed_commits_can_be_restored() {
         fs::read_to_string(restored.join("local.txt")).unwrap(),
         "local\n"
     );
+}
+
+#[test]
+fn confirm_preserves_both_tips_when_a_branch_moves_after_worktree_removal() {
+    for missing in [false, true] {
+        let fixture = setup_repo_fixture();
+        let original_tip = head_rev(&fixture.temp, &fixture.wt_dirty);
+        let late_tip = fixture_git_text(&fixture, &["rev-parse", "refs/heads/unmerged-local"]);
+        if missing {
+            fs::remove_dir_all(&fixture.wt_dirty).unwrap();
+        }
+        let out = confirm_with_ref_move(
+            &fixture,
+            &late_tip,
+            r#"
+if [ "$1" = worktree ] && [ "$2" = remove ] && [ "${4##*/}" = wt-dirty ]; then
+  git "$@" || exit $?
+  git update-ref refs/heads/orbit/task-1 "$TEST_LATE_TIP"
+  exit $?
+fi
+"#,
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "missing={missing}: {stderr}");
+        assert!(
+            !list_branches(&fixture.temp, &fixture.primary)
+                .iter()
+                .any(|name| name == "orbit/task-1")
+        );
+        expire_unreachable(&fixture);
+        assert_reported_tips_resolve(&fixture, &stdout);
+
+        let (old_ref, old_sha) = reported_tip(&stdout, "branch: orbit/task-1, worktree:");
+        assert_eq!(old_sha, original_tip);
+        let (new_ref, new_sha) = reported_tip(&stdout, "branch: orbit/task-1)");
+        assert_eq!(new_sha, late_tip);
+        assert_ne!(old_ref, new_ref);
+    }
+}
+
+fn confirm_with_ref_move(fixture: &RepoFixture, late_tip: &str, shim_body: &str) -> Output {
+    let inherited = fixture
+        .temp
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap_or_default();
+    let shim_dir = fixture.temp.elsewhere("move-ref-shim");
+    fs::create_dir_all(&shim_dir).unwrap();
+    support::write_executable(
+        &shim_dir.join("git"),
+        format!("#!/bin/sh\nPATH=\"$TEST_REAL_PATH\"\n{shim_body}\nexec git \"$@\"\n"),
+    );
+    let path =
+        std::env::join_paths(std::iter::once(shim_dir).chain(std::env::split_paths(&inherited)))
+            .unwrap();
+    fixture
+        .temp
+        .command(&fixture.script)
+        .arg("--confirm")
+        .current_dir(&fixture.wt_invoking)
+        .env("TMPDIR", &fixture.tmpdir)
+        .env("PATH", &path)
+        .env("TEST_REAL_PATH", &inherited)
+        .env("TEST_LATE_TIP", late_tip)
+        .output_with_deadline()
+        .unwrap()
+}
+
+fn fixture_git_text(fixture: &RepoFixture, args: &[&str]) -> String {
+    String::from_utf8(git_in(&fixture.temp, &fixture.primary, args).stdout)
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+fn assert_reported_tips_resolve(fixture: &RepoFixture, stdout: &str) {
+    for line in stdout.lines() {
+        if let Some(tip) = line.strip_prefix("Preserved unmerged tip: ") {
+            let (pair, _) = tip.split_once(" (").unwrap();
+            let (git_ref, sha) = pair.split_once(' ').unwrap();
+            assert_eq!(
+                fixture_git_text(fixture, &["rev-parse", git_ref]),
+                sha,
+                "{line}"
+            );
+        }
+    }
 }
 
 #[test]
