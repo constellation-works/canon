@@ -64,7 +64,7 @@ help:
 	@echo "                       skipped for a missing tool"
 	@echo "  make msrv             Check every target with the oldest supported Rust (CI's msrv job)"
 	@echo "  make build | fmt | install | clean"
-	@echo "  make cleanup-branches  List every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches; CONFIRM=1 saves uncommitted and ignored files, build output excepted, and force-removes them, keeping worktrees with failed or incomplete inspections, unsavable backups, staged or unreadable missing-worktree indexes, hidden edits, unsaved submodule work or locks, and any branch a kept worktree or an in-progress rebase or bisect holds; do not run on a host where an Orbit drain is in progress (DESTRUCTIVE)"
+	@echo "  make cleanup-branches  List every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches; CONFIRM=1 saves uncommitted and ignored files, build output excepted, and force-removes them, keeping worktrees with changed or unverifiable state since backup, failed or incomplete inspections, unsavable backups, staged or unreadable missing-worktree indexes, hidden edits, unsaved submodule work or locks, and any branch a kept worktree or an in-progress rebase or bisect holds; do not run on a host where an Orbit drain is in progress (DESTRUCTIVE)"
 
 # ---------------------------------------------------------------------------
 # Cargo targets: skipped while the workspace has no crate
