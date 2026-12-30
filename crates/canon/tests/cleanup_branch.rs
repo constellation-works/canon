@@ -806,6 +806,78 @@ fn confirm_preserves_staged_unstaged_and_untracked_changes_together() {
     fs::write(wt.join("unstaged.txt"), "u2\n").unwrap();
     fs::write(wt.join("untracked.txt"), "brand new file\n").unwrap();
 
+    // Fail only the append of a generated untracked patch, after the tracked
+    // working-tree diff has already been written. The marker proves the shim ran.
+    fs::write(wt.join("another-untracked.bin"), [0, 1, 255, 10]).unwrap();
+    let shim_dir = fixture.temp.elsewhere("append-failure-shim");
+    fs::create_dir_all(&shim_dir).unwrap();
+    let marker = shim_dir.join("fired");
+    support::write_executable(
+        &shim_dir.join("cat"),
+        "#!/bin/sh\ncase ${1-} in */untracked-one.patch) : > \"$APPEND_FAILURE_MARKER\"; exit 1;; esac\nexec /bin/cat \"$@\"\n",
+    );
+    let inherited = fixture
+        .temp
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap_or_default();
+    let mut path = shim_dir.as_os_str().to_owned();
+    path.push(":");
+    path.push(inherited);
+    for args in [&[][..], &["--confirm"][..]] {
+        if marker.exists() {
+            fs::remove_file(&marker).unwrap();
+        }
+        let failed = fixture
+            .temp
+            .command(&fixture.script)
+            .args(args)
+            .current_dir(&fixture.wt_invoking)
+            .env("TMPDIR", &fixture.tmpdir)
+            .env("PATH", &path)
+            .env("APPEND_FAILURE_MARKER", &marker)
+            .output_with_deadline()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&failed.stdout);
+        let stderr = String::from_utf8_lossy(&failed.stderr);
+        assert!(
+            marker.exists(),
+            "append failure was not injected: {stdout} {stderr}"
+        );
+        if args.is_empty() {
+            assert_eq!(failed.status.code(), Some(0), "{stderr}");
+            let line = stdout
+                .lines()
+                .find(|line| line.contains("wt-dirty"))
+                .unwrap_or_else(|| panic!("missing dirty worktree: {stdout}"));
+            assert!(line.contains("UNSAVABLE"), "{line}");
+        } else {
+            assert_eq!(failed.status.code(), Some(1), "{stderr}");
+            assert!(
+                stderr.contains("cannot append untracked path to patch"),
+                "{stderr}"
+            );
+            assert!(
+                stderr.contains("failed to save uncommitted changes"),
+                "{stderr}"
+            );
+        }
+        assert!(wt.exists());
+        assert!(
+            list_branches(&fixture.temp, &fixture.primary).contains(&"orbit/task-1".to_string())
+        );
+        assert_eq!(
+            fs::read(wt.join("untracked.txt")).unwrap(),
+            b"brand new file\n"
+        );
+        assert_eq!(
+            fs::read(wt.join("another-untracked.bin")).unwrap(),
+            [0, 1, 255, 10]
+        );
+    }
+
     let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
@@ -876,6 +948,10 @@ fn confirm_preserves_staged_unstaged_and_untracked_changes_together() {
     assert_eq!(
         fs::read_to_string(verify_wt.join("untracked.txt")).unwrap(),
         "brand new file\n"
+    );
+    assert_eq!(
+        fs::read(verify_wt.join("another-untracked.bin")).unwrap(),
+        [0, 1, 255, 10]
     );
 }
 
