@@ -535,6 +535,56 @@ fn dry_run_with_split_index_reports_same_plan_and_keeps_index_files_untouched() 
 }
 
 #[test]
+fn dry_run_keeps_missing_split_index_files_untouched() {
+    let fixture = setup_repo_fixture();
+    let dir = &fixture.wt_merged;
+    git_in(&fixture.temp, dir, &["update-index", "--split-index"]);
+    let index = index_file(&fixture.temp, dir);
+    let git_dir = index.parent().unwrap();
+    let mut watched = vec![index.clone()];
+    watched.extend(
+        fs::read_dir(git_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("sharedindex.")
+            }),
+    );
+    assert!(watched.len() > 1, "split index has no shared index file");
+    for path in &watched {
+        let aged = fixture
+            .temp
+            .command("touch")
+            .args(["-t", "200101010000"])
+            .arg(path)
+            .output_with_deadline()
+            .expect("run touch");
+        assert!(aged.status.success(), "touch failed for {}", path.display());
+    }
+    let before: Vec<_> = watched.iter().map(|path| file_stamp(path)).collect();
+    fs::remove_dir_all(dir).unwrap();
+
+    let output = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for (path, stamp) in watched.iter().zip(before) {
+        assert_eq!(
+            file_stamp(path),
+            stamp,
+            "dry run changed {}",
+            path.display()
+        );
+    }
+}
+
+#[test]
 fn confirm_saves_dirty_worktree_patches_and_removes_selected_items() {
     let fixture = setup_repo_fixture();
 
