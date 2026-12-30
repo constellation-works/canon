@@ -54,12 +54,12 @@ pub enum Outcome {
     },
 }
 
-/// Why an `init` command wrote nothing.
+/// Why an `init` command could not finish.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// Something `init` would write is already there; nothing was written.
-    #[error("{root}: {path} already exists; init writes nothing over it", root = root.display())]
+    /// A target was already present at precheck or claimed during publication.
+    #[error("{root}: {path} already exists; init kept the existing entry", root = root.display())]
     Exists {
         /// The root as given.
         root: PathBuf,

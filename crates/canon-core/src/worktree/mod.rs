@@ -29,6 +29,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::format::is_plain_segment;
 use error::classify;
 
+pub(crate) use dir::CreatedDir;
 pub use error::Error;
 #[cfg(test)]
 pub(crate) use probe::{
@@ -37,6 +38,7 @@ pub(crate) use probe::{
     install_after_stamp, install_before_compare,
 };
 pub(crate) use stamp::Stamp;
+pub(crate) use write::CreatedFile;
 
 /// The most bytes one file may hold when read.
 pub const FILE_CAP: u64 = 4 << 20;
@@ -262,6 +264,20 @@ pub enum Mode {
     Plain,
     /// `0755`.
     Executable,
+}
+
+/// Whether two metadata records identify the same filesystem entry.
+fn same_file(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        left.dev() == right.dev() && left.ino() == right.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (left, right);
+        false
+    }
 }
 
 /// Metadata at `full` without following a link at its last component;

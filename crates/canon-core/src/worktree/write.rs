@@ -4,7 +4,7 @@
 
 #[cfg(test)]
 use std::cell::Cell;
-use std::io::Write as _;
+use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -15,7 +15,7 @@ use super::probe::{
     before_compare, before_rollback, injected_sync_failure, take_post_link_error,
     undo_cleanup_failure,
 };
-use super::{Error, Mode, Worktree};
+use super::{Error, Mode, Worktree, same_file};
 use crate::format::vendor::digest;
 
 /// Distinguishes the temporary files of concurrent writes in one process.
@@ -61,12 +61,18 @@ impl Worktree {
     /// link, names something other than a regular file, or the removal or
     /// the restore fails.
     pub fn remove_unchanged(&self, path: &str, expected: &[u8]) -> Result<(), Error> {
-        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let name = format!(".canon-{}-{counter}.del", std::process::id());
-        let aside = path
-            .rsplit_once('/')
-            .map_or(name.clone(), |(parent, _)| format!("{parent}/{name}"));
-        self.remove_unchanged_aside(path, expected, &aside)
+        self.remove_matching(path, expected, None)
+    }
+
+    /// Remove a file created by this invocation while both its identity and
+    /// its contents still match. A peer's replacement with identical contents
+    /// is kept too.
+    pub(crate) fn remove_created(
+        &self,
+        path: &str,
+        created: &CreatedFile<'_>,
+    ) -> Result<(), Error> {
+        self.remove_matching(path, created.expected, Some(created))
     }
 
     /// Recover a file moved aside by [`Worktree::remove_unchanged_aside`].
@@ -177,69 +183,7 @@ impl Worktree {
         expected: &[u8],
         aside: &str,
     ) -> Result<(), Error> {
-        let full = self.contained(path)?;
-        let aside_full = self.contained(aside)?;
-        let changed = || Error::Changed {
-            path: path.to_owned(),
-        };
-        let io = |source| Error::Io {
-            path: path.to_owned(),
-            source,
-        };
-        let meta = match std::fs::symlink_metadata(&full) {
-            Ok(meta) => meta,
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-                return Err(changed());
-            }
-            Err(source) => return Err(classify(path, source)),
-        };
-        if !meta.file_type().is_file() {
-            return Err(Error::NotRegular {
-                path: path.to_owned(),
-            });
-        }
-        let parent = full.parent().ok_or_else(|| Error::OutsideRoot {
-            path: path.to_owned(),
-        })?;
-        if aside_full.parent() != Some(parent) {
-            return Err(Error::OutsideRoot {
-                path: aside.to_owned(),
-            });
-        }
-        match std::fs::symlink_metadata(&aside_full) {
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
-            Ok(_) => {
-                return Err(Error::Exists {
-                    path: aside.to_owned(),
-                });
-            }
-            Err(source) => return Err(classify(aside, source)),
-        }
-        match std::fs::rename(&full, &aside_full) {
-            Ok(()) => {}
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-                return Err(changed());
-            }
-            Err(source) => return Err(classify(path, source)),
-        }
-        before_compare(&aside_full);
-        let regular =
-            std::fs::symlink_metadata(&aside_full).is_ok_and(|now| now.file_type().is_file());
-        let matches = regular && std::fs::read(&aside_full).is_ok_and(|now| now == expected);
-        if matches {
-            std::fs::remove_file(&aside_full).map_err(io)?;
-            return sync_dir(parent).map_err(io);
-        }
-        // Put it back without replacing anything written at `path` since.
-        let restored =
-            std::fs::hard_link(&aside_full, &full).and_then(|()| std::fs::remove_file(&aside_full));
-        match restored {
-            Ok(()) => Err(changed()),
-            Err(source) => Err(Error::Io {
-                path: format!("{path} (kept as {})", aside_full.display()),
-                source,
-            }),
-        }
+        self.remove_matching_aside(path, expected, aside, None)
     }
 
     /// Write `bytes` to `path`: a replaced file keeps its mode, a new one
@@ -339,13 +283,20 @@ impl Worktree {
     /// When that cleanup also fails, [`Error::Undo`] keeps the post-link
     /// failure, each cleanup failure, and any path that may still be present.
     pub fn create(&self, path: &str, bytes: &[u8], mode: Mode) -> Result<(), Error> {
+        self.create_recording(path, bytes, mode).map(drop)
+    }
+
+    /// Create a file and retain proof of its identity for a later rollback.
+    pub(crate) fn create_recording<'bytes>(
+        &self,
+        path: &str,
+        bytes: &'bytes [u8],
+        mode: Mode,
+    ) -> Result<CreatedFile<'bytes>, Error> {
         let full = self.contained(path)?;
-        // `_open` stays open until this call returns: while it is open the
-        // inode in `identity` cannot be freed and handed to a replacement,
-        // so rollback never mistakes a peer's new file for the one linked here.
-        let (parent, temp, _open) = staged(&full, path, new_permissions(mode), bytes)?;
-        let identity = match file_identity(&temp) {
-            Ok(identity) => identity,
+        let (parent, temp, file) = staged(&full, path, new_permissions(mode), bytes)?;
+        let metadata = match file.metadata() {
+            Ok(metadata) => metadata,
             Err(source) => {
                 let _ignored = std::fs::remove_file(&temp);
                 return Err(Error::Io {
@@ -354,59 +305,164 @@ impl Worktree {
                 });
             }
         };
+        let created = CreatedFile {
+            file,
+            metadata,
+            expected: bytes,
+        };
         // A hard link, unlike a rename, refuses a target that exists. The
-        // link and the temp share `identity` until the name is replaced.
+        // link and the temp share the held inode until a name is replaced.
         let linked = std::fs::hard_link(&temp, &full);
         match linked {
             Ok(()) => {
                 if let Some(source) = take_post_link_error() {
-                    return Err(undo_create(path, &full, &temp, parent, identity, source));
+                    return Err(undo_create(path, &full, &temp, parent, &created, source));
                 }
                 if let Err(source) = std::fs::remove_file(&temp) {
-                    return Err(undo_create(path, &full, &temp, parent, identity, source));
+                    return Err(undo_create(path, &full, &temp, parent, &created, source));
                 }
                 match sync_dir(parent) {
-                    Ok(()) => Ok(()),
-                    Err(source) => Err(undo_create(path, &full, &temp, parent, identity, source)),
+                    Ok(()) => Ok(created),
+                    Err(source) => Err(undo_create(path, &full, &temp, parent, &created, source)),
                 }
             }
             Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {
-                let _ignored = std::fs::remove_file(&temp);
+                let _ignored = remove_if_owned(&temp, &created);
                 Err(Error::Exists {
                     path: path.to_owned(),
                 })
             }
             Err(source) => {
-                let _ignored = std::fs::remove_file(&temp);
+                let _ignored = remove_if_owned(&temp, &created);
                 Err(classify(path, source))
             }
         }
     }
-}
 
-/// Device and inode of the file [`Worktree::create`] linked.
-///
-/// On a platform with no stable file identity the struct is empty, and
-/// rollback still unlinks the target by name.
-#[derive(Clone, Copy)]
-struct FileIdentity {
-    #[cfg(unix)]
-    device: u64,
-    #[cfg(unix)]
-    inode: u64,
-}
-
-/// Whether two names still refer to the same file after a recovery link.
-fn same_file(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        left.dev() == right.dev() && left.ino() == right.ino()
+    fn remove_matching(
+        &self,
+        path: &str,
+        expected: &[u8],
+        created: Option<&CreatedFile<'_>>,
+    ) -> Result<(), Error> {
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let name = format!(".canon-{}-{counter}.del", std::process::id());
+        let aside = path
+            .rsplit_once('/')
+            .map_or(name.clone(), |(parent, _)| format!("{parent}/{name}"));
+        self.remove_matching_aside(path, expected, &aside, created)
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (left, right);
-        false
+
+    fn remove_matching_aside(
+        &self,
+        path: &str,
+        expected: &[u8],
+        aside: &str,
+        created: Option<&CreatedFile<'_>>,
+    ) -> Result<(), Error> {
+        let full = self.contained(path)?;
+        let aside_full = self.contained(aside)?;
+        let changed = || Error::Changed {
+            path: path.to_owned(),
+        };
+        let io = |source| Error::Io {
+            path: path.to_owned(),
+            source,
+        };
+        let meta = match std::fs::symlink_metadata(&full) {
+            Ok(meta) => meta,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                return Err(changed());
+            }
+            Err(source) => return Err(classify(path, source)),
+        };
+        if !meta.file_type().is_file() {
+            return Err(Error::NotRegular {
+                path: path.to_owned(),
+            });
+        }
+        if let Some(created) = created
+            && !created.still_matches(&full).map_err(io)?
+        {
+            return Err(changed());
+        }
+        let parent = full.parent().ok_or_else(|| Error::OutsideRoot {
+            path: path.to_owned(),
+        })?;
+        if aside_full.parent() != Some(parent) {
+            return Err(Error::OutsideRoot {
+                path: aside.to_owned(),
+            });
+        }
+        match std::fs::symlink_metadata(&aside_full) {
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(_) => {
+                return Err(Error::Exists {
+                    path: aside.to_owned(),
+                });
+            }
+            Err(source) => return Err(classify(aside, source)),
+        }
+        match std::fs::rename(&full, &aside_full) {
+            Ok(()) => {}
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                return Err(changed());
+            }
+            Err(source) => return Err(classify(path, source)),
+        }
+        before_compare(&aside_full);
+        let matches = if let Some(created) = created {
+            created.still_matches(&aside_full).unwrap_or(false)
+        } else {
+            let regular =
+                std::fs::symlink_metadata(&aside_full).is_ok_and(|now| now.file_type().is_file());
+            regular && std::fs::read(&aside_full).is_ok_and(|now| now == expected)
+        };
+        if matches {
+            std::fs::remove_file(&aside_full).map_err(io)?;
+            return sync_dir(parent).map_err(io);
+        }
+        // Put it back without replacing anything written at `path` since.
+        let restored =
+            std::fs::hard_link(&aside_full, &full).and_then(|()| std::fs::remove_file(&aside_full));
+        match restored {
+            Ok(()) => Err(changed()),
+            Err(source) => Err(Error::Io {
+                path: format!("{path} (kept as {})", aside_full.display()),
+                source,
+            }),
+        }
+    }
+}
+
+/// Keep the published inode allocated even if a peer unlinks its name.
+pub(crate) struct CreatedFile<'bytes> {
+    file: std::fs::File,
+    metadata: std::fs::Metadata,
+    expected: &'bytes [u8],
+}
+
+impl CreatedFile<'_> {
+    /// Check the name without following a replacement link, then read the
+    /// held file up to one byte more than the bytes originally written.
+    fn still_matches(&self, path: &Path) -> std::io::Result<bool> {
+        let named = match std::fs::symlink_metadata(path) {
+            Ok(named) => named,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(source) => return Err(source),
+        };
+        if !same_file(&named, &self.metadata)
+            || named.permissions() != self.metadata.permissions()
+            || named.len() != self.metadata.len()
+        {
+            return Ok(false);
+        }
+        let mut held = &self.file;
+        held.rewind()?;
+        let mut bytes = Vec::new();
+        held.take(self.metadata.len().saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        Ok(bytes == self.expected)
     }
 }
 
@@ -428,6 +484,7 @@ fn staged<'full>(
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temp = parent.join(format!(".canon-{}-{counter}.tmp", std::process::id()));
     let mut file = std::fs::OpenOptions::new()
+        .read(true)
         .write(true)
         .create_new(true)
         .open(&temp)
@@ -469,17 +526,15 @@ pub(super) fn sync_dir(_dir: &Path) -> std::io::Result<()> {
 /// Remove a newly linked target and its staged name after a post-link
 /// failure, syncing the directory again so the undo is durable when possible.
 ///
-/// The target is removed only while it is still `identity`. A missing,
-/// replaced or unreadable name is kept (STD-03 R29). The staged name is
-/// always removed; it is a unique name this call created. The returned
-/// error keeps `cause`. When cleanup fails, it also names each cleanup
-/// failure and every path that may still be present.
+/// Both names are removed only while they still identify the unchanged file
+/// this call created (STD-03 R29). The returned error keeps `cause`. When
+/// cleanup fails, it also names each failure and every path that may remain.
 fn undo_create(
     path: &str,
     full: &Path,
     temp: &Path,
     parent: &Path,
-    identity: FileIdentity,
+    created: &CreatedFile<'_>,
     cause: std::io::Error,
 ) -> Error {
     before_rollback(full);
@@ -487,7 +542,7 @@ fn undo_create(
     let mut remaining = Vec::new();
     let target_cleanup = match undo_cleanup_failure(full) {
         Some(source) => Err(source),
-        None => remove_if_owned(full, identity),
+        None => remove_if_owned(full, created),
     };
     if let Err(source) = target_cleanup {
         cleanup.push(Error::Io {
@@ -498,7 +553,7 @@ fn undo_create(
     }
     let temp_cleanup = match undo_cleanup_failure(temp) {
         Some(source) => Err(source),
-        None => remove_ignoring_missing(temp),
+        None => remove_if_owned(temp, created),
     };
     if let Err(source) = temp_cleanup {
         let staged = staged_label(path, temp);
@@ -548,53 +603,19 @@ fn staged_label(path: &str, temp: &Path) -> String {
     }
 }
 
-/// Unlink `path` only when it still names `identity`.
+/// Unlink `path` only when it still names the unchanged created file.
 ///
 /// The comparison and the unlink are two calls. A replacement that arrives
 /// between them can still be removed: this platform has no unlink-if-inode.
 /// A name that cannot be identified is kept and the error is returned.
-fn remove_if_owned(path: &Path, identity: FileIdentity) -> std::io::Result<()> {
-    if !still_owned(path, identity)? {
+fn remove_if_owned(path: &Path, created: &CreatedFile<'_>) -> std::io::Result<()> {
+    if !created.still_matches(path)? {
         return Ok(());
     }
-    remove_ignoring_missing(path)
-}
-
-fn remove_ignoring_missing(path: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
         result => result,
     }
-}
-
-#[cfg(unix)]
-fn still_owned(path: &Path, identity: FileIdentity) -> std::io::Result<bool> {
-    use std::os::unix::fs::MetadataExt as _;
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) => Ok(meta.dev() == identity.device && meta.ino() == identity.inode),
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(source) => Err(source),
-    }
-}
-
-#[cfg(not(unix))]
-fn still_owned(_path: &Path, _identity: FileIdentity) -> std::io::Result<bool> {
-    Ok(true)
-}
-
-#[cfg(unix)]
-fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
-    use std::os::unix::fs::MetadataExt as _;
-    let meta = std::fs::symlink_metadata(path)?;
-    Ok(FileIdentity {
-        device: meta.dev(),
-        inode: meta.ino(),
-    })
-}
-
-#[cfg(not(unix))]
-fn file_identity(_path: &Path) -> std::io::Result<FileIdentity> {
-    Ok(FileIdentity {})
 }
 
 /// The permissions a new file takes.

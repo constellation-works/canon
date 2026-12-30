@@ -6,11 +6,25 @@ use std::path::{Path, PathBuf};
 use super::error::classify;
 use super::probe::dir_removal_failure;
 use super::write::sync_dir;
-use super::{Error, Worktree, join};
+use super::{Error, Worktree, join, same_file};
 
 /// A link's owner, its holder's owner and mode, and its target's directories.
 #[cfg(unix)]
 pub(crate) type LinkChain = (u32, (u32, u32), Vec<(u32, u32)>);
+
+/// A created directory's name and a handle that prevents inode reuse.
+pub(crate) struct CreatedDir {
+    /// The root-relative name, empty for the root itself.
+    pub(crate) path: String,
+    handle: std::fs::File,
+}
+
+impl CreatedDir {
+    fn open(path: String, full: &Path) -> Result<Self, Error> {
+        let handle = std::fs::File::open(full).map_err(|source| classify(&path, source))?;
+        Ok(Self { path, handle })
+    }
+}
 
 impl Worktree {
     /// Make the root a directory: create it, with its parents, when nothing
@@ -22,6 +36,14 @@ impl Worktree {
     /// it is anything but a directory; [`Error::Io`] when it cannot be created.
     pub fn make_root(&self) -> Result<bool, Error> {
         self.make_root_as(Access::Default)
+    }
+
+    /// Create the root if missing and retain its identity for rollback.
+    pub(crate) fn make_root_recording(&self) -> Result<Option<CreatedDir>, Error> {
+        if self.make_root()? {
+            return CreatedDir::open(String::new(), &self.root).map(Some);
+        }
+        Ok(None)
     }
 
     /// [`Worktree::make_root`], with every directory it creates closed to
@@ -97,8 +119,8 @@ impl Worktree {
         Ok(Some((0, 0)))
     }
 
-    /// Remove the root and everything beneath it. Only for a root this run
-    /// created with [`Worktree::make_root`], to undo it.
+    /// Remove the root and everything beneath it. The caller must own the
+    /// root and its entire contents.
     ///
     /// # Errors
     ///
@@ -119,23 +141,10 @@ impl Worktree {
     ///
     /// [`Error`] when the removal fails for another reason.
     pub fn remove_empty_root(&self) -> Result<bool, Error> {
-        match std::fs::remove_dir(&self.root) {
-            Ok(()) => Ok(true),
-            Err(source)
-                if matches!(
-                    source.kind(),
-                    std::io::ErrorKind::NotFound
-                        | std::io::ErrorKind::DirectoryNotEmpty
-                        | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
-                Ok(false)
-            }
-            Err(source) => Err(Error::Io {
-                path: self.root.display().to_string(),
-                source,
-            }),
-        }
+        prune_empty(&self.root).map_err(|source| Error::Io {
+            path: self.root.display().to_string(),
+            source,
+        })
     }
 
     /// Create the directory `path` and any missing parents beneath the root,
@@ -148,16 +157,16 @@ impl Worktree {
     /// [`Error`] when the path leaves the root, crosses a link, names a file,
     /// or the creation fails.
     pub fn create_dir(&self, path: &str) -> Result<Option<String>, Error> {
-        self.create_dir_as(path, Access::Default, &mut Vec::new())
+        self.create_dir_as(path, Access::Default, None)
     }
 
     /// Create directories while recording each one even if a later step fails.
     pub(crate) fn create_dir_recording(
         &self,
         path: &str,
-        created: &mut Vec<String>,
+        created: &mut Vec<CreatedDir>,
     ) -> Result<(), Error> {
-        self.create_dir_as(path, Access::Default, created)
+        self.create_dir_as(path, Access::Default, Some(created))
             .map(|_| ())
     }
 
@@ -168,7 +177,7 @@ impl Worktree {
     ///
     /// As [`Worktree::create_dir`].
     pub fn create_closed_dir(&self, path: &str) -> Result<Option<String>, Error> {
-        self.create_dir_as(path, Access::Closed, &mut Vec::new())
+        self.create_dir_as(path, Access::Closed, None)
     }
 
     /// Create the directory `path`, whose parent must already exist, and
@@ -193,6 +202,13 @@ impl Worktree {
         }
     }
 
+    /// Create a staging directory exclusively and retain its identity.
+    pub(crate) fn create_new_dir_recording(&self, path: String) -> Result<CreatedDir, Error> {
+        self.create_new_dir(&path)?;
+        let full = self.contained(&path)?;
+        CreatedDir::open(path, &full)
+    }
+
     /// Rename the directory `from` to `to`, which must not exist, and make
     /// the rename durable.
     ///
@@ -201,22 +217,18 @@ impl Worktree {
     /// [`Error`] when either path leaves the root or crosses a link, `to`
     /// is already there, or the rename fails.
     pub fn rename_dir(&self, from: &str, to: &str) -> Result<(), Error> {
-        let source_dir = self.contained(from)?;
-        let target = self.contained(to)?;
-        if self.exists(to)? {
-            return Err(Error::Exists {
-                path: to.to_owned(),
+        self.rename_dir_with(from, to, || {})
+    }
+
+    /// Track the created directory's new name even if syncing the rename fails.
+    pub(crate) fn rename_created_dir(&self, dir: &mut CreatedDir, to: &str) -> Result<(), Error> {
+        if !self.owns_dir(dir) {
+            return Err(Error::Changed {
+                path: dir.path.clone(),
             });
         }
-        std::fs::rename(&source_dir, &target).map_err(|source| classify(to, source))?;
-        super::probe::after_dir_rename(&source_dir, &target);
-        let parent = target.parent().ok_or_else(|| Error::OutsideRoot {
-            path: to.to_owned(),
-        })?;
-        sync_dir(parent).map_err(|source| Error::Io {
-            path: to.to_owned(),
-            source,
-        })
+        let from = dir.path.clone();
+        self.rename_dir_with(&from, to, || to.clone_into(&mut dir.path))
     }
 
     /// Remove the directory `path` and everything beneath it; nothing there
@@ -253,33 +265,81 @@ impl Worktree {
     /// removal fails for another reason.
     pub fn prune_dir(&self, path: &str) -> Result<bool, Error> {
         let full = self.contained(path)?;
-        match std::fs::remove_dir(&full) {
-            Ok(()) => Ok(true),
-            Err(source)
-                if matches!(
-                    source.kind(),
-                    std::io::ErrorKind::NotFound
-                        | std::io::ErrorKind::DirectoryNotEmpty
-                        | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
-                Ok(false)
-            }
-            Err(source) => Err(classify(path, source)),
+        prune_empty(&full).map_err(|source| classify(path, source))
+    }
+
+    /// Whether the original directory still occupies its recorded name.
+    pub(crate) fn owns_dir(&self, dir: &CreatedDir) -> bool {
+        self.created_dir_path(dir).is_some()
+    }
+
+    /// Prune a created directory only if its name still identifies it and
+    /// the filesystem confirms it is empty at removal.
+    pub(crate) fn prune_created_dir(&self, dir: &CreatedDir) {
+        if let Some(full) = self.created_dir_path(dir) {
+            prune_empty(&full).ok();
         }
+    }
+
+    fn created_dir_path(&self, dir: &CreatedDir) -> Option<PathBuf> {
+        let full = if dir.path.is_empty() {
+            self.root.components().collect()
+        } else {
+            self.contained(&dir.path).ok()?
+        };
+        let named = std::fs::symlink_metadata(&full).ok()?;
+        let held = dir.handle.metadata().ok()?;
+        (named.is_dir() && same_file(&named, &held)).then_some(full)
+    }
+
+    fn rename_dir_with(&self, from: &str, to: &str, renamed: impl FnOnce()) -> Result<(), Error> {
+        let source_dir = self.contained(from)?;
+        let target = self.contained(to)?;
+        if self.exists(to)? {
+            return Err(Error::Exists {
+                path: to.to_owned(),
+            });
+        }
+        std::fs::rename(&source_dir, &target).map_err(|source| classify(to, source))?;
+        renamed();
+        super::probe::after_dir_rename(&source_dir, &target);
+        let parent = target.parent().ok_or_else(|| Error::OutsideRoot {
+            path: to.to_owned(),
+        })?;
+        sync_dir(parent).map_err(|source| Error::Io {
+            path: to.to_owned(),
+            source,
+        })
     }
 
     /// [`Worktree::make_root`] creating with `access`.
     fn make_root_as(&self, access: Access) -> Result<bool, Error> {
         let root = self.root.display().to_string();
         let normalized: PathBuf = self.root.components().collect();
-        match std::fs::symlink_metadata(&normalized) {
+        let metadata = match std::fs::symlink_metadata(&normalized) {
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-                builder(access, true)
-                    .create(&self.root)
-                    .map_err(|source| Error::Io { path: root, source })?;
-                Ok(true)
+                if let Some(parent) = normalized
+                    .parent()
+                    .filter(|path| !path.as_os_str().is_empty())
+                {
+                    builder(access, true)
+                        .create(parent)
+                        .map_err(|source| Error::Io {
+                            path: root.clone(),
+                            source,
+                        })?;
+                }
+                match builder(access, false).create(&normalized) {
+                    Ok(()) => return Ok(true),
+                    Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {
+                        std::fs::symlink_metadata(&normalized)
+                    }
+                    Err(source) => return Err(Error::Io { path: root, source }),
+                }
             }
+            metadata => metadata,
+        };
+        match metadata {
             Err(source) => Err(Error::Io { path: root, source }),
             Ok(meta) if meta.file_type().is_symlink() => Err(Error::Link {
                 component: normalized
@@ -297,7 +357,7 @@ impl Worktree {
         &self,
         path: &str,
         access: Access,
-        recorded: &mut Vec<String>,
+        mut recorded: Option<&mut Vec<CreatedDir>>,
     ) -> Result<Option<String>, Error> {
         self.contained(path)?;
         let mut created = None;
@@ -308,7 +368,9 @@ impl Worktree {
             match builder(access, false).create(&full) {
                 Ok(()) => {
                     created.get_or_insert_with(|| prefix.clone());
-                    recorded.push(prefix.clone());
+                    if let Some(recorded) = recorded.as_deref_mut() {
+                        recorded.push(CreatedDir::open(prefix.clone(), &full)?);
+                    }
                     continue;
                 }
                 Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -337,6 +399,24 @@ enum Access {
     Default,
     /// At most `0755`: never writable by group or other users.
     Closed,
+}
+
+/// Let the filesystem check emptiness as part of the removal.
+fn prune_empty(full: &Path) -> std::io::Result<bool> {
+    match std::fs::remove_dir(full) {
+        Ok(()) => Ok(true),
+        Err(source)
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::NotFound
+                    | std::io::ErrorKind::DirectoryNotEmpty
+                    | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(source) => Err(source),
+    }
 }
 
 /// A directory builder for `access`, creating parents when `recursive`.
