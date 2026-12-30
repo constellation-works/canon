@@ -1776,8 +1776,8 @@ worktree_links_own_git_dir() {
 
 # Classify a missing checkout's index without reading its absent working tree.
 # Only a readable, unlocked index identical to HEAD is safe to discard.
-# Intent-to-add entries are made visible to diff; unmerged entries and Git
-# errors are kept just like staged changes.
+# The diff includes intent-to-add entries and staged gitlinks regardless of
+# submodule ignore settings. Unmerged entries and Git errors also keep it.
 missing_index_is_clean() {
   local git_dir=$1 rc=0 unmerged
   [[ -f "$git_dir/index" && -r "$git_dir/index" && ! -L "$git_dir/index" ]] || return 1
@@ -1786,7 +1786,7 @@ missing_index_is_clean() {
     ls-files --unmerged </dev/null 2>/dev/null) || return 1
   [[ -z "$unmerged" ]] || return 1
   GIT_INDEX_FILE="$git_dir/index" git --no-optional-locks --git-dir="$git_dir" \
-    diff --cached --quiet --no-ext-diff --ita-visible-in-index HEAD -- \
+    diff --cached --quiet --no-ext-diff --ignore-submodules=none --ita-visible-in-index HEAD -- \
     </dev/null 2>/dev/null || rc=$?
   [[ "$rc" -eq 0 ]]
 }
