@@ -2,6 +2,8 @@
 
 npm proxy for the [canon](https://github.com/constellation-works/canon) CLI.
 
+**Installing today.** No published release carries `canon-release.txt` yet. For `@orbit-tools/canon@0.2.0`, follow the [v0.2.0 npm instructions](https://github.com/constellation-works/canon/blob/v0.2.0/npm/README.md#usage), which use signed checksums without authenticating the tag.
+
 The package holds no native binary. It requests `canon-<target>` from the GitHub Release tagged `v` plus this package's version. Node's `crypto` checks the RSA PKCS#1 v1.5 / SHA-256 signature in `canon-checksums.txt.sig` against the embedded [canon release key](../release-signing.pub), the same key `install.sh` trusts.
 
 The signed `canon-checksums.txt` covers `canon-release.txt`. After checking its digest, the installer matches the manifest against the product `canon`, the exact requested tag, and every expected filename, platform and digest in the list. Only then does it download the binary, verify its SHA-256 and install it. Missing, repeated, malformed or inconsistent metadata, an unsupported platform or a verification failure stops installation and preserves any existing binary.

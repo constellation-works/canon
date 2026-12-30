@@ -26,6 +26,8 @@ Under npm 12 or `--ignore-scripts`, the first `canon` command downloads and veri
 
 ## Install from a release
 
+**Installing today.** No published release carries `canon-release.txt` yet. To install `v0.2.0`, follow the [v0.2.0 installation guide](https://github.com/constellation-works/canon/blob/v0.2.0/docs/reference/install.md#install-from-a-release), which verifies the signed checksums without authenticating the tag.
+
 Use a [release](https://github.com/constellation-works/canon/releases) that includes `canon-release.txt`. Replace `vX.Y.Z` in both steps with its exact tag. You need `curl`, `openssl`, `awk`, `cmp` and either `sha256sum` or `shasum`.
 
 **Older releases.** Releases through `v0.2.0` lack the manifest. The new installers and these commands refuse them. Build from a trusted checkout of the older tag if you need it. Earlier installers can still select their original filenames on new releases, but they cannot authenticate the tag. Release `v0.1.0` also lacks a signature.
