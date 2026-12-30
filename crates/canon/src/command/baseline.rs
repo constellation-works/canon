@@ -26,9 +26,9 @@ raises an entry. --admit 'STD-nn §Rn' records one rule's current counts:
 its entries become what the scripts print now, a path with findings and no
 entry included. The rule must have an [[adopt.deviation]] in canon.toml.
 The file is written whole, sorted by standard, rule number and path, and
-removed when no entry is left. It refuses a canon.baseline it cannot read
-and a run whose output was cut, and writes nothing then. It commits
-nothing.";
+removed when no entry is left. It refuses a canon.baseline it cannot read,
+a run whose output was cut, and an admitted path the file cannot represent.
+It writes nothing on refusal and commits nothing.";
 
 /// Arguments to `baseline`, and the `baseline` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]

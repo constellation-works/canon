@@ -205,6 +205,57 @@ fn admit_records_one_deviated_rules_current_counts() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn admit_refuses_unrepresentable_paths_without_mutating_the_baseline() {
+    let fx = Fixture::new();
+    let canon = fx.canon("canon");
+    std::fs::write(
+        canon.join("standards/STD-01-todo-comments/checks/todo-item.sh"),
+        "#!/bin/sh\nprintf 'STD-01 §R1 src/a.rs: one\\nSTD-01 §R1 src/a.rs: two\\nSTD-01 §R1 src/b.rs: three\\n'\ncat finding.txt\nexit 1\n",
+    ).unwrap();
+    fx.git(&canon, &["init", "-q", "-b", "main"]);
+    fx.git(&canon, &["add", "-A"]);
+    fx.git(&canon, &["commit", "-q", "-m", "canon v1"]);
+    fx.serve(URL, &canon);
+    let dir = adopter(&fx, &canon, true);
+    let original = "STD-01 §R1\t1\tsrc/a.rs\n";
+    for path in ["src/a\tb.rs", "src/a\rb.rs", ""] {
+        for existing in [false, true] {
+            let baseline = dir.join("canon.baseline");
+            if existing {
+                std::fs::write(&baseline, original).unwrap();
+            } else if baseline.exists() {
+                std::fs::remove_file(&baseline).unwrap();
+            }
+            std::fs::write(
+                dir.join("finding.txt"),
+                format!("STD-01 §R1 {path}: message\n"),
+            )
+            .unwrap();
+            let before = audit_lines(&fx).len();
+            let (code, _, error) = json_in(&fx, &dir, &["baseline", "--admit", "STD-01 §R1"]);
+            assert_eq!(code, Some(1), "path {path:?}: {error}");
+            assert_eq!(error["code"], "baseline_path_unrepresentable");
+            assert_eq!(baseline_file(&dir).as_deref(), existing.then_some(original));
+            let audit = audit_lines(&fx);
+            assert_eq!(audit.len(), before + 2);
+            assert_eq!(audit.last().unwrap()["status"], "failure");
+            std::fs::write(dir.join("finding.txt"), "").unwrap();
+            let (code, written, error) = json_in(&fx, &dir, &["baseline", "--admit", "STD-01 §R1"]);
+            assert_eq!(code, Some(0), "{error}");
+            assert_eq!(written["entries"][0]["count"], 2);
+            assert_eq!(written["entries"][1]["count"], 1);
+            assert_eq!(
+                baseline_file(&dir).as_deref(),
+                Some("STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n")
+            );
+            let (code, _, error) = json_in(&fx, &dir, &["baseline"]);
+            assert_eq!(code, Some(0), "subsequent read: {error}");
+        }
+    }
+}
+
+#[test]
 fn admit_refuses_a_rule_with_no_deviation_or_not_a_rule_and_writes_nothing() {
     let fx = Fixture::new();
     let canon = canon(&fx);

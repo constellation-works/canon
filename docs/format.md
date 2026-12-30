@@ -548,7 +548,7 @@ STD-12 §R13<TAB>4<TAB>crates/app/src/note/list.rs
 |---|---|
 | Rule | `STD-nn §Rn`, with no version |
 | Count | A positive integer with no leading zero: how many findings of that rule the path may keep |
-| Path | The path as the check prints it, relative to the repository root, with no `:<line>` |
+| Path | The nonempty path as the check prints it, relative to the repository root, with no `:<line>`, tab, carriage return or line feed |
 
 A line has exactly three fields, and no blank line is allowed. A rule and path pair MUST appear
 once. An entry is only for a rule that has an `[[adopt.deviation]]` in `canon.toml`: the
@@ -601,7 +601,9 @@ the run, so the run exits 2.
 `canon baseline` writes the file whole, with its lines sorted by standard (`STD-09` before
 `STD-10`), then rule number, then path bytes, and removes it when no entry is left. It lowers an
 entry to the current count, removes an entry at zero, and adds or raises only the entries of the
-rule `--admit` names, which must have a deviation. `canon check --base <rev>` refuses an entry
+rule `--admit` names, which must have a deviation. If a resulting path cannot round-trip through
+the file format, it refuses with `baseline_path_unrepresentable` and leaves the file unchanged;
+rename the path or fix the check output. `canon check --base <rev>` refuses an entry
 that is new or higher than at `<rev>` while its standard's pinned tree in `canon.lock` is the
 same as at `<rev>`; a sync that moves the pin admits the counts it brings.
 
