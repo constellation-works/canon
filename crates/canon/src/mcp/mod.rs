@@ -126,6 +126,9 @@ fn summary(path: &[&str]) -> String {
 /// warning in `warnings` so the log level cannot hide them
 /// (STD-02 R31, R32).
 fn call(runtime: &Runtime, origin: &Origin, command: Command) -> Result<Value, Error> {
+    for warning in command.warnings() {
+        tracing::warn!(warning = ?warning, "command warning");
+    }
     let (outcome, audit_warning) = command::run(command, runtime, origin, |outcome| outcome);
 
     let audit_warning = audit_warning.map(|warning| {

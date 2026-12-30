@@ -778,6 +778,59 @@ fn a_retired_flag_and_retired_keys_are_accepted_ignored_and_named() {
         assert!(!destination.exists(), "log={log_filter:?}");
     }
 
+    for log_filter in [None, Some("error")] {
+        let mut plain_cmd = fx.cmd(&[
+            "status",
+            path,
+            "--rev",
+            "refs/heads/review-missing",
+            "--json",
+        ]);
+        let mut flagged_cmd = fx.cmd(&[
+            "status",
+            path,
+            "--report",
+            destination_arg,
+            "--rev",
+            "refs/heads/review-missing",
+            "--json",
+        ]);
+        if let Some(filter) = log_filter {
+            plain_cmd.env("CANON_LOG", filter);
+            flagged_cmd.env("CANON_LOG", filter);
+        }
+        let plain = plain_cmd.output_with_deadline().unwrap();
+        let flagged = flagged_cmd.output_with_deadline().unwrap();
+        assert_eq!(plain.status.code(), Some(1), "log={log_filter:?}");
+        assert_eq!(
+            flagged.status.code(),
+            plain.status.code(),
+            "log={log_filter:?}"
+        );
+        assert!(text(&plain.stdout).is_empty(), "log={log_filter:?}");
+        assert!(text(&flagged.stdout).is_empty(), "log={log_filter:?}");
+        let plain_err = text(&plain.stderr);
+        let flagged_err = text(&flagged.stderr);
+        let plain_json: Value = serde_json::from_str(plain_err.trim()).unwrap();
+        assert_eq!(
+            plain_json["code"], "rev_unknown",
+            "log={log_filter:?}: {plain_err}"
+        );
+        let mut lines = flagged_err.lines();
+        let first = lines.next().unwrap_or_default();
+        assert!(
+            first.starts_with("warning: ")
+                && first.contains("--report is no longer used")
+                && first.contains("--json"),
+            "log={log_filter:?}: {flagged_err}"
+        );
+        let rest: Vec<&str> = lines.collect();
+        assert_eq!(rest.len(), 1, "log={log_filter:?}: {flagged_err}");
+        let flagged_json: Value = serde_json::from_str(rest[0]).unwrap();
+        assert_eq!(flagged_json, plain_json, "log={log_filter:?}");
+        assert!(!destination.exists(), "log={log_filter:?}");
+    }
+
     let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
     std::fs::write(
         dir.join("canon.toml"),

@@ -25,12 +25,17 @@ use crate::output::sync;
 
 /// Render the outcome of `command` (`None` before a command runs) and
 /// return the process exit code: 0, or the code the failure's kind calls
-/// for, from the kit (STD-01 R20).
+/// for, from the kit (STD-01 R20). `warnings` are written to stderr in
+/// every mode before either the output or the error (STD-01 R35).
 pub(crate) fn finish<O: Write, E: Write>(
     sink: &mut Sink<O, E>,
     outcome: Result<Output, Error>,
     command: Option<&str>,
+    warnings: &[&str],
 ) -> ExitCode {
+    for warning in warnings {
+        sink.warn(warning);
+    }
     let output = match outcome {
         Ok(output) => output,
         Err(err) => return report_for(sink, &err, command),

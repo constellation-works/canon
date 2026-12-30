@@ -18,6 +18,10 @@ use crate::output::{
     StatusStandard,
 };
 
+pub(super) const REPORT_WARNING: &str = "\
+--report is no longer used and is ignored: status writes no pages, \
+so build them from --json; the next release refuses it";
+
 pub(super) const STATUS_EXAMPLES: &str = "\
 Examples:
   canon status --clones ..
@@ -66,9 +70,6 @@ pub(super) fn run<R>(
     origin: &Origin,
     finish: impl FnOnce(Result<Output, Error>) -> R,
 ) -> (R, Option<AuditWarning>) {
-    let report_warning = args.report.is_some().then_some(
-        "--report is no longer used and is ignored: status writes no pages, so build them from --json; the next release refuses it",
-    );
     let command = status::Command::Read {
         dir: args.dir,
         rev: args.rev,
@@ -76,13 +77,7 @@ pub(super) fn run<R>(
         closed_tasks: args.closed_tasks.into_iter().collect(),
     };
     let (outcome, audit) = status::exec(runtime, origin, command).into_parts();
-    let rendered = finish(outcome.map(|outcome| {
-        let mut rendered = output(outcome);
-        if let Some(warning) = report_warning {
-            rendered.warnings.insert(0, warning.to_owned());
-        }
-        rendered
-    }));
+    let rendered = finish(outcome.map(output));
     (rendered, audit.settle())
 }
 
