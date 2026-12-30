@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use super::change::{Change, Op};
 use super::draft::{Book, Draft};
-use super::edit::{invalid, refused};
+use super::edit::{invalid, refused, stamp_changed};
 use super::relocation::part;
 use super::text::standard;
 use super::{Amended, Error};
@@ -142,11 +142,7 @@ pub(super) fn principle(
         (_, Some(bullet)) => {
             standard::replace(&mut lines, &bullet, words);
             let entry = facts.principles.get_mut(&number).ok_or_else(missing)?;
-            let added_now =
-                matches!(&entry.added, Stamp::Known(added) if added.version == stamp.version);
-            if !added_now {
-                entry.changed = Some(stamp);
-            }
+            stamp_changed(&entry.added, &mut entry.changed, stamp);
             if let Some(refines) = &change.refines {
                 entry.refines.clone_from(refines);
             }

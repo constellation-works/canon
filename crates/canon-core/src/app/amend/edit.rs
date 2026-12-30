@@ -919,6 +919,13 @@ fn merge_invalid(message: String) -> Error {
     refused("merge_invalid", message)
 }
 
+/// Record a change unless the entry was added in the same version.
+pub(super) fn stamp_changed(added: &Stamp, changed: &mut Option<Dated>, stamp: Dated) {
+    if added.version() != Some(stamp.version) {
+        *changed = Some(stamp);
+    }
+}
+
 /// Record the change in rule `number`'s `rules.toml` entry.
 fn record(
     index: &mut Index,
@@ -957,13 +964,7 @@ fn record(
         .get_mut(&number)
         .ok_or_else(|| format!("rules.toml has no [R{number}] to record the change in"))?;
     match op {
-        Op::Change | Op::Merge => {
-            let added_now =
-                matches!(&entry.added, Stamp::Known(added) if added.version == to_version);
-            if !added_now {
-                entry.changed = Some(stamp);
-            }
-        }
+        Op::Change | Op::Merge => stamp_changed(&entry.added, &mut entry.changed, stamp),
         Op::Retire => {
             entry.state = State::Retired;
             entry.retired = Some(stamp);
