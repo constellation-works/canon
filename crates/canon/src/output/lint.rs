@@ -93,13 +93,19 @@ impl From<&Problem> for ProblemPayload {
         Self {
             standard: problem.standard.clone(),
             code: problem.code,
-            severity: match problem.severity {
-                Severity::Error => "error",
-                Severity::Warning => "warning",
-                Severity::Note => "note",
-            },
+            severity: severity_label(problem.severity),
             message: problem.message.clone(),
         }
+    }
+}
+
+/// The label every output view spells a lint `severity` with: `error`,
+/// `warning` or `note`.
+pub(crate) fn severity_label(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::Note => "note",
     }
 }
 
