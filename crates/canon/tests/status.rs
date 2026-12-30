@@ -725,26 +725,58 @@ fn status_refuses_a_file_of_a_later_format_by_name_and_writes_nothing() {
 /// each use naming the key on stderr and changing nothing else.
 #[test]
 fn a_retired_flag_and_retired_keys_are_accepted_ignored_and_named() {
+    use support::CommandDeadline as _;
+
     let fx = Fixture::new();
     let (dir, _) = canon(&fx);
     let path = dir.to_str().unwrap();
     let destination = fx.elsewhere("report");
-    let plain = fx.run(&["status", path, "--json"]);
-    let flagged = fx.run(&[
-        "status",
-        path,
-        "--report",
-        destination.to_str().unwrap(),
-        "--json",
-    ]);
-    assert_eq!(flagged.status.code(), Some(0), "{}", text(&flagged.stderr));
-    assert_eq!(text(&flagged.stdout), text(&plain.stdout));
-    let warned = text(&flagged.stderr);
-    assert!(
-        warned.contains("WARN") && warned.contains("--report is no longer used"),
-        "{warned}"
-    );
-    assert!(!destination.exists());
+    let destination_arg = destination.to_str().unwrap();
+    for log_filter in [None, Some("error")] {
+        let mut plain_cmd = fx.cmd(&["status", path, "--json"]);
+        let mut flagged_cmd = fx.cmd(&["status", path, "--report", destination_arg, "--json"]);
+        if let Some(filter) = log_filter {
+            plain_cmd.env("CANON_LOG", filter);
+            flagged_cmd.env("CANON_LOG", filter);
+        }
+        let plain = plain_cmd.output_with_deadline().unwrap();
+        let flagged = flagged_cmd.output_with_deadline().unwrap();
+        assert_eq!(
+            plain.status.code(),
+            Some(0),
+            "log={log_filter:?}: {}",
+            text(&plain.stderr)
+        );
+        assert!(
+            !text(&plain.stderr).contains("--report"),
+            "log={log_filter:?}: {}",
+            text(&plain.stderr)
+        );
+        assert_eq!(
+            flagged.status.code(),
+            Some(0),
+            "log={log_filter:?}: {}",
+            text(&flagged.stderr)
+        );
+        assert_eq!(
+            text(&flagged.stdout),
+            text(&plain.stdout),
+            "log={log_filter:?}"
+        );
+        let warned = text(&flagged.stderr);
+        let mentions: Vec<&str> = warned
+            .lines()
+            .filter(|line| line.contains("--report"))
+            .collect();
+        assert_eq!(mentions.len(), 1, "log={log_filter:?}: {warned}");
+        assert!(
+            mentions[0].starts_with("warning: ")
+                && mentions[0].contains("--report is no longer used")
+                && mentions[0].contains("--json"),
+            "log={log_filter:?}: {warned}"
+        );
+        assert!(!destination.exists(), "log={log_filter:?}");
+    }
 
     let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
     std::fs::write(
