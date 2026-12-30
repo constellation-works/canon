@@ -24,7 +24,7 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::Output;
 
-use support::Fixture;
+use support::{CommandDeadline as _, Fixture};
 
 /// The goldens folder.
 fn goldens() -> Goldens {
@@ -164,6 +164,101 @@ fn init_writes_nothing_over_a_declaration_or_a_template_already_there() {
         assert_eq!(error["code"], "canon_exists", "{existing}");
         assert_eq!(files(&dir), before, "{existing}");
     }
+}
+
+/// Run `init` in `cwd` (naming `root_arg` as its root, or the working
+/// directory itself) while a peer writes `peer` to `root/canon.toml`
+/// between init's check and its publication. Deterministic coordination:
+/// the peer is armed before the binary starts and writes as soon as
+/// `root/docs` appears. That directory is created by init's first write
+/// step, which runs after its precheck and before the template is staged,
+/// so the declaration is introduced strictly between the check and the
+/// publication. The standards path is deep, so that first step is followed
+/// by many more directory creations before the declaration is published;
+/// the peer needs only one of them to land its write.
+fn raced_init(
+    fx: &Fixture,
+    cwd: &Path,
+    root_arg: Option<&str>,
+    root: &Path,
+    peer: &[u8],
+) -> Output {
+    let deep = std::iter::repeat_n("a", 80).collect::<Vec<_>>().join("/");
+    let path = format!("docs/{deep}/standards");
+    let mut args: Vec<&str> = vec!["init", "my-rules"];
+    if let Some(root_arg) = root_arg {
+        args.push(root_arg);
+    }
+    args.extend(["--json", "--path", &path]);
+    let (armed_send, armed_recv) = std::sync::mpsc::channel::<()>();
+    let (done_send, done_recv) = std::sync::mpsc::channel::<Result<(), String>>();
+    let peer_dir = root.to_path_buf();
+    let peer = peer.to_vec();
+    let peer_thread = std::thread::spawn(move || {
+        let _ = armed_send.send(());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !peer_dir.join("docs").exists() {
+            if std::time::Instant::now() >= deadline {
+                let _ = done_send.send(Err("init never created docs/".to_owned()));
+                return;
+            }
+            std::thread::yield_now();
+        }
+        let result = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(peer_dir.join("canon.toml"))
+            .and_then(|mut file| file.write_all(&peer));
+        let _ = done_send.send(result.map_err(|error| error.to_string()));
+    });
+    armed_recv
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+    let mut cmd = fx.cmd(&args);
+    cmd.current_dir(cwd).stderr(std::process::Stdio::piped());
+    let child = cmd.spawn_guarded().unwrap();
+    let out = child.finish();
+    peer_thread.join().unwrap();
+    done_recv.recv().unwrap().unwrap();
+    out
+}
+
+#[test]
+fn init_keeps_a_declaration_introduced_between_its_check_and_publication() {
+    let fx = Fixture::new();
+    let dir = work(&fx).join("raced");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("notes.txt"), "unrelated\n").unwrap();
+    let peer_bytes: Vec<u8> = b"peer declaration, not init's\n".to_vec();
+    let out = raced_init(&fx, &dir, None, &dir, &peer_bytes);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "canon_exists", "{error}");
+    // The peer's declaration and the unrelated file survive byte-for-byte,
+    // and everything init created for the template is undone.
+    let mut expected = BTreeMap::new();
+    expected.insert("canon.toml".to_owned(), peer_bytes);
+    expected.insert("notes.txt".to_owned(), b"unrelated\n".to_vec());
+    assert_eq!(files(&dir), expected);
+    assert!(!dir.join("docs").exists(), "init's directories are undone");
+}
+
+#[test]
+fn init_keeps_a_declaration_introduced_in_a_root_it_created() {
+    // The root itself is init's creation, so undoing the run must not
+    // remove it while the peer's declaration is inside it.
+    let fx = Fixture::new();
+    let parent = work(&fx);
+    let dir = parent.join("new-root");
+    let peer_bytes: Vec<u8> = b"peer declaration, not init's\n".to_vec();
+    let out = raced_init(&fx, &parent, Some("new-root"), &dir, &peer_bytes);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "canon_exists", "{error}");
+    let mut expected = BTreeMap::new();
+    expected.insert("canon.toml".to_owned(), peer_bytes);
+    assert_eq!(files(&dir), expected);
+    assert!(!dir.join("docs").exists(), "init's directories are undone");
 }
 
 #[test]

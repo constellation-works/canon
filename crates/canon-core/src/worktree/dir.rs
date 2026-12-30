@@ -110,6 +110,34 @@ impl Worktree {
         })
     }
 
+    /// Remove the root only while it is empty, and return whether it was
+    /// removed; a root that holds anything, or nothing there, is left as it
+    /// is, so undoing a run never deletes a file a peer placed in a root
+    /// this run created.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the removal fails for another reason.
+    pub fn remove_empty_root(&self) -> Result<bool, Error> {
+        match std::fs::remove_dir(&self.root) {
+            Ok(()) => Ok(true),
+            Err(source)
+                if matches!(
+                    source.kind(),
+                    std::io::ErrorKind::NotFound
+                        | std::io::ErrorKind::DirectoryNotEmpty
+                        | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(source) => Err(Error::Io {
+                path: self.root.display().to_string(),
+                source,
+            }),
+        }
+    }
+
     /// Create the directory `path` and any missing parents beneath the root,
     /// one level at a time, so a link planted on the way is refused rather
     /// than followed. A directory already there is kept. Returns the
