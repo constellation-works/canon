@@ -42,6 +42,9 @@ const TARGETS = Object.freeze({
   'linux-arm64': 'aarch64-unknown-linux-gnu',
   'linux-x64': 'x86_64-unknown-linux-gnu',
 });
+const LEGACY_GUIDANCE =
+  'Releases through v0.2.0 lack canon-release.txt. ' +
+  'For an older release, build from a trusted checkout of its tag.';
 const MAX_BINARY_BYTES = 256 * 1024 * 1024;
 const MAX_CHECKSUMS_BYTES = 64 * 1024;
 const MAX_SIGNATURE_BYTES = 4096;
@@ -153,7 +156,9 @@ async function fetchAsset(fetch, url, maxBytes) {
     if (err.statusCode === 404) {
       throw new Error(
         `release asset ${asset} was not found at ${url}; ` +
-          'check that the release is published with its assets'
+          (asset === 'canon-release.txt' || asset === 'canon-checksums.txt'
+            ? LEGACY_GUIDANCE
+            : 'check that the release is published with its assets')
       );
     }
 
@@ -268,6 +273,9 @@ function parseChecksums(text, asset) {
   const lines = text.split('\n').filter((line) => line !== '');
   const matches = lines.filter((line) => line.split(/[ \t]+/)[1] === asset);
 
+  if (!matches.length && asset === 'canon-release.txt') {
+    throw new Error(`canon-checksums.txt lacks ${asset}. ${LEGACY_GUIDANCE}`);
+  }
   if (matches.length !== 1) {
     throw new Error(`canon-checksums.txt must list ${asset} exactly once`);
   }

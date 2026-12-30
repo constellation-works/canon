@@ -79,12 +79,13 @@ function metadata(target, contents, mutate = (text) => text) {
     rows.push([`canon-${other}.sha256`, other, sha256(Buffer.from(`${digest}\n`))]);
   }
   rows.push(['install.sh', 'portable', sha256(Buffer.from('#!/bin/sh'))]);
-  rows.sort();
+  const byName = ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0);
+  rows.sort(byName);
   const identity = mutate(
     `canon-release-v1 canon ${BINARY_VERSION}\n` + rows.map((row) => row.join(' ')).join('\n') + '\n'
   );
   rows.push(['canon-release.txt', null, sha256(Buffer.from(identity))]);
-  const list = rows.sort().map(([name, , digest]) => `${digest}  ${name}\n`).join('');
+  const list = rows.sort(byName).map(([name, , digest]) => `${digest}  ${name}\n`).join('');
 
   return { identity, list };
 }
@@ -245,6 +246,7 @@ const LINUX = { platform: 'linux', arch: 'x64', glibc: true };
 const LINUX_ASSET = 'canon-x86_64-unknown-linux-gnu';
 
 // What the signed list can get wrong, and the order of requests when it is refused.
+const LEGACY = /through v0\.2\.0 lack canon-release\.txt.*build from a trusted checkout/;
 const UNTRUSTED = [
   {
     name: 'a manifest changed after signing',
@@ -260,7 +262,7 @@ const UNTRUSTED = [
       assets.set(checksumsUrl, Buffer.from(legacy));
       assets.set(signatureUrl, sign(legacy));
     },
-    message: /must list canon-release.txt exactly once/,
+    message: LEGACY,
   },
   {
     name: 'a signed list with a duplicate manifest',
@@ -360,6 +362,11 @@ for (const [name, change] of [
   ['missing identity', (text) => text.slice(text.indexOf('\n') + 1)],
   ['duplicate identity', (text) => text + text.split('\n')[1] + '\n'],
   ['a different filename', (text) => text.replace('install.sh', 'setup.sh')],
+  ['a missing sibling', (text) => text.replace(/^canon-aarch64-apple-darwin .*\n/m, '')],
+  ['an extra asset', (text) => text + `other portable ${'a'.repeat(64)}\n`],
+  ['reordered rows', (text) => text.replace(/\n(.+)\n(.+)\n/, '\n$2\n$1\n')],
+  ['CRLF endings', (text) => text.replaceAll('\n', '\r\n')],
+  ['extra whitespace', (text) => text.replace(' portable ', '  portable ')],
   ['no final newline', (text) => text.slice(0, -1)],
   ['different digest', (text) => text.replace(/[a-f0-9]{64}/, '0'.repeat(64))],
 ]) {
@@ -566,10 +573,11 @@ global.setTimeout = (fn, delay, ...args) =>
 
 // Serves one signed release. `list` replaces the checksum list text, `signer` signs it,
 // `signature` replaces the signature bytes and `tamper` the binary bytes.
-function serveRelease(target, contents, { list, signer = SIGNER, signature, tamper, redirect } = {}) {
+function serveRelease(target, contents, options = {}) {
+  const { list, signer = SIGNER, signature, tamper, redirect, mutate } = options;
   const asset = `canon-${target}`;
   const prefix = `/github.com/${REPO}/releases/download/v${pkg.version}/`;
-  const release = metadata(target, contents);
+  const release = metadata(target, contents, mutate);
   const text = list ?? release.list;
 
   return (request, response) => {
@@ -712,6 +720,12 @@ const NO_ASSET_LIST = UNSIGNED_LIST.replace(/^.*canon-x86_64-unknown-linux-gnu\n
 
 const REFUSED = [
   {
+    name: 'a valid signature for another release',
+    release: { mutate: (text) => text.replace(BINARY_VERSION, 'v99.88.77') },
+    message: /release identity/,
+    requests: 3,
+  },
+  {
     name: 'damaged bytes',
     release: { tamper: 'binary-damaged' },
     message: /SHA-256 mismatch for canon-x86_64-unknown-linux-gnu/,
@@ -806,6 +820,7 @@ for (const [name, requestsBefore] of [
 
     assert.equal(outcome.code, 1);
     assert.ok(outcome.stderr.includes(`release asset ${name} was not found`), outcome.stderr);
+    if (name === 'canon-release.txt') assert.match(outcome.stderr, LEGACY);
     assert.equal(requests.length, requestsBefore, 'a permanent 404 is not retried');
     assert.deepEqual(filesUnder(binDir), []);
   });

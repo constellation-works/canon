@@ -80,7 +80,7 @@ The publisher writes `canon-release.txt` and signs the checksum list that covers
 A retry never replaces a release. It finishes without writing when the public release's asset digests equal the rebuilt ones. It fails if the assets differ or a draft exists for the tag.
 
 1. Confirm the tag resolves to the approved SHA and the release lists all eight binary and checksum assets, `canon-release.txt`, `canon-checksums.txt`, `canon-checksums.txt.sig` and `install.sh`.
-2. Smoke-test the published release from this checkout, whose committed `release-signing.pub` verifies the installer before it runs. The commands install into a disposable directory and stop at the first failure; confirm the last line prints the expected version (they need `openssl`):
+2. Smoke-test the published release from this checkout, whose committed `release-signing.pub` verifies the installer before it runs. The commands install into a disposable directory and stop at the first failure; confirm the last line prints the expected version (they need `curl`, `openssl`, `awk`, `cmp` and either `sha256sum` or `shasum`).
 
    ```sh
    (
@@ -269,7 +269,7 @@ Do not move an existing tag; resolve a tag collision with Daniel. Fix a broken r
 
 ## A dry run
 
-Open a pull request touching `.github/workflows/release.yml`, `Cargo.toml`, `install.sh`, `scripts/test-install.sh`, `scripts/release-publish.sh`, or `release-signing.pub` for an automatic dry run. For any other change, start Actions -> `release binaries` -> **Run workflow** to request one by hand. Either way it builds and runs installer smoke tests on all four targets, as a tag does. Those tests sign fixture checksums with a throwaway key; the dry run does not use the release signing key or publish a release.
+Open a pull request touching `.github/workflows/release.yml`, `Cargo.toml`, `install.sh`, `scripts/test-install.sh`, `scripts/fixture-release.sh`, `scripts/release-publish.sh`, or `release-signing.pub` for an automatic dry run. For any other change, start Actions -> `release binaries` -> **Run workflow** to request one by hand. Either way it builds and runs installer smoke tests on all four targets, as a tag does. Those tests sign fixture checksums with a throwaway key; the dry run does not use the release signing key or publish a release.
 
 ## Install
 

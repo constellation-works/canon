@@ -16,6 +16,7 @@ on:
       - 'Cargo.toml'
       - 'LICENSE'
       - 'npm/**'
+      - 'scripts/fixture-release.sh'
       - 'scripts/smoke-npm-install.sh'
   workflow_dispatch:
     inputs:

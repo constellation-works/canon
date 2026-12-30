@@ -263,6 +263,19 @@ FIXTURE
     fail "the forged install did not report the signature: $(cat "$SCRATCH/forged.log")"
   assert_equal "binaries left by a forged release" "" \
     "$(find "$SCRATCH/prefix-forged" -path '*/binaries/*' 2>/dev/null)"
+
+  # A different tag with the same payload and a valid signature is still a replay.
+  sh "$ROOT/scripts/fixture-release.sh" "$ASSETS" "v99$PKG_VERSION"
+  openssl dgst -sha256 -sign "$SCRATCH/smoke-key.pem" -out "$ASSETS/canon-checksums.txt.sig" \
+    "$ASSETS/canon-checksums.txt"
+  status=0
+  install_candidate "$SCRATCH/prefix-replay" >"$SCRATCH/replay.log" 2>&1 || status=$?
+  [[ "$status" -ne 0 ]] || fail "the install accepted another signed tag"
+  grep -F "release identity does not match" "$SCRATCH/replay.log" >/dev/null ||
+    fail "the replay did not report the identity: $(cat "$SCRATCH/replay.log")"
+  assert_equal "binaries left by a replay" "" \
+    "$(find "$SCRATCH/prefix-replay" -path '*/binaries/*' 2>/dev/null)"
+  sh "$ROOT/scripts/fixture-release.sh" "$ASSETS" "v$PKG_VERSION"
   cp "$SCRATCH/good.sig" "$ASSETS/canon-checksums.txt.sig"
 
   # A damaged binary fails the install and leaves nothing to run.

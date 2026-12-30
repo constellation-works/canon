@@ -4,8 +4,9 @@
 Reads the shell blocks and inline code of user, wiki and release documents. A
 `curl` of a URL must be HTTPS-only, redirects included, and must not feed a
 shell. A block that runs `install.sh` for a release must first verify the
-signature of the checksum list, check the manifest digest and release identity, compare
-install.sh with that list, and stop at the first failure. `crates/canon/tests/install_doc.rs` runs the blocks.
+signature of the checksum list, check the manifest digest and release identity,
+compare install.sh with that list, and stop at the first failure.
+`crates/canon/tests/install_doc.rs` runs the blocks.
 """
 
 from pathlib import Path
@@ -19,17 +20,37 @@ HTTPS_ONLY = ("--proto '=https'", "--proto-redir '=https'")
 # A fence left open runs to the end, so its commands are still read.
 FENCE = re.compile(r"^[ \t]*(```+|~~~+)[^\n]*\n(.*?)(?:^[ \t]*\1[ \t]*$|\Z)", re.M | re.S)
 RUNS = re.compile(r"\b(?:sh|bash)\s+[^\s|;&]*install\.sh\"?\s+(?!--help\b)[^\s`]")
+
+def digest_check(name):
+    """Require the computed digest, literal filename, exact comparison and failure exit."""
+    pattern = name.replace(".", r"\.")
+    test = (
+        f"""test "$(openssl dgst -sha256 -r {name} | cut -d ' ' -f 1)  {name}" = """
+        f"""\"$(grep ' {pattern}$' canon-checksums.txt)" || """
+    )
+    return re.compile(r"^[ \t]*" + re.escape(test) + r"\{ echo '[^'\n]+' >&2; exit 1; \}$", re.M)
+
+
+def reconstruction():
+    """The bootstrap must reconstruct both files exactly as the standalone installer does."""
+    installer = (ROOT / "install.sh").read_text(encoding="utf-8")
+    start = installer.index('LC_ALL=C awk -v tag="$version"')
+    end = installer.index("' checksums > expected-release &&", start)
+    script = installer[start:end] + "' canon-checksums.txt > expected-release"
+    lines = [re.escape(line.strip()) for line in script.splitlines()]
+    return re.compile(r"^[ \t]*" + r"\n[ \t]*".join(lines) + "$", re.M)
+
+
 STEPS = (
     ("set -e", re.compile(r"^\s*set -eu?\b", re.M)),
     ("verify the signature of canon-checksums.txt", re.compile(
         r"^\s*openssl dgst -sha256 -verify \S+ -signature canon-checksums\.txt\.sig "
         r"canon-checksums\.txt$", re.M)),
-    ("compare canon-release.txt with canon-checksums.txt", re.compile(
-        r"^\s*test .*canon-release\.txt.*canon-checksums\.txt\)\" \|\|\s*\{.*exit 1; \}$", re.M)),
+    ("compare canon-release.txt with canon-checksums.txt", digest_check("canon-release.txt")),
+    ("reconstruct the release identity", reconstruction()),
     ("check the signed asset list", re.compile(r"^\s*cmp expected-list canon-checksums\.txt$", re.M)),
     ("check the release identity", re.compile(r"^\s*cmp expected-release canon-release\.txt$", re.M)),
-    ("compare install.sh with canon-checksums.txt", re.compile(
-        r"^\s*test .*\binstall\.sh\b.*canon-checksums\.txt\)\" \|\|\s*\{.*exit 1; \}$", re.M)),
+    ("compare install.sh with canon-checksums.txt", digest_check("install.sh")),
 )
 
 

@@ -233,7 +233,9 @@ done
 # Keep only the commands needed to get as far as the fake download, with no
 # ldd on PATH, so the old fallback would try the GNU checksum URL.
 mkdir "$fixture/no-ldd-bin"
-for command in grep sha256sum mktemp rm cp cat mkdir install mv; do
+checksum_tool=sha256sum
+command -v sha256sum >/dev/null 2>&1 || checksum_tool=shasum
+for command in grep "$checksum_tool" mktemp rm cp cat mkdir install mv; do
     ln -s "$(command -v "$command")" "$fixture/no-ldd-bin/$command"
 done
 ln -s "$fixture/bin/uname" "$fixture/no-ldd-bin/uname"
@@ -251,6 +253,17 @@ grep -F 'could not confirm glibc from ldd' "$fixture/error" > /dev/null ||
     fail "no actionable error when ldd is absent"
 [ ! -s "$FIXTURE_LOG" ] || fail "installer downloaded without an ldd report"
 cmp "$binary" "$installed"
+
+# On macOS the same minimal PATH reaches the verification tool checks without ldd.
+for tool in awk cmp; do
+    if PATH="$fixture/no-ldd-bin" FAKE_UNAME_S=Darwin FAKE_UNAME_M="$test_arch" \
+        /bin/sh install.sh "$version" > "$fixture/error" 2>&1; then
+        fail "installer accepted missing $tool"
+    fi
+    grep -F "$tool is required" "$fixture/error" >/dev/null || fail "no missing $tool error"
+    [ ! -s "$FIXTURE_LOG" ] || fail "installer downloaded without $tool"
+    ln -s "$(command -v "$tool")" "$fixture/no-ldd-bin/$tool"
+done
 
 # An installed but unusable ldd report is also insufficient evidence for GNU.
 : > "$FIXTURE_LOG"
@@ -377,7 +390,8 @@ restore_signed
 manifest=$fixture/assets/canon-release.txt
 list=$fixture/assets/canon-checksums.txt
 mv "$manifest" "$fixture/absent"
-install_refused "missing manifest" "could not download"
+hint="Releases through v0.2.0 lack canon-release.txt. For an older release, build from a trusted"
+install_refused "missing manifest" "$hint"
 mv "$fixture/absent" "$manifest"
 echo altered >> "$manifest"
 install_refused "altered manifest" "SHA-256 mismatch for canon-release.txt"
@@ -385,7 +399,7 @@ restore_signed
 grep -v '  canon-release\.txt$' "$list" > "$fixture/legacy"
 cp "$fixture/legacy" "$list"
 sign_checksums "$fixture/key.pem"
-install_refused "legacy list" "must list canon-release.txt exactly once"
+install_refused "legacy list" "$hint"
 restore_signed
 
 grep '  canon-release\.txt$' "$list" > "$fixture/duplicate"
@@ -401,7 +415,14 @@ restore_signed
 
 # Sign the changed identity itself, so a valid signature and manifest digest
 # are insufficient to install the wrong release or a partial asset set.
-for edit in '1s/ canon / other /' '1s/ v/ v99/' "s/ $test_arch-unknown-linux-gnu / other /" \
+awk '{ printf "%s\r\n", $0 }' "$list" > "$fixture/crlf"
+cp "$fixture/crlf" "$list"
+sign_checksums "$fixture/key.pem"
+install_refused "CRLF signed list" "must list $EXPECTED_ASSET exactly once"
+restore_signed
+case "$test_arch" in aarch64) sibling=x86_64 ;; *) sibling=aarch64 ;; esac
+for edit in "s/ $test_arch-unknown-linux-gnu / $sibling-unknown-linux-gnu /" \
+    '1s/ canon / other /' '1s/ v/ v99/' "s/ $test_arch-unknown-linux-gnu / other /" \
     '1d' '2d' '2p' '2s/ [0-9a-f]*$/ bad/' '2s/^canon-/other-/'; do
     sed "$edit" "$manifest" > "$fixture/change"
     cp "$fixture/change" "$manifest"

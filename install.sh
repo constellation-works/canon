@@ -71,6 +71,8 @@ else
     fail "sha256sum or shasum is required"
 fi
 
+command -v awk >/dev/null 2>&1 || fail "awk is required to verify release identity"
+command -v cmp >/dev/null 2>&1 || fail "cmp is required to verify release identity"
 command -v curl >/dev/null 2>&1 || fail "curl is required"
 command -v openssl >/dev/null 2>&1 || fail "openssl is required to verify the release signature"
 install_dir=${CANON_INSTALL_DIR:-"${HOME:?HOME is not set}/.local/bin"}
@@ -90,10 +92,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
+legacy="Releases through v0.2.0 lack canon-release.txt."
+legacy="$legacy For an older release, build from a trusted checkout of its tag."
+
 download() {
     curl --disable --fail --silent --show-error --location --retry 3 \
         --proto '=https' --proto-redir '=https' --output "$2" "$1" ||
-        fail "could not download $1"
+        fail "could not download $1${3:+. $3}"
 }
 
 # The release signing key, trusted by this installer (release-signing.pub in the
@@ -132,7 +137,7 @@ else
     public_key="$scratch/release-signing.pub"
     write_release_key "$public_key"
 fi
-download "$release_url/canon-checksums.txt" "$scratch/checksums"
+download "$release_url/canon-checksums.txt" "$scratch/checksums" "$legacy"
 download "$release_url/canon-checksums.txt.sig" "$scratch/checksums.sig"
 openssl dgst -sha256 -verify "$public_key" -signature "$scratch/checksums.sig" \
     "$scratch/checksums" > /dev/null 2>&1 ||
@@ -140,13 +145,21 @@ openssl dgst -sha256 -verify "$public_key" -signature "$scratch/checksums.sig" \
 
 signed_digest() {
     awk -v name="$1" '$2 == name { digest = $1; count++ }
-        END { if (count != 1) exit 1; print digest }' "$scratch/checksums" ||
+        END {
+            if (!count) exit 3
+            if (count != 1) exit 1
+            print digest
+        }' "$scratch/checksums" || {
+        if [ "$?" = 3 ] && [ "$1" = canon-release.txt ]; then
+            fail "canon-checksums.txt lacks $1. $legacy"
+        fi
         fail "canon-checksums.txt must list $1 exactly once"
+    }
 }
 
 expected=$(signed_digest "$asset")
 identity=$(signed_digest canon-release.txt)
-download "$release_url/canon-release.txt" "$scratch/canon-release.txt"
+download "$release_url/canon-release.txt" "$scratch/canon-release.txt" "$legacy"
 actual=$(checksum < "$scratch/canon-release.txt")
 [ "${actual%% *}" = "$identity" ] || fail "SHA-256 mismatch for canon-release.txt"
 
@@ -172,8 +185,8 @@ actual=$(checksum < "$scratch/canon-release.txt")
       }
       END { if (NR != 10) exit 1 }
     ' checksums > expected-release &&
-    cmp expected-list checksums &&
-    cmp expected-release canon-release.txt
+    cmp -s expected-list checksums &&
+    cmp -s expected-release canon-release.txt
 ) || fail "release identity does not match canon $version and its signed checksums"
 
 download "$release_url/$asset" "$scratch/canon"
