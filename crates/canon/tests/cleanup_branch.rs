@@ -3459,10 +3459,11 @@ fn missing_worktree_with_an_ignored_staged_gitlink_is_kept() {
             assert!(!fixture.wt_invoking.join(".gitmodules").exists());
         }
         git_in(temp, &module, &["checkout", "-q", "HEAD^"]);
+        let staged_gitlink = format!("160000,{},m", head_rev(temp, &module));
         git_in(
             temp,
             wt,
-            &["-c", "submodule.m.ignore=none", "add", "--", "m"],
+            &["update-index", "--add", "--cacheinfo", &staged_gitlink],
         );
         let expected_gitlink = format!("160000 {} 0\tm\0", head_rev(temp, &module));
         let gitlink = git_in(temp, wt, &["ls-files", "--stage", "-z", "--", "m"]);
