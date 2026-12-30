@@ -2303,6 +2303,64 @@ fn check_by_rule_lists_a_rule_with_a_script_and_no_finding_as_zero() {
     assert_eq!(report["findings"], serde_json::json!([]));
 }
 
+/// A completed generation switch between two runs is reported from the new
+/// generation alone: the clean scripted R1 is replaced by a clean scripted
+/// R2, and the second report lists R2 at zero and omits R1.
+#[test]
+fn check_by_rule_lists_the_new_scripted_rule_after_a_generation_switch() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    std::fs::write(dir.join("src/a.rs"), "// TODO(<id>): one\n").unwrap();
+    std::fs::write(dir.join("src/b.rs"), "// done\n").unwrap();
+
+    let (code, report, _) = check_by_rule(&fx, &dir);
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(
+        report["rules"],
+        serde_json::json!([{"rule": "STD-01 §R1", "findings": 0, "files": 0, "baseline": 0}])
+    );
+
+    let canon = fx.elsewhere("canon");
+    let rules = canon.join("standards/STD-01-todo-comments/rules.toml");
+    let source = std::fs::read_to_string(&rules).unwrap();
+    let mut sections: Vec<String> = Vec::new();
+    for section in source.split("\n\n") {
+        if section.starts_with("[R1]") {
+            sections.push(
+                section
+                    .replace(
+                        "check = \"portable\"\nscript = \"checks/todo-item.sh\"",
+                        "check = \"review\"",
+                    )
+                    .to_owned(),
+            );
+        } else if section.starts_with("[R2]") {
+            sections.push(
+                section
+                    .replace(
+                        "check = \"review\"",
+                        "check = \"portable\"\nscript = \"checks/todo-item.sh\"",
+                    )
+                    .to_owned(),
+            );
+        } else {
+            sections.push(section.to_owned());
+        }
+    }
+    std::fs::write(&rules, sections.join("\n\n")).unwrap();
+    fx.git(&canon, &["commit", "-q", "-am", "script R2 instead of R1"]);
+    let synced = run_in_deadline(&fx, &dir, &["sync", "--canon", canon.to_str().unwrap()]);
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+
+    let (code, report, _) = check_by_rule(&fx, &dir);
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(
+        report["rules"],
+        serde_json::json!([{"rule": "STD-01 §R2", "findings": 0, "files": 0, "baseline": 0}])
+    );
+    assert_eq!(report["total"], 0);
+}
+
 #[test]
 fn check_by_rule_cuts_findings_list_at_the_bound_not_counts() {
     let fx = Fixture::new();

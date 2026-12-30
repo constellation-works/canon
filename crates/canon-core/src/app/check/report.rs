@@ -1,8 +1,11 @@
-//! `check --by-rule`: stamp and read the repository's `canon.baseline`, run the
-//! generated `check.sh` as `check` runs it, read the finding lines it printed,
-//! refuse with `concurrent_edit` when the file differs from its stamp after the
-//! scripts run, and count them per rule. It writes nothing. A file absent at
-//! both the stamp and the comparison is not seen, even if it existed between.
+//! `check --by-rule`: stamp the vendor generation before reading the rule
+//! list, stamp and read the repository's `canon.baseline`, run the generated
+//! `check.sh` as `check` runs it, read the finding lines it printed, refuse
+//! with `concurrent_edit` when either stamp differs after the scripts run,
+//! and count them per rule, so rows, `--standard` selection, baseline totals
+//! and findings all describe one generation. It writes nothing. A baseline
+//! file absent at both the stamp and the comparison is not seen, even if it
+//! existed between.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -10,7 +13,9 @@ use std::path::{Path, PathBuf};
 use super::failure::{ending, first_failure, first_line};
 use super::run::execute;
 use super::{ByRule, Error, FINDINGS, Finding, Outcome, Refusal, rule};
+use crate::app::fetch::declared;
 use crate::app::resolve::RuleSets;
+use crate::app::sync::generation;
 use crate::composition::Ctx;
 use crate::format::baseline::{self, Entry};
 use crate::format::cite;
@@ -47,6 +52,16 @@ pub(super) fn by_rule(
             .ok_or_else(|| refused(Refusal::StandardInvalid(given.clone())))?;
         wanted.insert(id);
     }
+    // Stamp the vendor generation before the rule list, the baseline and
+    // the declaration are read, so a complete generation switch between
+    // that read and the scan is refused by `scan` instead of pairing the
+    // earlier list with the later generation's findings. The stamp is
+    // metadata only and no lock is held while the tree is read or the
+    // scripts run.
+    let worktree = Worktree::new(root.clone());
+    let declared =
+        declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
+    let before = generation(&worktree, &declared.adopt)?;
     let sets = RuleSets::load(&root)?;
     for id in &wanted {
         if !sets.adopted().contains(id) {
@@ -62,10 +77,9 @@ pub(super) fn by_rule(
     // and the scan's own refusal comes before both. The stamp covers the
     // baseline entry alone, so a directory there is refused by the script as
     // not a regular file, not by a read beneath it here.
-    let worktree = Worktree::new(root.clone());
     let seen = worktree.stamp_entry(baseline::FILE)?;
     let read = entries(&worktree, &seen);
-    let scanned = scan(ctx, &root)?;
+    let scanned = scan(ctx, &root, Some(&before))?;
     if let Some(path) = worktree.changed_since(&seen)? {
         return Err(WorktreeError::Changed { path }.into());
     }
@@ -91,17 +105,31 @@ pub(super) fn by_rule(
 /// Run the generated `check.sh` of the adopter at `root` as `check` runs it
 /// and read the finding lines it printed, sorted; `baseline` shares it.
 ///
+/// When `earlier` is a stamp the caller took before reading anything the
+/// result depends on (the rule list, the baseline, or the vendored copy),
+/// refuse with `concurrent_edit` when it no longer matches after the
+/// scripts run, so no result pairs one vendor generation's reads with
+/// another's findings. `execute` already refuses a switch after its own
+/// later stamp; this covers the window before it. No lock is held while
+/// the caller's reads or the scripts run.
+///
 /// # Errors
 ///
 /// [`Error::Refused`] when `check` refuses the run or when the scripts did
 /// not run to a count: a `canon check: cannot run` line, an exit other than
 /// 0 or 1, or an exit 1 with no finding and a `canon check: FAIL:` line.
-pub(crate) fn scan(ctx: &Ctx<'_>, root: &Path) -> Result<Scanned, Error> {
+pub(crate) fn scan(ctx: &Ctx<'_>, root: &Path, earlier: Option<&Stamp>) -> Result<Scanned, Error> {
     let refused = |refusal| Error::Refused {
         root: root.to_path_buf(),
         refusal,
     };
     let executed = execute(ctx, root)?;
+    if let Some(earlier) = earlier {
+        let worktree = Worktree::new(root.to_path_buf());
+        if let Some(path) = worktree.changed_since(earlier)? {
+            return Err(WorktreeError::Changed { path }.into());
+        }
+    }
     let (path, ran) = (executed.path, executed.ran);
     let found = rule::findings(&ran.lines);
     // check.sh exits 1 when a script found something even if another could
