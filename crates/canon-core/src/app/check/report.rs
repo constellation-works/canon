@@ -18,7 +18,7 @@ use crate::app::resolve::RuleSets;
 use crate::app::sync::generation;
 use crate::composition::Ctx;
 use crate::format::baseline::{self, Entry};
-use crate::format::cite;
+use crate::format::{cite, config};
 use crate::script::Ended;
 use crate::worktree::{Error as WorktreeError, Stamp, Worktree};
 
@@ -52,15 +52,17 @@ pub(super) fn by_rule(
             .ok_or_else(|| refused(Refusal::StandardInvalid(given.clone())))?;
         wanted.insert(id);
     }
-    // Stamp the vendor generation before the rule list, the baseline and
-    // the declaration are read, so a complete generation switch between
-    // that read and the scan is refused by `scan` instead of pairing the
-    // earlier list with the later generation's findings. The stamp is
-    // metadata only and no lock is held while the tree is read or the
-    // scripts run.
+    // Stamp the declaration before reading it, then stamp the vendor
+    // generation before reading the rule list and baseline. Compare both
+    // after the scan so a declaration or generation switch cannot pair
+    // the earlier list with later findings. Stamps hold no worktree lock.
     let worktree = Worktree::new(root.clone());
+    let declaration_stamp = worktree.stamp(&[config::FILE])?;
     let declared =
         declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
+    // Expose the declaration-to-generation window to the test probe.
+    #[cfg(test)]
+    let _ = worktree.stamp(&[config::FILE])?;
     let before = generation(&worktree, &declared.adopt)?;
     let sets = RuleSets::load(&root)?;
     for id in &wanted {
@@ -79,7 +81,17 @@ pub(super) fn by_rule(
     // not a regular file, not by a read beneath it here.
     let seen = worktree.stamp_entry(baseline::FILE)?;
     let read = entries(&worktree, &seen);
-    let scanned = scan(ctx, &root, Some(&before))?;
+    let scanned = scan(ctx, &root, Some(&before));
+    if declaration_stamp.is_absent(config::FILE) {
+        return Err(WorktreeError::Changed {
+            path: config::FILE.to_owned(),
+        }
+        .into());
+    }
+    if let Some(path) = worktree.changed_since(&declaration_stamp)? {
+        return Err(WorktreeError::Changed { path }.into());
+    }
+    let scanned = scanned?;
     if let Some(path) = worktree.changed_since(&seen)? {
         return Err(WorktreeError::Changed { path }.into());
     }

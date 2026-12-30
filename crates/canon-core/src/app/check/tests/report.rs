@@ -229,6 +229,100 @@ fn by_rule_refuses_a_generation_switched_between_the_rule_read_and_the_scan() {
 }
 
 #[test]
+fn by_rule_refuses_a_declaration_changed_after_its_initial_stamp() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let (runtime, adopter) = synced_adopter(&temp);
+    let old_path = vendored(&adopter);
+    let new_path = "other/standards";
+    copy(&adopter.join(&old_path), &adopter.join(new_path));
+
+    let changed = Rc::new(Cell::new(false));
+    let _clear = ClearAfterStamp;
+    install_after_stamp({
+        let changed = Rc::clone(&changed);
+        move |root, paths| {
+            if paths == [config::FILE] && !changed.get() {
+                changed.set(true);
+                let file = root.join(config::FILE);
+                let text = std::fs::read_to_string(&file).unwrap();
+                std::fs::write(
+                    file,
+                    text.replace("[adopt]", "[adopt]\npath = \"other/standards\""),
+                )
+                .unwrap();
+            }
+        }
+    });
+
+    let result = check::exec(
+        &runtime,
+        &Origin::new(Surface::CLI, None),
+        Command::ByRule {
+            root: adopter,
+            standards: Vec::new(),
+        },
+    )
+    .into_parts()
+    .0;
+
+    assert!(changed.get(), "the declaration stamp probe ran");
+    let error = result.expect_err("a declaration changed after its stamp is refused");
+    assert_eq!(error.code(), "concurrent_edit", "{error}");
+    assert_eq!(error.kind(), Kind::Busy, "{error}");
+}
+
+#[test]
+fn by_rule_refuses_a_path_switch_before_generation_and_a_later_vendor_switch() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let (runtime, adopter) = synced_adopter(&temp);
+    let old_path = vendored(&adopter);
+    let new_path = "other/standards";
+    copy(&adopter.join(&old_path), &adopter.join(new_path));
+    let stamps = Rc::new(Cell::new(0));
+    let switched = Rc::new(Cell::new(false));
+    let _clear = ClearAfterStamp;
+    install_after_stamp({
+        let stamps = Rc::clone(&stamps);
+        let switched = Rc::clone(&switched);
+        move |root, paths| {
+            if paths == [config::FILE] {
+                stamps.set(stamps.get() + 1);
+                if stamps.get() == 2 {
+                    let file = root.join(config::FILE);
+                    let text = std::fs::read_to_string(&file).unwrap();
+                    std::fs::write(
+                        file,
+                        text.replace("[adopt]", "[adopt]\npath = \"other/standards\""),
+                    )
+                    .unwrap();
+                }
+            } else if paths == ["canon.baseline"] && !switched.get() {
+                switched.set(true);
+                switch_scripted_rule(&temp, root, new_path);
+            }
+        }
+    });
+    let result = check::exec(
+        &runtime,
+        &Origin::new(Surface::CLI, None),
+        Command::ByRule {
+            root: adopter,
+            standards: Vec::new(),
+        },
+    )
+    .into_parts()
+    .0;
+    assert!(stamps.get() >= 2, "the declaration-to-generation probe ran");
+    assert!(
+        switched.get(),
+        "the new vendor generation switched before execute"
+    );
+    let error = result.expect_err("a switched declaration is refused, not reported stale");
+    assert_eq!(error.code(), "concurrent_edit", "{error}");
+    assert_eq!(error.kind(), Kind::Busy, "{error}");
+}
+
+#[test]
 fn by_rule_reports_the_new_generation_after_a_completed_switch() {
     let temp = TempRoot::new("CANON").unwrap();
     let (runtime, adopter) = synced_adopter(&temp);
