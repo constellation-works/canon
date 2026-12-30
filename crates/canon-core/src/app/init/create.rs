@@ -23,10 +23,8 @@ struct Undo<'tree> {
     worktree: &'tree Worktree,
     /// Whether the root itself was created.
     root: bool,
-    /// The standards path, so the directories created for it can be pruned.
-    standards: String,
-    /// The outermost directory of the standards path that was created.
-    created: Option<String>,
+    /// The directories created for the standards path, in creation order.
+    created: Vec<String>,
     /// The staging directory, until it is renamed.
     staged: Option<String>,
     /// The template directory, once it is in place.
@@ -47,18 +45,8 @@ impl Undo<'_> {
         {
             self.worktree.remove_dir(&dir).ok();
         }
-        if let Some(created) = self.created.take() {
-            let mut current = self.standards.clone();
-            loop {
-                self.worktree.prune_dir(&current).ok();
-                if current == created {
-                    break;
-                }
-                match current.rsplit_once('/') {
-                    Some((parent, _)) => current = parent.to_owned(),
-                    None => break,
-                }
-            }
+        for dir in self.created.drain(..).rev() {
+            self.worktree.prune_dir(&dir).ok();
         }
         if self.root {
             self.worktree.remove_empty_root().ok();
@@ -92,16 +80,22 @@ pub(super) fn create(
     let mut undo = Undo {
         worktree: &worktree,
         root: made_root,
-        standards: path.clone(),
-        created: None,
+        created: Vec::new(),
         staged: None,
         template: None,
     };
     for target in std::iter::once(&template).chain(files.iter()) {
         let exists = if target == &template {
-            worktree.exists_unlinked(target)?
+            worktree.exists_unlinked(target)
         } else {
-            worktree.exists(target)?
+            worktree.exists(target)
+        };
+        let exists = match exists {
+            Ok(exists) => exists,
+            Err(error) => {
+                undo.run();
+                return Err(error.into());
+            }
         };
         if exists {
             undo.run();
@@ -133,7 +127,7 @@ fn write(
     declaration: &str,
 ) -> Result<(), WorktreeError> {
     let worktree = undo.worktree;
-    undo.created = worktree.create_dir(path)?;
+    worktree.create_dir_recording(path, &mut undo.created)?;
     let staged = format!("{path}/.canon-init-{}.tmp", std::process::id());
     worktree.create_dir(&staged)?;
     undo.staged = Some(staged.clone());

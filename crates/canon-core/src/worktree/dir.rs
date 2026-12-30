@@ -148,7 +148,17 @@ impl Worktree {
     /// [`Error`] when the path leaves the root, crosses a link, names a file,
     /// or the creation fails.
     pub fn create_dir(&self, path: &str) -> Result<Option<String>, Error> {
-        self.create_dir_as(path, Access::Default)
+        self.create_dir_as(path, Access::Default, &mut Vec::new())
+    }
+
+    /// Create directories while recording each one even if a later step fails.
+    pub(crate) fn create_dir_recording(
+        &self,
+        path: &str,
+        created: &mut Vec<String>,
+    ) -> Result<(), Error> {
+        self.create_dir_as(path, Access::Default, created)
+            .map(|_| ())
     }
 
     /// [`Worktree::create_dir`], with every directory it creates closed to
@@ -158,7 +168,7 @@ impl Worktree {
     ///
     /// As [`Worktree::create_dir`].
     pub fn create_closed_dir(&self, path: &str) -> Result<Option<String>, Error> {
-        self.create_dir_as(path, Access::Closed)
+        self.create_dir_as(path, Access::Closed, &mut Vec::new())
     }
 
     /// Create the directory `path`, whose parent must already exist, and
@@ -283,7 +293,12 @@ impl Worktree {
     }
 
     /// [`Worktree::create_dir`] creating with `access`.
-    fn create_dir_as(&self, path: &str, access: Access) -> Result<Option<String>, Error> {
+    fn create_dir_as(
+        &self,
+        path: &str,
+        access: Access,
+        recorded: &mut Vec<String>,
+    ) -> Result<Option<String>, Error> {
         self.contained(path)?;
         let mut created = None;
         let mut prefix = String::new();
@@ -293,6 +308,7 @@ impl Worktree {
             match builder(access, false).create(&full) {
                 Ok(()) => {
                     created.get_or_insert_with(|| prefix.clone());
+                    recorded.push(prefix.clone());
                     continue;
                 }
                 Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {}

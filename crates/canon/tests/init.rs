@@ -322,6 +322,32 @@ fn a_failure_after_the_template_is_written_removes_what_init_created() {
 }
 
 #[test]
+fn a_failed_standards_path_removes_created_directories() {
+    let fx = Fixture::new();
+    let parent = work(&fx);
+    let long = "x".repeat(300);
+    let path = format!("a/{long}/standards");
+    for root in ["new-root", "existing-root", "p/q/r"] {
+        if root == "existing-root" {
+            std::fs::create_dir(parent.join(root)).unwrap();
+        }
+        let out = run_in(
+            &fx,
+            &parent,
+            &["init", "my-rules", root, "--path", &path, "--json"],
+        );
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "io_failed");
+        if root == "existing-root" {
+            assert!(!parent.join(root).join("a").exists());
+        } else {
+            assert!(!parent.join(root).exists(), "{root} remains");
+        }
+    }
+}
+
+#[test]
 fn a_root_that_is_not_a_directory_is_named() {
     let fx = Fixture::new();
     let work = work(&fx);

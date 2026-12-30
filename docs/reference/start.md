@@ -58,8 +58,11 @@ last, without replacing anything that is there: a declaration another writer pla
 the check is kept byte-for-byte, `init` refuses it as `canon_exists`, and it removes the
 template it staged.
 
-If a write fails on the way, `init` removes everything that run created, DIR included when it
-created DIR and it is still empty. So you can simply run `init` again.
+If a write fails on the way, `init` removes the template it created and prunes each standards
+directory it created while empty. It also removes DIR if it created DIR and it is still empty.
+Standards directories and DIR are left in place if they contain other files, as are any missing
+parents created above DIR. Removal can also fail, leaving files or directories behind; check
+them before retrying.
 
 ### Why `init` refuses
 
