@@ -18,7 +18,8 @@ Examples:
   canon init my-rules third-canon --json
 
 It writes canon.toml and <path>/_template/ and nothing else, and refuses,
-writing nothing, when any of them is already there. Run 'canon lint' next.";
+writing nothing, when any of them is already there, including a canon.toml
+written while it runs: a declaration is never replaced. Run 'canon lint' next.";
 
 /// Arguments to `init`, and the `init` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]

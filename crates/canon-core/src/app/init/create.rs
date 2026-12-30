@@ -23,6 +23,8 @@ struct Undo<'tree> {
     worktree: &'tree Worktree,
     /// Whether the root itself was created.
     root: bool,
+    /// The standards path, so the directories created for it can be pruned.
+    standards: String,
     /// The outermost directory of the standards path that was created.
     created: Option<String>,
     /// The staging directory, until it is renamed.
@@ -32,21 +34,34 @@ struct Undo<'tree> {
 }
 
 impl Undo<'_> {
-    /// Remove what was created, innermost first. A removal that fails
-    /// leaves the rest; the caller reports the failure that started it.
+    /// Remove what was created, innermost first, and only that: the
+    /// directories made for the standards path are pruned only while empty
+    /// and the root only while empty, so a file a peer placed there during
+    /// the run — a concurrent `canon.toml` above all — is kept. A removal
+    /// that fails leaves the rest; the caller reports the failure that
+    /// started it.
     fn run(&mut self) {
-        for dir in [
-            self.staged.take(),
-            self.template.take(),
-            self.created.take(),
-        ]
-        .into_iter()
-        .flatten()
+        for dir in [self.staged.take(), self.template.take()]
+            .into_iter()
+            .flatten()
         {
             self.worktree.remove_dir(&dir).ok();
         }
+        if let Some(created) = self.created.take() {
+            let mut current = self.standards.clone();
+            loop {
+                self.worktree.prune_dir(&current).ok();
+                if current == created {
+                    break;
+                }
+                match current.rsplit_once('/') {
+                    Some((parent, _)) => current = parent.to_owned(),
+                    None => break,
+                }
+            }
+        }
         if self.root {
-            self.worktree.remove_root().ok();
+            self.worktree.remove_empty_root().ok();
         }
     }
 }
@@ -54,8 +69,10 @@ impl Undo<'_> {
 /// Start a canon named `name` in `root`, with its standards under `path`.
 /// Nothing is written unless the name and path are ones the format accepts,
 /// the root is a directory or missing, and no target exists. The template is
-/// staged whole and renamed into place, then `canon.toml` is written; a
-/// failure on the way removes what this run created (STD-03 R4, R5).
+/// staged whole and renamed into place, then `canon.toml` is published
+/// without replacing anything, so a declaration another writer placed after
+/// the check is kept byte-for-byte and reported as a conflict; a failure on
+/// the way removes only what this run created (STD-03 R4, R5, R6).
 pub(super) fn create(
     _ctx: &Ctx<'_>,
     root: PathBuf,
@@ -75,6 +92,7 @@ pub(super) fn create(
     let mut undo = Undo {
         worktree: &worktree,
         root: made_root,
+        standards: path.clone(),
         created: None,
         staged: None,
         template: None,
@@ -96,13 +114,18 @@ pub(super) fn create(
     let written = write(&mut undo, &path, &template, &declaration);
     if let Err(err) = written {
         undo.run();
-        return Err(err.into());
+        return Err(if let WorktreeError::Exists { path } = err {
+            Error::Exists { root, path }
+        } else {
+            err.into()
+        });
     }
     Ok(Outcome::Created { root, path, files })
 }
 
-/// Stage the template under `path`, rename it to `template`, then write the
-/// declaration, recording each step in `undo`.
+/// Stage the template under `path`, rename it to `template`, then publish
+/// the declaration without replacing anything there, recording each step in
+/// `undo`.
 fn write(
     undo: &mut Undo<'_>,
     path: &str,
@@ -120,5 +143,5 @@ fn write(
     worktree.rename_dir(&staged, template)?;
     undo.staged = None;
     undo.template = Some(template.to_owned());
-    worktree.write(config::FILE, declaration.as_bytes(), Mode::Plain)
+    worktree.create(config::FILE, declaration.as_bytes(), Mode::Plain)
 }
