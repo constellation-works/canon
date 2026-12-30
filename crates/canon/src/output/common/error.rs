@@ -1,7 +1,7 @@
 //! Error and usage-error rendering through the kit's sink.
 
-use canon_core::{Env, Error, Kind};
-use cw_cli::{Exit, Format, Mode, Probe, Sink};
+use canon_core::{Env, Error};
+use cw_cli::{Format, Mode, Probe, Sink};
 use std::io::Write;
 use std::process::ExitCode;
 
@@ -59,12 +59,15 @@ pub(crate) fn finish_parse_error(
 
     let (first, tail) = rendered.split_once('\n').unwrap_or((&rendered, ""));
     let Some(message) = first.strip_prefix("error: ") else {
-        // A missing subcommand: clap's help, on stderr, is the message.
-        if sink.terminal().mode() == Mode::Json {
-            return report(&mut sink, &error::usage_error(first));
+        // A help-only parse failure (missing argument or subcommand) still
+        // reports a usage error through the sink; in text mode, clap's help
+        // follows the error line.
+        let message = help_only_usage_message(err, &rendered, first);
+        let exit = report(&mut sink, &error::usage_error(&message));
+        if sink.terminal().mode() != Mode::Json {
+            sink.notice_lines(rendered.lines());
         }
-        sink.notice_lines(rendered.lines());
-        return Exit::of(Kind::Usage).into();
+        return exit;
     };
 
     if sink.terminal().mode() == Mode::Json {
@@ -108,4 +111,27 @@ fn json_usage(first_line: &str, tail: &str) -> (String, String) {
         .collect::<Vec<_>>()
         .join("\n");
     (message, rest)
+}
+
+/// The usage-error message for a clap parse failure rendered without an
+/// `error:` prefix (help-only output from `arg_required_else_help`).
+fn help_only_usage_message(err: &clap::Error, rendered: &str, first: &str) -> String {
+    if err.kind() != clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
+        return first.to_owned();
+    }
+    let Some(usage) = rendered
+        .lines()
+        .find_map(|line| line.strip_prefix("Usage: "))
+        .map(str::trim)
+        .filter(|usage| !usage.is_empty())
+    else {
+        return "missing required argument or subcommand; run with '--help'".to_owned();
+    };
+    if let Some(command) = usage.strip_suffix(" <COMMAND>") {
+        let command = command.strip_suffix(" [OPTIONS]").unwrap_or(command).trim();
+        return format!(
+            "'{command}' requires a subcommand; run '{command} --help' for available commands"
+        );
+    }
+    format!("missing required argument; usage: {usage}")
 }
