@@ -78,7 +78,8 @@ pub(crate) struct InboxImported {
     pub(crate) item: WireItem,
     /// Why its pickup could not be noted or queued, or why its outcome is
     /// unknown; `null` when confirmed.
-    pub(crate) unnoted: Option<InboxUnnoted>,
+    #[serde(serialize_with = "serialize_unnoted")]
+    pub(crate) unnoted: Option<Unnoted>,
 }
 
 /// An entry an item already holds the source of, whose pickup was attempted
@@ -93,39 +94,8 @@ pub(crate) struct InboxLinked {
     /// unknown; `null` when confirmed. A later run lists it under `already`
     /// again, with the same item, while the entry stays active and unpicked
     /// up.
-    pub(crate) unnoted: Option<InboxUnnoted>,
-}
-
-/// Why an entry's pickup did not end in a confirmed note or queue entry.
-/// Serializes as its message string so `--json` preserves the `unnoted`
-/// string contract while human views classify from the variant
-/// (STD-01 R6, STD-02 R10, R27).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum InboxUnnoted {
-    /// Scribe refused or failed, or the relay could not queue the note.
-    NotNoted(String),
-    /// The pickup may have run, so scribe or the relay spool may or may not
-    /// hold its note: a CLI reply was lost or unreadable, or a relay write
-    /// whose undo failed was left in place (STD-03 R31).
-    OutcomeUnknown(String),
-}
-
-impl From<Unnoted> for InboxUnnoted {
-    fn from(value: Unnoted) -> Self {
-        match value {
-            Unnoted::NotNoted(why) => Self::NotNoted(why),
-            Unnoted::OutcomeUnknown(why) => Self::OutcomeUnknown(why),
-        }
-    }
-}
-
-impl Serialize for InboxUnnoted {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let text = match self {
-            Self::NotNoted(why) | Self::OutcomeUnknown(why) => why,
-        };
-        serializer.serialize_str(text)
-    }
+    #[serde(serialize_with = "serialize_unnoted")]
+    pub(crate) unnoted: Option<Unnoted>,
 }
 
 /// An entry not filed.
@@ -154,14 +124,12 @@ pub(super) fn import_table(imported: &InboxImportPayload) -> Table {
         Column::new("ITEM"),
         Column::new("RESULT").truncatable(),
     ]);
-    let noted = |unnoted: &Option<InboxUnnoted>, done: &str| match unnoted {
+    let noted = |unnoted: &Option<Unnoted>, done: &str| match unnoted {
         None => Cell::new(done.to_owned()),
-        Some(InboxUnnoted::NotNoted(why)) => {
+        Some(Unnoted::NotNoted(why)) => {
             Cell::new(format!("{done}; pickup not noted: {why}")).role(Role::Warn)
         }
-        Some(InboxUnnoted::OutcomeUnknown(why)) => {
-            Cell::new(format!("{done}; {why}")).role(Role::Warn)
-        }
+        Some(Unnoted::OutcomeUnknown(why)) => Cell::new(format!("{done}; {why}")).role(Role::Warn),
     };
     for filed in &imported.filed {
         table.push([
@@ -255,4 +223,13 @@ pub(super) fn to_text(item: &WireItem) -> String {
 /// The first line of `text`, for a table cell.
 fn first_line(text: &str) -> String {
     text.lines().next().unwrap_or_default().to_owned()
+}
+
+/// Serializes an optional pickup outcome as its message string or `null` so
+/// `--json` preserves the `unnoted` contract (STD-01 R6, STD-02 R10, R27).
+fn serialize_unnoted<S: serde::Serializer>(
+    unnoted: &Option<Unnoted>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    unnoted.as_ref().map(Unnoted::as_str).serialize(serializer)
 }

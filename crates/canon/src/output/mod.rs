@@ -41,7 +41,7 @@ pub(crate) use completion::completions;
 pub(crate) use fetch::FetchPayload;
 pub(crate) use inbox::{
     InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxLinked, InboxListPayload,
-    InboxSkipped, InboxUnnoted,
+    InboxSkipped,
 };
 pub(crate) use init::InitPayload;
 pub(crate) use lint::LintPayload;
