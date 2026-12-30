@@ -4,7 +4,7 @@ summary: How to set up a checkout of canon, the checks a change must pass, and h
 reader: "A contributor or coding agent setting up a checkout and preparing a pull request"
 question: "How do you set up a checkout of canon, which checks must a change pass, and how may coding agents contribute?"
 created_date: 2026-11-22
-updated_date: 2026-12-15
+updated_date: 2026-12-29
 ---
 
 # Contributing
@@ -31,6 +31,8 @@ Pull requests target `agent-main`. [Linux CI](.github/workflows/ci.yml) uses `.g
 The portable exception covers ordinary text additions, modifications, and deletions (old and new contents contain no NUL byte) consisting only of Markdown files at the repository root, under `docs/`, or directly under `npm/`, plus eligible Rust paths. Rust files qualify under `*-core/src/app/`, `*-core/src/format/`, `cw-base/src/`, or crate test directories. Rust paths and their old or new contents must also contain no portability-risk markers, such as platform APIs or filesystem and process behavior.
 
 The workflow checks diffs on Ubuntu and runs macOS CI if detection fails or cannot establish that every changed file is portable. Other paths, binary (NUL-containing) Markdown or Rust changes, symlink changes, and Rust changes with risk markers keep native coverage enabled. To request native coverage for an otherwise portable pull request, ask a maintainer to dispatch the `ci macos` workflow on the pull request's head ref. Release-candidate coverage is described in [RELEASING.md](RELEASING.md).
+
+To check Windows compilation, start [Windows compile](.github/workflows/windows-compile.yml) manually in Actions. It builds the workspace and test targets for `x86_64-pc-windows-msvc` without running tests. Download the `windows-compile` artifact within 14 days for the compiler log, including failed builds. This diagnostic does not gate merges or establish Windows support.
 
 Before handing a change over, run the relevant gates:
 
