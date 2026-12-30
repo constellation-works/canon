@@ -18,4 +18,5 @@ leak-timeout = { period = "500ms", result = "fail" }
 # integration tests set the environment on each child command instead. If one
 # ever must, serialize it in this file rather than with a mutex: give it a
 # `[test-groups]` entry with `max-threads = 1`, and a profile override whose
-# filter selects its tests.
+# `test-group` assigns that group and whose filter selects every test that
+# mutates or can observe the mutated state, including readers.
