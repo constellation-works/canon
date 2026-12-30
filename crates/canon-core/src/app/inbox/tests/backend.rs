@@ -11,8 +11,8 @@
     reason = "a test writes a fake backend and the data directory; production code may not"
 )]
 
-use canon_store::Store;
-use canon_store::contract::{ItemId, Kind, StateName};
+use canon_store::contract::{InboxError, ItemId, Kind, StateName};
+use canon_store::{BadRecordReason, Store};
 use cw_testkit::TempRoot;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt as _;
@@ -583,6 +583,10 @@ fn draftless(id: &str, state: &str, outcome: Option<&str>) -> Value {
 #[test]
 fn a_drafted_or_applied_item_without_a_draft_is_bad_and_never_resolved() {
     let fake = Fake::new(30);
+    let mut unpaired = draftless("bad/id", "bad state", None);
+    unpaired["quote"] = json!("");
+    let mut invalid_time = draftless("5", "drafted", None);
+    invalid_time["filed"] = json!("bad time");
     fake.answer(
         "list",
         &json!({
@@ -590,7 +594,9 @@ fn a_drafted_or_applied_item_without_a_draft_is_bad_and_never_resolved() {
                 item("1", "drafted", None),
                 draftless("2", "drafted", None),
                 draftless("3", "applied", Some("STD-02@2")),
-                draftless("4", "open", None)
+                draftless("4", "open", None),
+                invalid_time,
+                unpaired
             ]
         }),
     );
@@ -610,12 +616,23 @@ fn a_drafted_or_applied_item_without_a_draft_is_bad_and_never_resolved() {
         .map(|item| item.id.to_string())
         .collect();
     assert_eq!(ids, ["1", "4"], "a valid drafted item and an open one stay");
-    let bad: Vec<_> = listed
-        .bad
-        .iter()
-        .map(|bad| bad.locator.to_string())
-        .collect();
-    assert_eq!(bad, ["item 2", "item 3"]);
+    let expected = [
+        ("item 2", InboxError::DraftMissing(StateName::Drafted)),
+        ("item 3", InboxError::DraftMissing(StateName::Applied)),
+        (
+            "item 5",
+            InboxError::InvalidTime {
+                field: "filed",
+                value: String::from("bad time"),
+            },
+        ),
+        ("row 0", InboxError::QuoteUnpaired),
+    ];
+    assert_eq!(listed.bad.len(), expected.len());
+    for (bad, (locator, reason)) in listed.bad.iter().zip(expected) {
+        assert_eq!(bad.locator.to_string(), locator);
+        assert_eq!(bad.reason, BadRecordReason::Validation(reason));
+    }
 
     // The read before a write refuses it, so no resolve request is sent.
     fake.answer("show", &json!({"item": draftless("2", "drafted", None)}));

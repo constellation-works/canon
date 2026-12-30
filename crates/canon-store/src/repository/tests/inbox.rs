@@ -127,33 +127,48 @@ fn a_column_of_the_wrong_type_is_a_bad_row_not_a_failed_read() {
 }
 
 #[test]
-fn a_drafted_or_applied_row_without_a_draft_is_isolated() {
+fn rows_with_unpaired_quotes_or_missing_drafts_are_isolated() {
     let (_temp, store) = store();
     store
         .write(|tx| tx.inbox().put(&item(1, Kind::Gap)))
         .unwrap();
-    // The shipped schema accepts both rows: only the read refuses them.
+    // The shipped schema accepts these rows. Pair validation precedes state
+    // parsing, and missing drafts are reported before invalid timestamps.
     raw_sql(
         &store,
         "INSERT INTO inbox VALUES (2, 'c', 'gap', 'new', NULL, NULL, 't', NULL, NULL, NULL, \
-         'drafted', NULL, '2026-12-05T10:00:00Z', '2026-12-05T10:00:00Z'); \
+         'drafted', NULL, 'bad time', '2026-12-05T10:00:00Z'); \
          INSERT INTO inbox VALUES (3, 'c', 'gap', 'new', NULL, NULL, 't', NULL, NULL, NULL, \
-         'applied', 'STD-02@12', '2026-12-05T10:00:00Z', '2026-12-05T10:00:00Z');",
+         'applied', 'STD-02@12', '2026-12-05T10:00:00Z', '2026-12-05T10:00:00Z'); \
+         INSERT INTO inbox VALUES (4, 'c', 'correction', 'new', NULL, NULL, 't', '', NULL, NULL, \
+         'bad state', NULL, '2026-12-05T10:00:00Z', '2026-12-05T10:00:00Z');",
     );
     let snapshot = store.read().unwrap();
     let all = snapshot.inbox().all().unwrap();
-    assert_eq!(all.len(), 3);
+    assert_eq!(all.len(), 4);
     assert!(all[0].is_ok());
-    for (row, number) in [(&all[1], 2), (&all[2], 3)] {
+    for (row, number, field, detail) in [
+        (&all[1], 2, "draft", "a drafted item holds its draft"),
+        (&all[2], 3, "draft", "a applied item holds its draft"),
+        (
+            &all[3],
+            4,
+            "quote",
+            "a quote and its source are stored together",
+        ),
+    ] {
         let bad = row.as_ref().unwrap_err();
         assert_eq!(
             bad.locator,
             RecordLocator::Id(ItemId::try_from(number).unwrap())
         );
-        assert!(matches!(
+        assert_eq!(
             bad.reason,
-            BadRecordReason::InvalidField { field: "draft", .. }
-        ));
+            BadRecordReason::InvalidField {
+                field,
+                detail: detail.to_owned(),
+            }
+        );
     }
     let one = snapshot
         .inbox()
