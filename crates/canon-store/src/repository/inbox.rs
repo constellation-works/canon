@@ -18,7 +18,8 @@ use time::format_description::well_known::Rfc3339;
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::contract::{
-    Draft, Item, ItemId, Kind, Line, RuleRef, Said, State, StateName, Text, parse_item_time,
+    Draft, InboxError, Item, ItemId, Kind, Line, RuleRef, Said, State, StateName, Text,
+    parse_item_time,
 };
 use crate::error::{BadRecord, BadRecordReason, Error, RecordLocator, Result};
 
@@ -194,35 +195,31 @@ impl StoredRow {
             .map(|text| Line::new("at", &text))
             .transpose()?;
         let text = Text::new("text", utf8("text", self.text)?)?;
-        let said = match (
+        let said = Said::from_parts(
             opt_utf8("quote", self.quote)?,
             opt_utf8("source", self.source)?,
-        ) {
-            (Some(quote), Some(source)) => Some(Said {
-                quote: Text::new("quote", quote)?,
-                source: Line::new("source", &source)?,
-            }),
-            (None, None) => None,
-            (Some(_), None) | (None, Some(_)) => {
-                return Err(BadRecordReason::InvalidField {
+        )
+        .map_err(|err| {
+            if matches!(err, InboxError::QuoteUnpaired) {
+                BadRecordReason::InvalidField {
                     field: "quote",
                     detail: String::from("a quote and its source are stored together"),
-                });
+                }
+            } else {
+                err.into()
             }
-        };
+        })?;
         let draft = opt_utf8("draft", self.draft)?
             .map(|text| parse_draft(&text))
             .transpose()?;
         let state: StateName = utf8("state", self.state)?.parse()?;
         let state = State::from_parts(state, opt_utf8("outcome", self.outcome)?)?;
-        // Applied needs a drafted change, so both states hold the draft they
-        // name: a row without one is isolated, never read as a valid item.
-        if draft.is_none() && matches!(state, State::Drafted | State::Applied(_)) {
-            return Err(BadRecordReason::InvalidField {
+        state
+            .validate_draft(draft.as_ref())
+            .map_err(|err| BadRecordReason::InvalidField {
                 field: "draft",
-                detail: format!("a {} item holds its draft", state.name().as_str()),
-            });
-        }
+                detail: err.to_string(),
+            })?;
         let filed = timestamp("filed", &utf8("filed", self.filed)?)?;
         let updated = timestamp("updated", &utf8("updated", self.updated)?)?;
         Ok(Item {

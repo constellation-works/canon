@@ -4,7 +4,7 @@ summary: "The canon-store library as it is: the data directory, the SQLite datab
 reader: "Someone adding a persisted record, schema migration or store query in canon-store"
 question: "What does canon-store own, how are its driver, repositories and contracts separated, and how do reads and writes stay safe?"
 created_date: 2026-11-25
-updated_date: 2026-12-24
+updated_date: 2026-12-30
 ---
 
 # canon-store
@@ -106,6 +106,8 @@ Each record has one repository (`repository/<record>.rs`), never one per command
 Checks a flow needs before creating the data directory or database run on a read first (`read()` or `read_before_write()`). The store holds no app rules: no next-id assignment, no list filtering, and no cross-record validation.
 
 `contract/` holds persisted shapes only: type definitions, constructors or parsers enforcing each type's own invariants, serde derives, and `Display`. It contains no cross-record decisions, no `check_*` functions, no clock reads, no file I/O, and no SQLite imports.
+
+The SQLite row and command reply decoders share the inbox contract's quote/source pairing and draft presence rules. Each decoder applies those rules in its own validation order and reports failures in its own error format.
 
 ### Bad-record isolation
 

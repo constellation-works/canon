@@ -74,7 +74,7 @@ fn a_drafted_row_without_a_draft_is_bad_and_cannot_be_applied() {
     let good = file(&runtime, &origin, Kind::Gap);
     canon_store::test_support::execute(
         runtime.state().store(),
-        "INSERT INTO inbox VALUES (2, 'house', 'gap', 'STD-2 R1', NULL, NULL, 't', \
+        "INSERT INTO inbox VALUES (2, 'house', 'gap', 'new', NULL, NULL, 't', \
          NULL, NULL, NULL, 'drafted', NULL, '2026-12-05T10:00:00Z', '2026-12-05T10:00:00Z');",
     )
     .unwrap();
@@ -99,6 +99,10 @@ fn a_drafted_row_without_a_draft_is_bad_and_cannot_be_applied() {
         vec![good]
     );
     assert_eq!(bad.len(), 1);
+    assert_eq!(
+        bad[0].reason.to_string(),
+        "invalid field 'draft': a drafted item holds its draft"
+    );
     let id = ItemId::try_from(2).unwrap();
     for command in [
         Command::Show(id.clone()),

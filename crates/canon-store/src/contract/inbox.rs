@@ -2,9 +2,9 @@
 //!
 //! Pure values with validating constructors (STD-02 R14): once a [`Text`],
 //! [`Line`], [`RuleRef`] or [`Draft`] exists it is known to be valid, so no
-//! caller re-checks it. A type here enforces only its own invariant; the
-//! rules that look at an item's state (which transition is legal, which
-//! kind needs which field) belong to the inbox app in `canon-core`.
+//! caller re-checks it. The record's quote/source pair and draft presence
+//! are validated on reads. Legal transitions and kind-dependent filing
+//! rules belong to the inbox app in `canon-core`.
 //!
 //! Persisted rows are mapped per row in `repository/inbox.rs`, which
 //! validates every field through these constructors rather than letting one
@@ -563,6 +563,14 @@ impl State {
         }
     }
 
+    /// Drafted and applied records must carry the drafted change.
+    pub(crate) fn validate_draft(&self, draft: Option<&Draft>) -> Result<(), InboxError> {
+        if draft.is_none() && matches!(self, Self::Drafted | Self::Applied(_)) {
+            return Err(InboxError::DraftMissing(self.name()));
+        }
+        Ok(())
+    }
+
     /// The state's name.
     #[must_use]
     pub fn name(&self) -> StateName {
@@ -604,6 +612,23 @@ pub struct Said {
     pub quote: Text,
     /// Where they were said.
     pub source: Line,
+}
+
+impl Said {
+    /// Read a quote and its source, which must both be present or both absent.
+    pub(crate) fn from_parts(
+        quote: Option<String>,
+        source: Option<String>,
+    ) -> Result<Option<Self>, InboxError> {
+        match (quote, source) {
+            (Some(quote), Some(source)) => Ok(Some(Self {
+                quote: Text::new("quote", quote)?,
+                source: Line::new("source", &source)?,
+            })),
+            (None, None) => Ok(None),
+            (Some(_), None) | (None, Some(_)) => Err(InboxError::QuoteUnpaired),
+        }
+    }
 }
 
 /// A stored inbox item.

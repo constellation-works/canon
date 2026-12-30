@@ -58,14 +58,7 @@ impl WireItem {
     pub fn into_item(self) -> Result<Item, InboxError> {
         let line =
             |field, value: Option<String>| value.map(|value| Line::new(field, &value)).transpose();
-        let said = match (self.quote, self.source) {
-            (Some(quote), Some(source)) => Some(Said {
-                quote: Text::new("quote", quote)?,
-                source: Line::new("source", &source)?,
-            }),
-            (None, None) => None,
-            (Some(_), None) | (None, Some(_)) => return Err(InboxError::QuoteUnpaired),
-        };
+        let said = Said::from_parts(self.quote, self.source)?;
         let state: StateName = self.state.parse()?;
         let item = Item {
             id: self.id.parse::<ItemId>()?,
@@ -81,11 +74,7 @@ impl WireItem {
             filed: time("filed", &self.filed)?,
             updated: time("updated", &self.updated)?,
         };
-        // Applied needs a drafted change, so both states hold the draft they
-        // name: an item without one is isolated, never read as a valid item.
-        if item.draft.is_none() && matches!(item.state, State::Drafted | State::Applied(_)) {
-            return Err(InboxError::DraftMissing(item.state.name()));
-        }
+        item.state.validate_draft(item.draft.as_ref())?;
         Ok(item)
     }
 }
