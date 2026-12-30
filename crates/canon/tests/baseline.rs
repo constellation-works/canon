@@ -508,3 +508,28 @@ fn check_base_refuses_where_there_is_no_repository() {
     assert_eq!(payload, Value::Null);
     assert!(error["code"].is_string(), "{error}");
 }
+
+#[test]
+fn baseline_refuses_non_regular_inputs_without_visiting_descendants() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    for file in ["canon.toml", "canon.baseline"] {
+        let fx = Fixture::new();
+        let source = canon(&fx);
+        let dir = adopter(&fx, &source, false);
+        let path = dir.join(file);
+        if path.exists() {
+            std::fs::remove_file(&path).unwrap();
+        }
+        let closed = path.join("closed");
+        std::fs::create_dir_all(&closed).unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let (code, payload, error) = json_in(&fx, &dir, &["baseline"]);
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(code, Some(1), "{file}: {error}");
+        assert_eq!(payload, Value::Null);
+        assert_eq!(error["code"], "path_not_regular", "{error}");
+        assert!(error.to_string().contains(file), "{error}");
+        assert!(!error.to_string().contains("closed"), "{error}");
+    }
+}

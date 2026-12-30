@@ -42,7 +42,8 @@ pub(super) fn baseline(
     // The declaration and the baseline are stamped before they are read, and
     // the vendored directory before the scripts run, so a write after any
     // stamp shows when they are compared again under the lock.
-    let seen = worktree.stamp(&[config::FILE, baseline::FILE])?;
+    let declaration_stamp = worktree.stamp_entry(config::FILE)?;
+    let baseline_stamp = worktree.stamp_entry(baseline::FILE)?;
     let declared =
         declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
     let vendored = worktree.stamp(&[declared.adopt.path.as_str()])?;
@@ -94,9 +95,11 @@ pub(super) fn baseline(
             Error::Worktree(err)
         }
     })?;
-    unchanged_read(&worktree, &seen, config::FILE)?;
+    unchanged_read(&worktree, &declaration_stamp, config::FILE)?;
     if earlier.is_some() {
-        unchanged_read(&worktree, &seen, baseline::FILE)?;
+        unchanged_read(&worktree, &baseline_stamp, baseline::FILE)?;
+    } else {
+        unchanged(&worktree, &baseline_stamp)?;
     }
     unchanged_read(&worktree, &vendored, &declared.adopt.path)?;
     let changed = store(&worktree, earlier.as_deref(), text.as_bytes())?;
