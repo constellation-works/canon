@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that no document runs a downloaded install.sh before verifying it.
 
-Reads the shell blocks and inline code of the user and release documents. A
+Reads the shell blocks and inline code of user, wiki and release documents. A
 `curl` of a URL must be HTTPS-only, redirects included, and must not feed a
 shell. A block that runs `install.sh` for a release must first verify the
 signature of the checksum list, then compare install.sh with that list, and stop
@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parent.parent
-PATTERNS = ("*.md", "docs/*.md", "docs/reference/**/*.md", "npm/*.md", "plugin/**/*.md")
+PATTERNS = ("*.md", "docs/*.md", "docs/reference/**/*.md", "npm/*.md", "plugin/**/*.md", "wiki/*.md")
 # Generated from released changes, so it describes commands and gives none.
 SKIPPED = {"CHANGELOG.md"}
 HTTPS_ONLY = ("--proto '=https'", "--proto-redir '=https'")

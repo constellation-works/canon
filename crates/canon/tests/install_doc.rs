@@ -151,9 +151,14 @@ fn the_documented_install_runs_only_an_installer_the_signed_list_names() {
     }
 }
 
-/// The document check over a repository whose install reference is `text`.
-fn check(root: &Path, script: &Path, temp: &cw_testkit::TempRoot, text: &str) -> Option<String> {
-    fs::write(root.join("docs/reference/install.md"), text).unwrap();
+/// Run the document check with `text` in the given document.
+fn check(
+    document: &Path,
+    script: &Path,
+    temp: &cw_testkit::TempRoot,
+    text: &str,
+) -> Option<String> {
+    fs::write(document, text).unwrap();
     let out = temp
         .command("python3")
         .arg(script)
@@ -172,9 +177,19 @@ fn the_document_check_refuses_an_unverified_install() {
         "```sh\n{}```\n",
         documented_block("docs/reference/install.md")
     );
-    let refusal = |text: &str| check(&root, &script, &temp, text);
+    let reference = root.join("docs/reference/install.md");
+    fs::create_dir(root.join("wiki")).unwrap();
+    let refusal = |text: &str| check(&reference, &script, &temp, text);
 
-    assert_eq!(refusal(&good), None);
+    for path in ["docs/reference/install.md", "wiki/Home.md"] {
+        let document = root.join(path);
+        let error = check(&document, &script, &temp, "Run `sh install.sh vX.Y.Z`.").expect(path);
+        assert!(
+            error.contains(&format!("{path}: install.sh runs without")),
+            "{error}"
+        );
+        assert_eq!(check(&document, &script, &temp, &good), None, "{path}");
+    }
     assert_eq!(
         refusal("Run `sh install.sh --help`, or read `install.sh`."),
         None
@@ -193,10 +208,6 @@ fn the_document_check_refuses_an_unverified_install() {
         (good.replace("set -eu", "set -u"), "set -e"),
         (good.replace(verify, ""), "verify the signature"),
         (good.replace("exit 1; }", "true; }"), "compare install.sh"),
-        (
-            String::from("Run `sh install.sh vX.Y.Z`."),
-            "install.sh runs without",
-        ),
         (
             String::from("`curl --proto '=https' --proto-redir '=https' https://x.test/i | sh`"),
             "piped into a shell",
