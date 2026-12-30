@@ -17,7 +17,6 @@ class Line:
         self.code = []  # the line with comments and literal contents blanked
         self.closes = []  # depths a `;` or a closing `}` on the line returns to
         self.comments = []  # (kind, text) of each comment piece on the line
-        self.starts_in_comment = False
 
     @property
     def has_code(self):
@@ -26,9 +25,6 @@ class Line:
     @property
     def code_text(self):
         return "".join(self.code)
-
-    def is_blank(self):
-        return self.text.strip() == "" and not self.starts_in_comment
 
 
 def lex(text):
@@ -107,8 +103,6 @@ def lex(text):
                 lo = max(pos, lines[row].start)
                 hi = min(scan, lines[row].start + len(lines[row].text))
                 lines[row].comments.append((kind, text[lo:hi]))
-                if row > first:
-                    lines[row].starts_in_comment = True
             pos = scan
             continue
         boundary = pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] == "_")
