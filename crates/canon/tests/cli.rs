@@ -348,13 +348,32 @@ fn a_text_usage_error_keeps_clap_lines_separate() {
 #[test]
 fn a_missing_subcommand_prints_multiline_help_to_stderr() {
     let fx = Fixture::new();
-    let out = fx.run(&[]);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty(), "wrote to stdout");
+    for (args, expected_first, expected_usage) in [
+        (
+            &[][..],
+            "error: 'canon' requires a subcommand; run 'canon --help' for available commands",
+            "Usage: canon [OPTIONS] <COMMAND>",
+        ),
+        (
+            &["inbox"][..],
+            "error: 'canon inbox' requires a subcommand; run 'canon inbox --help' for available commands",
+            "Usage: canon inbox [OPTIONS] <COMMAND>",
+        ),
+    ] {
+        let out = fx.run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?} wrote to stdout");
 
-    let stderr = support::text(&out.stderr);
-    assert!(stderr.lines().count() > 1, "{stderr:?}");
-    assert!(!stderr.contains("\\n"), "{stderr:?}");
+        let stderr = support::text(&out.stderr);
+        let lines: Vec<&str> = stderr.lines().collect();
+        assert_eq!(lines[0], expected_first, "{args:?}: {stderr:?}");
+        let usage = lines
+            .iter()
+            .position(|line| *line == expected_usage)
+            .unwrap_or_else(|| panic!("{args:?}: missing usage line in {stderr:?}"));
+        assert!(usage > 0, "{args:?}: usage should follow error line");
+        assert!(!stderr.contains("\\n"), "{args:?}: {stderr:?}");
+    }
 }
 
 #[test]
@@ -362,8 +381,35 @@ fn a_usage_error_in_json_mode_is_a_json_object() {
     let fx = Fixture::new();
     let out = fx.run(&["--json", "lint", "--bogus"]);
     assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
     let err = json(&out.stderr);
     assert_eq!(err["code"], "usage_error");
+
+    for (args, format_env, expected_command) in [
+        (&["--json"][..], None, "'canon'"),
+        (&["--json", "inbox"][..], None, "'canon inbox'"),
+        (&["inbox", "--json"][..], None, "'canon inbox'"),
+        (&[][..], Some("json"), "'canon'"),
+        (&["inbox"][..], Some("json"), "'canon inbox'"),
+    ] {
+        let mut cmd = fx.cmd(args);
+        if let Some(format) = format_env {
+            cmd.env("CANON_FORMAT", format);
+        }
+        let out = cmd.output_with_deadline().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?} env={format_env:?}");
+        assert!(
+            out.stdout.is_empty(),
+            "{args:?} env={format_env:?} wrote to stdout"
+        );
+        let err = json(&out.stderr);
+        assert_eq!(err["code"], "usage_error", "{args:?} env={format_env:?}");
+        let message = err["error"].as_str().expect("error string");
+        assert!(
+            message.contains(expected_command) && message.contains("subcommand"),
+            "{args:?} env={format_env:?}: {err}"
+        );
+    }
 }
 
 #[test]
