@@ -2535,7 +2535,68 @@ fn confirm_keeps_a_worktree_with_files_in_an_unpopulated_submodule() {
     }
     write_below(stray, "m/stray.txt", "s\n");
 
-    assert_submodule_work_is_kept(&fixture, &[(stray, "m/stray.txt")], &[empty]);
+    // A sole entry named by a newline: a text listing of it reads as empty
+    // once command substitution strips trailing newlines.
+    let newline_top = fixture.temp.elsewhere("wt-newline-top");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            newline_top.to_str().unwrap(),
+            "agent-main",
+        ],
+    );
+    add_submodule(&fixture, &newline_top, &source);
+    git_in(
+        &fixture.temp,
+        &newline_top,
+        &["submodule", "deinit", "-q", "-f", "m"],
+    );
+    write_below(&newline_top, "m/\n", "n\n");
+
+    // Nested: a populated outer submodule whose inner submodule is
+    // unpopulated and holds only the newline-named file.
+    let outer = submodule_source(&fixture, "outer-source");
+    add_submodule(&fixture, &outer, &source);
+    let newline_nested = fixture.temp.elsewhere("wt-newline-nested");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            newline_nested.to_str().unwrap(),
+            "agent-main",
+        ],
+    );
+    add_submodule(&fixture, &newline_nested, &outer);
+    git_in(
+        &fixture.temp,
+        &newline_nested.join("m"),
+        &["submodule", "deinit", "-q", "-f", "m"],
+    );
+    write_below(&newline_nested, "m/m/\n", "n\n");
+
+    assert_submodule_work_is_kept(
+        &fixture,
+        &[
+            (stray, "m/stray.txt"),
+            (&newline_top, "m/\n"),
+            (&newline_nested, "m/m/\n"),
+        ],
+        &[empty],
+    );
+    let branches = list_branches(&fixture.temp, &fixture.primary);
+    assert!(
+        branches.iter().any(|branch| branch == "merged-topic"),
+        "merged-topic was deleted: {branches:?}"
+    );
 }
 
 /// Absolute git directory of `dir` (`.git/worktrees/<name>` for a linked worktree).
