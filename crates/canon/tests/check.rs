@@ -2121,6 +2121,29 @@ fn check_by_rule_counts_findings_per_rule_exits_0_and_writes_nothing() {
     );
 }
 
+/// A `canon.toml` that is a directory is refused as not a regular file before
+/// anything beneath it is listed, even when a descendant cannot be read. The
+/// declaration stamp covers the entry alone, so the unreadable `closed`
+/// directory (mode 000) would fail the stamp with `io_failed` if it were walked.
+#[test]
+fn check_by_rule_refuses_a_declaration_directory_without_visiting_its_contents() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    std::fs::remove_file(dir.join("canon.toml")).unwrap();
+    let closed = dir.join("canon.toml/closed");
+    std::fs::create_dir_all(&closed).unwrap();
+    chmod(&fx, "000", &closed);
+
+    let (code, payload, error) = check_by_rule(&fx, &dir);
+    chmod(&fx, "755", &closed);
+
+    assert_eq!(code, Some(1), "{payload} {error}");
+    assert_eq!(payload, serde_json::Value::Null, "{payload}");
+    assert_eq!(error["code"], "path_not_regular", "{error}");
+    assert!(error.to_string().contains("canon.toml"), "{error}");
+    assert!(!error.to_string().contains("closed"), "{error}");
+}
+
 /// `canon.baseline` replaced, removed or created while `check --by-rule` runs
 /// is refused, so a report never pairs a scan with another baseline's totals
 /// or hides a line the script did not read. A `grep` shim pauses the script:

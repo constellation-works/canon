@@ -199,6 +199,13 @@ not detected: the scripts may have compared that file
 while `BASELINE` counts 0. Detecting it would take a further read during the
 run, which the report does not make.
 
+The declaration stamp covers the `canon.toml` entry alone, as the baseline stamp
+does below. When `canon.toml` is a directory, `check --by-rule` refuses it as
+`path_not_regular` (exit 1, no payload) at the first declaration read, before
+anything beneath it is listed, so an unreadable descendant does not change the
+refusal. The CLI and the MCP tool share this command. Only the CLI form has a
+test for this case.
+
 The stamp covers the `canon.baseline` entry alone: when that entry is a
 directory, its contents are not read before the scripts run. An unreadable
 directory there is therefore refused by `check.sh` as not a regular file, with

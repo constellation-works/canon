@@ -62,13 +62,16 @@ pub(super) fn by_rule(
     // generation before reading the rule list and baseline. Compare both
     // after the scan so a declaration or generation switch cannot pair
     // the earlier list with later findings. Stamps hold no worktree lock.
+    // The declaration is stamped as an entry alone: a directory there is
+    // refused as not a regular file by the read below, so nothing beneath
+    // it is listed, and an unreadable descendant cannot mask that refusal.
     let worktree = Worktree::new(root.clone());
-    let declaration_stamp = worktree.stamp(&[config::FILE])?;
+    let declaration_stamp = worktree.stamp_entry(config::FILE)?;
     let declared =
         declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
     // Expose the declaration-to-generation window to the test probe.
     #[cfg(test)]
-    let _ = worktree.stamp(&[config::FILE])?;
+    let _ = worktree.stamp_entry(config::FILE)?;
     let before = generation(&worktree, &declared.adopt)?;
     let sets = RuleSets::load(&root)?;
     for id in &wanted {
