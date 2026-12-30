@@ -25,7 +25,8 @@ Loaded as both `AGENTS.md` and `CLAUDE.md` (a symlink). canon is a git-only CLI 
 
 - `make ci-fast` (no compile; `make help` lists its checks), `make ci-lint` and `make goldens` must pass before a task moves to review.
 - After an intended change to help or output, run `make goldens UPDATE=1` and review the diff as a contract change.
-- For prose alone, [Linux CI](.github/ci_docs.py) keeps documentation and policy checks and skips native builds and MSRV. Both sides of moves count. Unknown scope or lack of a green Linux push on the previous `agent-main` tip keeps full Linux checks. Add `mac-ci` to release version PRs and optionally to Mac-specific changes. Before tagging, dispatch `ci macos` on the exact release commit and require native success there. Dispatch `ci` if full Linux coverage is missing.
+- For prose alone, [Linux CI](.github/ci_docs.py) keeps documentation and policy checks and skips native builds and MSRV. Both sides of moves count. Unknown scope or lack of a green Linux push on the previous `agent-main` tip keeps full Linux checks. Dispatch `ci` if full Linux coverage is missing before release.
+- The owner reserves scarce [macOS runners](.github/workflows/ci-macos.yml) for requests and releases (STD-04 v8 §R32). Add `mac-ci` to release PRs and optionally to Mac changes. Only manual dispatch or opening, reopening or pushing to a PR with that label runs the job. Label edits start nothing. Other runs report skipped, even on Linux fallback. [Before tagging](RELEASING.md), dispatch `ci macos` on the exact release commit and require native success. A skip never qualifies.
 - Report commands and outcomes at handoff — passed, failed, not run — never "tested" (STD-04 R16).
 
 <!-- canon:begin -->

@@ -185,6 +185,7 @@ orbit-plugin-test:
 # rustfmt cannot check are standards-check's: its vendored STD-12 script.
 structure:
 	python3 -I .github/test_ci_docs.py
+	python3 -I .github/test_ci_macos.py
 	python3 scripts/check-test-children.py
 	python3 scripts/check-unit-test-reasons.py
 	python3 -I scripts/check-script-spawns.py
