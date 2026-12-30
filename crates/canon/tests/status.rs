@@ -831,6 +831,42 @@ fn a_retired_flag_and_retired_keys_are_accepted_ignored_and_named() {
         assert!(!destination.exists(), "log={log_filter:?}");
     }
 
+    let mut clean_payload = None;
+    for log_filter in [None, Some("error")] {
+        let mut cmd = fx.cmd(&["status", path, "--json"]);
+        if let Some(filter) = log_filter {
+            cmd.env("CANON_LOG", filter);
+        }
+        let out = cmd.output_with_deadline().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "clean log={log_filter:?}: {}",
+            text(&out.stderr)
+        );
+        let stderr = text(&out.stderr);
+        assert!(
+            !stderr.contains("[canon.upkeep]") && !stderr.contains("is no longer used"),
+            "clean log={log_filter:?}: {stderr}"
+        );
+        let payload: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(payload["lint"]["ok"], true, "clean log={log_filter:?}");
+        assert_eq!(
+            payload["lint"]["error_count"], 0,
+            "clean log={log_filter:?}"
+        );
+        assert_eq!(
+            payload["lint"]["warning_count"], 0,
+            "clean log={log_filter:?}"
+        );
+        if let Some(previous) = &clean_payload {
+            assert_eq!(&payload, previous, "clean log={log_filter:?}");
+        } else {
+            clean_payload = Some(payload);
+        }
+    }
+    let clean_payload = clean_payload.unwrap();
+
     let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
     std::fs::write(
         dir.join("canon.toml"),
@@ -838,15 +874,57 @@ fn a_retired_flag_and_retired_keys_are_accepted_ignored_and_named() {
     )
     .unwrap();
     commit(&fx, &dir, "a table Canon no longer uses");
-    for args in [vec!["status", path], vec!["lint", path]] {
-        let out = fx.run(&args);
-        assert_eq!(out.status.code(), Some(0), "{args:?}");
-        let warned = text(&out.stderr);
-        assert!(
-            warned.contains("WARN") && warned.contains("[canon.upkeep] is no longer used"),
-            "{args:?}: {warned}"
-        );
+    for log_filter in [None, Some("error")] {
+        for args in [vec!["status", path, "--json"], vec!["status", path]] {
+            let mut cmd = fx.cmd(&args);
+            if let Some(filter) = log_filter {
+                cmd.env("CANON_LOG", filter);
+            }
+            let out = cmd.output_with_deadline().unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{args:?} log={log_filter:?}: {}",
+                text(&out.stderr)
+            );
+            let warned = text(&out.stderr);
+            let mentions: Vec<&str> = warned
+                .lines()
+                .filter(|line| line.contains("[canon.upkeep] is no longer used"))
+                .collect();
+            assert_eq!(mentions.len(), 1, "{args:?} log={log_filter:?}: {warned}");
+            assert!(
+                mentions[0].starts_with("warning: "),
+                "{args:?} log={log_filter:?}: {warned}"
+            );
+            if args.contains(&"--json") {
+                let mut payload: Value = serde_json::from_slice(&out.stdout).unwrap();
+                assert_eq!(
+                    payload["lint"]["warning_count"], 1,
+                    "{args:?} log={log_filter:?}: {payload}"
+                );
+                assert_ne!(
+                    payload["commit"], clean_payload["commit"],
+                    "{args:?} log={log_filter:?}"
+                );
+                payload["commit"] = clean_payload["commit"].clone();
+                payload["lint"]["warning_count"] = clean_payload["lint"]["warning_count"].clone();
+                assert_eq!(payload, clean_payload, "{args:?} log={log_filter:?}");
+            }
+        }
     }
+    let lint_out = fx.run(&["lint", path]);
+    assert_eq!(
+        lint_out.status.code(),
+        Some(0),
+        "{}",
+        text(&lint_out.stderr)
+    );
+    let lint_warned = text(&lint_out.stderr);
+    assert!(
+        lint_warned.contains("WARN") && lint_warned.contains("[canon.upkeep] is no longer used"),
+        "lint: {lint_warned}"
+    );
 }
 
 #[test]
