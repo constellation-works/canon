@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-28
+updated_date: 2026-12-30
 status: Accepted
 feature: 0-canon
 type: design
@@ -1028,11 +1028,14 @@ and asks a repository that adopts it to record where it stands until then.
 **Code anchors:** `crates/canon-core/src/app/`; `crates/canon-core/src/format/`;
 `scripts/check-dependency-direction.sh`
 
+**Principles:** CP-3 and CP-4: keep the enforced import rules uniform and apply the new layout rules as units are restructured.
+
 ### Context
 
 canon's core was laid out before these rules. An app keeps its submodules private, and its
 `mod.rs` re-exports what another app needs. The gate enforces that. The format module holds many
-small public functions, most of them pure readers and writers of one text format.
+small functions, most of them pure readers and writers of one text format. Its `date`, `glob`
+and `retire` modules are crate-private, and `wrap` is private to `format`.
 
 ### Decision
 
@@ -1057,6 +1060,7 @@ core for no change in behaviour.
 
 - A new unit, and any unit being restructured, follows R58 to R61. A reviewer holds it to them.
 - A waiver ends for a unit when that unit is restructured.
+- Cost: reviewers must track the R58 and R59 waivers for existing units until those units are restructured.
 
 ## A published root release cannot be promoted
 

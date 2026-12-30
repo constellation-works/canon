@@ -2,37 +2,37 @@
 //!
 //! The canon format, versions 1 and 2 (docs/format.md), as pure functions over
 //! bytes: `canon.toml` ([`config`]) and an adopter's `[adopt]` in it
-//! ([`adopt`]), an adopter's recorded debt ([`baseline`]), the `YYYY-MM-DD`
-//! form ([`date`]), a
-//! standard's frontmatter ([`frontmatter`]), its rule bullets and the
-//! numbers its prose names ([`rule`]), its facts index ([`index`]), the
-//! one-line-per-block rule ([`wrap`]), the lint that holds them together
-//! ([`lint`]) and what a sync vendors into an adopter ([`vendor`]). Format 2
-//! adds a standard's parts ([`part`]), its generated `INDEX.md` ([`listing`]),
-//! the vocabulary ([`vocabulary`]), the canon principles ([`principle`]) and
-//! the retirements and the renumbering `amend` writes into `canon.toml`
-//! ([`retire`]);
-//! path globs ([`glob`]) serve both formats. Nothing here
-//! reads a file: a caller hands in a [`Tree`], so a working tree and a git
+//! ([`adopt`]), an adopter's recorded debt ([`baseline`]), a standard's
+//! frontmatter ([`frontmatter`]), its rule bullets and the numbers its prose
+//! names ([`rule`]), its facts index ([`index`]), the lint that holds them
+//! together ([`lint`]) and what a sync vendors into an adopter ([`vendor`]).
+//! Format 2 adds a standard's parts ([`part`]), its generated `INDEX.md`
+//! ([`listing`]), the vocabulary ([`vocabulary`]) and the canon principles
+//! ([`principle`]).
+//!
+//! Date validation, path glob matching, and `canon.toml` retirement and
+//! renumbering edits are crate-private helpers. The one-line-per-block check
+//! lives in a private module within `format` and is used by [`lint`]. Nothing
+//! here reads a file. A caller hands in a [`Tree`], so a working tree and a git
 //! commit are linted the same way.
 
 pub mod adopt;
 pub mod baseline;
 pub mod cite;
 pub mod config;
-pub mod date;
+pub(crate) mod date;
 pub mod frontmatter;
-pub mod glob;
+pub(crate) mod glob;
 pub mod index;
 pub mod lint;
 pub mod listing;
 pub mod part;
 pub mod principle;
-pub mod retire;
+pub(crate) mod retire;
 pub mod rule;
 pub mod vendor;
 pub mod vocabulary;
-pub mod wrap;
+mod wrap;
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer};
