@@ -4586,15 +4586,52 @@ fn confirm_keeps_detached_and_branch_worktrees_whose_head_moved_after_pin() {
     let fixture = setup_repo_fixture();
     ignore(&fixture, "*.local\n");
 
-    // Put an ignored file in both a detached worktree and a branch worktree so `--confirm`
-    // invokes `tar` AFTER pinning `wt_base` and BEFORE the last `selection_unchanged` check.
-    write_below(&fixture.wt_detached, "note.local", "ignored detached\n");
-    write_below(&fixture.wt_merged, "note.local", "ignored branch\n");
+    // Force an archive after the tip is pinned and any patches are written.
+    let wt_detached = fixture.wt_detached.canonicalize().unwrap();
+    let wt_merged = fixture.wt_merged.canonicalize().unwrap();
+    for tree in [&wt_detached, &wt_merged, &fixture.wt_dirty] {
+        write_below(tree, "note.local", "ignored before\n");
+    }
+    let detached_before = head_rev(&fixture.temp, &wt_detached);
+    let merged_before = head_rev(&fixture.temp, &wt_merged);
 
-    let wt_detached_canon = fixture.wt_detached.canonicalize().unwrap();
-    let wt_merged_canon = fixture.wt_merged.canonicalize().unwrap();
-    let detached_before = head_rev(&fixture.temp, &fixture.wt_detached);
-    let merged_before = head_rev(&fixture.temp, &fixture.wt_merged);
+    let cases = [
+        ("late-tracked", "README.md", "tracked after!\n"),
+        ("late-staged", "README.md", "staged after!\n"),
+        ("late-ignored", "note.local", "ignored after!\n"),
+        ("late-new-ignored", "new.local", "new ignored file\n"),
+        ("late-hidden", "README.md", "hidden edit\n"),
+        ("late-submodule", "m/note.local", "submodule work\n"),
+        ("late-unreadable", "note.local", "ignored before\n"),
+    ];
+    let mut candidates = Vec::new();
+    for (name, file, after) in cases {
+        let tree = fixture.temp.elsewhere(name);
+        add_worktree(&fixture, &tree, name, "refs/heads/agent-main");
+        write_below(&tree, "note.local", "ignored before\n");
+        match name {
+            "late-tracked" => write_below(&tree, file, "tracked before\n"),
+            "late-staged" => {
+                write_below(&tree, file, "staged before\n");
+                git_in(&fixture.temp, &tree, &["add", file]);
+            }
+            "late-hidden" => {
+                git_in(
+                    &fixture.temp,
+                    &tree,
+                    &["update-index", "--assume-unchanged", file],
+                );
+            }
+            "late-submodule" => {
+                let source = submodule_source(&fixture, "late-submodule-source");
+                add_submodule(&fixture, &tree, &source);
+            }
+            _ => {}
+        }
+        let head = head_rev(&fixture.temp, &tree);
+        let status = git_in(&fixture.temp, &tree, &["status", "--porcelain", "-z"]).stdout;
+        candidates.push((tree.canonicalize().unwrap(), head, status, file, after));
+    }
 
     let inherited = fixture
         .temp
@@ -4603,58 +4640,62 @@ fn confirm_keeps_detached_and_branch_worktrees_whose_head_moved_after_pin() {
         .find(|(name, _)| *name == "PATH")
         .and_then(|(_, value)| value.map(ToOwned::to_owned))
         .unwrap_or_default();
-    let find_on_path = |program: &str| {
-        std::env::split_paths(&inherited)
-            .map(|dir| dir.join(program))
-            .find(|candidate| candidate.is_file())
-            .unwrap_or_else(|| panic!("{program} must be on PATH"))
-    };
-    let real_tar = find_on_path("tar");
-    let real_git = find_on_path("git");
-
     let shim_dir = fixture.temp.elsewhere("tar-shim");
     fs::create_dir_all(&shim_dir).unwrap();
-    let detached_marker = shim_dir.join("detached-fired");
-    let merged_marker = shim_dir.join("merged-fired");
-    let tar_shim = shim_dir.join("tar");
     support::write_executable(
-        &tar_shim,
-        format!(
-            "#!/bin/sh\n\
-target=\"\"\n\
-prev=\"\"\n\
-for arg in \"$@\"; do\n\
-  if [ \"$prev\" = \"-C\" ]; then\n\
-    target=\"$arg\"\n\
-    break\n\
-  fi\n\
-  prev=\"$arg\"\n\
-done\n\
-if [ \"$target\" = '{det}' ] && [ ! -e '{det_mark}' ]; then\n\
-  : > '{det_mark}'\n\
-  printf 'committed after pin\\n' > '{det}/after-pin.txt'\n\
-  '{git}' -C '{det}' add after-pin.txt >&2 || exit 99\n\
-  '{git}' -C '{det}' commit -q -m 'detached commit after pin' >&2 || exit 99\n\
-elif [ \"$target\" = '{mrg}' ] && [ ! -e '{mrg_mark}' ]; then\n\
-  : > '{mrg_mark}'\n\
-  printf 'branch committed after pin\\n' > '{mrg}/branch-after-pin.txt'\n\
-  '{git}' -C '{mrg}' add branch-after-pin.txt >&2 || exit 99\n\
-  '{git}' -C '{mrg}' commit -q -m 'branch commit after pin' >&2 || exit 99\n\
-fi\n\
-exec '{tar}' \"$@\"\n",
-            det = wt_detached_canon.display(),
-            det_mark = detached_marker.display(),
-            mrg = wt_merged_canon.display(),
-            mrg_mark = merged_marker.display(),
-            git = real_git.display(),
-            tar = real_tar.display(),
-        ),
+        &shim_dir.join("tar"),
+        r#"#!/bin/sh
+target=
+prev=
+for arg in "$@"; do
+  if [ "$prev" = "-C" ]; then
+    target="$arg"
+    break
+  fi
+  prev="$arg"
+done
+# Emit the original archive before making the late change. Keep the shim
+# one-shot so any verification reads the real, changed state.
+PATH="$TEST_REAL_PATH" tar "$@" || exit $?
+name=${target##*/}
+marker="$TEST_SHIM_DIR/$name-fired"
+[ ! -e "$marker" ] || exit 0
+case "$name" in
+  wt-detached | wt-merged)
+    printf 'committed after pin\n' > "$target/after-pin.txt" || exit 99
+    git -C "$target" add after-pin.txt >&2 || exit 99
+    git -C "$target" commit -q -m 'commit after pin' >&2 || exit 99
+    ;;
+  late-tracked) printf 'tracked after!\n' > "$target/README.md" || exit 99 ;;
+  late-staged)
+    printf 'staged after!\n' > "$target/README.md" || exit 99
+    git -C "$target" add README.md >&2 || exit 99
+    ;;
+  late-ignored) printf 'ignored after!\n' > "$target/note.local" || exit 99 ;;
+  late-new-ignored) printf 'new ignored file\n' > "$target/new.local" || exit 99 ;;
+  late-hidden) printf 'hidden edit\n' > "$target/README.md" || exit 99 ;;
+  late-submodule) printf 'submodule work\n' > "$target/m/note.local" || exit 99 ;;
+  late-unreadable) ;;
+  *) exit 0 ;;
+esac
+: > "$marker"
+"#,
     );
-
-    let mut path = shim_dir.as_os_str().to_owned();
-    path.push(":");
-    path.push(&inherited);
-
+    support::write_executable(
+        &shim_dir.join("git"),
+        r#"#!/bin/sh
+if [ "$1" = --no-optional-locks ] && [ "$2" = -C ] &&
+   [ "${3##*/}" = late-unreadable ] && [ "$4" = status ] &&
+   [ -e "$TEST_SHIM_DIR/late-unreadable-fired" ]; then
+  exit 128
+fi
+PATH="$TEST_REAL_PATH" exec git "$@"
+"#,
+    );
+    let path = std::env::join_paths(
+        std::iter::once(shim_dir.clone()).chain(std::env::split_paths(&inherited)),
+    )
+    .unwrap();
     let out = fixture
         .temp
         .command(&fixture.script)
@@ -4662,6 +4703,8 @@ exec '{tar}' \"$@\"\n",
         .current_dir(&fixture.wt_invoking)
         .env("TMPDIR", &fixture.tmpdir)
         .env("PATH", &path)
+        .env("TEST_REAL_PATH", &inherited)
+        .env("TEST_SHIM_DIR", &shim_dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "test")
         .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
@@ -4670,32 +4713,16 @@ exec '{tar}' \"$@\"\n",
         .output_with_deadline()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        detached_marker.exists(),
-        "tar wrapper did not fire for wt-detached:\n{stderr}"
-    );
-    assert!(
-        merged_marker.exists(),
-        "tar wrapper did not fire for wt-merged:\n{stderr}"
-    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
+    let registered = list_worktree_paths(&fixture.temp, &fixture.primary);
+    let branches = list_branches(&fixture.temp, &fixture.primary);
 
-    // Both worktrees must survive, stay registered, report the HEAD move, and keep the new commits.
-    for (kept, before, file, body) in [
-        (
-            &wt_detached_canon,
-            &detached_before,
-            "after-pin.txt",
-            "committed after pin\n",
-        ),
-        (
-            &wt_merged_canon,
-            &merged_before,
-            "branch-after-pin.txt",
-            "branch committed after pin\n",
-        ),
+    for (kept, before) in [
+        (&wt_detached, &detached_before),
+        (&wt_merged, &merged_before),
     ] {
-        assert!(kept.is_dir(), "{} was removed:\n{stderr}", kept.display());
+        assert!(registered.contains(kept), "{registered:?}\n{stderr}");
         let after = head_rev(&fixture.temp, kept);
         assert_ne!(
             &after,
@@ -4704,26 +4731,60 @@ exec '{tar}' \"$@\"\n",
             kept.display()
         );
         assert!(
-            stderr.contains("changed since discovery")
-                && stderr.contains(&kept.display().to_string())
-                && stderr.contains(before)
-                && stderr.contains(&after),
+            stderr
+                .lines()
+                .any(|line| line.contains("changed since discovery")
+                    && line.contains(&kept.display().to_string())
+                    && line.contains(before)
+                    && line.contains(&after)),
             "expected HEAD-change report for {}:\n{stderr}",
             kept.display()
         );
-        assert_eq!(fs::read_to_string(kept.join(file)).unwrap(), body);
+        assert_eq!(
+            fs::read_to_string(kept.join("after-pin.txt")).unwrap(),
+            "committed after pin\n"
+        );
     }
-
-    let registered = list_worktree_paths(&fixture.temp, &fixture.primary);
-    assert!(registered.contains(&wt_detached_canon), "{registered:?}");
-    assert!(registered.contains(&wt_merged_canon), "{registered:?}");
     assert!(
-        list_branches(&fixture.temp, &fixture.primary).contains(&"merged-topic".to_string()),
-        "kept branch was deleted"
+        branches.contains(&"merged-topic".to_string()),
+        "{branches:?}"
+    );
+
+    for (kept, head, status, file, body) in candidates {
+        let name = kept.file_name().unwrap().to_str().unwrap();
+        assert!(
+            shim_dir.join(format!("{name}-fired")).exists(),
+            "{name}:\n{stderr}"
+        );
+        assert!(registered.contains(&kept), "{name} was removed:\n{stderr}");
+        assert!(branches.iter().any(|branch| branch == name), "{branches:?}");
+        assert!(
+            stderr.lines().any(|line| {
+                line.contains("changed or could not be verified since backup")
+                    && line.contains(&kept.display().to_string())
+            }),
+            "{name}:\n{stderr}"
+        );
+        assert_eq!(head_rev(&fixture.temp, &kept), head, "{name}");
+        assert_eq!(
+            git_in(&fixture.temp, &kept, &["status", "--porcelain", "-z"]).stdout,
+            status,
+            "{name}"
+        );
+        assert_eq!(fs::read_to_string(kept.join(file)).unwrap(), body, "{name}");
+    }
+    assert!(
+        stderr.contains("hidden edit (skip-worktree/assume-unchanged)"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("late-submodule/m"), "{stderr}");
+    assert!(
+        stderr.contains("failed to read worktree status"),
+        "{stderr}"
     );
 
     // Ensure the detached commit remains reachable even after pruning unreachable objects.
-    let detached_after = head_rev(&fixture.temp, &wt_detached_canon);
+    let detached_after = head_rev(&fixture.temp, &wt_detached);
     expire_unreachable(&fixture);
     let obj_type = git_in(
         &fixture.temp,
@@ -4732,11 +4793,36 @@ exec '{tar}' \"$@\"\n",
     );
     assert_eq!(String::from_utf8(obj_type.stdout).unwrap().trim(), "commit");
 
-    // Control: an unrelated selected worktree whose HEAD did not move is still removed.
+    // The unchanged dirty control is removed and both kinds of backups restore.
     assert!(
         !fixture.wt_dirty.exists(),
         "wt-dirty was wrongly kept:\n{stderr}"
     );
+    let base = reported_base(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
+    let patch = reported_patch_for(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
+    let archive = reported_patch_for(&stdout, "Saved ignored files: ", "wt-dirty");
+    let restored = restore_detached(&fixture, "restored-late-backup-control", &base);
+    git_in(
+        &fixture.temp,
+        &restored,
+        &["apply", patch.to_str().unwrap()],
+    );
+    let out = fixture
+        .temp
+        .command("tar")
+        .arg("-xf")
+        .arg(archive)
+        .current_dir(&restored)
+        .output_with_deadline()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    for (file, body) in [
+        ("tracked.txt", "v2 uncommitted\n"),
+        ("untracked.txt", "brand new file\n"),
+        ("note.local", "ignored before\n"),
+    ] {
+        assert_eq!(fs::read_to_string(restored.join(file)).unwrap(), body);
+    }
 }
 
 #[test]

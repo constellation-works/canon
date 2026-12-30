@@ -59,6 +59,10 @@
 # is removed; one that is no longer registered, now holds main or agent-main,
 # holds a different branch, or whose HEAD moved from the pinned commit (whether
 # detached or on a branch) is kept and reported as changed since discovery.
+# Confirmation also rechecks uncommitted and ignored state against the saved
+# patches and archive, and keeps and names a worktree with changes or state
+# it cannot verify. The dry run reports what can be inspected and saved at
+# the time it runs.
 # Submodule content is never saved: a worktree is kept, and the submodule named,
 # when a submodule, nested ones included, holds modified (including edits
 # hidden by skip-worktree or assume-unchanged), untracked or ignored
@@ -166,7 +170,11 @@ checkouts, main, agent-main and their checked-out branches.
               absent is removed as before. Before removal, each worktree is
               rechecked against Git's current registration and pinned HEAD
               commit (detached or on a branch); one whose registration,
-              branch, or HEAD changed is kept and reported. Submodule content
+              branch, or HEAD changed is kept and reported. Confirmation
+              also rechecks uncommitted and ignored state against the saved
+              patches and archive, and keeps and names a worktree with
+              changes or state it cannot verify. The dry run reports what
+              can be inspected and saved at the time it runs. Submodule content
               is never saved: a worktree (or a missing or damaged worktree's
               git directory) is kept (marked SUBMODULE, or UNREADABLE when
               unreadable) when a submodule or its worktree module gitdir
@@ -1101,6 +1109,11 @@ list_saveable_ignored() {
   fi
 }
 
+# Streams an archive of the same exact paths for saving and verification.
+stream_worktree_ignored() {
+  printf '%s\0' "${ignored_paths[@]}" | tar -cf - -C "$1" --null -T -
+}
+
 # Archives ignored_paths of worktree $1 into $2 (restore with `tar -xf` in a
 # checkout; pass `/dev/null` during dry run to verify without storing a file).
 # Writes at most one byte over the size limit, and fails when the archive is
@@ -1116,9 +1129,7 @@ save_worktree_ignored() {
     warn "CLEANUP_BRANCHES_IGNORED_MAX_BYTES must be a number of bytes: $max"
     return 1
   fi
-  # The same exact names go to tar in both dry run and confirmation.
-  printf '%s\0' "${ignored_paths[@]}" |
-    tar -cf - -C "$wt_path" --null -T - |
+  stream_worktree_ignored "$wt_path" |
     head -c "$((max + 1))" |
     tee "$archive" |
     wc -c >"$size_file"
@@ -1136,7 +1147,7 @@ save_worktree_ignored() {
       "move them, or raise CLEANUP_BRANCHES_IGNORED_MAX_BYTES"
     return 1
   fi
-  [[ "${rcs[*]}" == "0 0 0 0 0" ]]
+  [[ "${rcs[*]}" == "0 0 0 0" ]]
 }
 
 save_worktree_patch() {
@@ -1261,6 +1272,91 @@ save_worktree_patch() {
   done
 
   [[ -s "$staged_patch_file" || -s "$patch_file" || "$sim_deleted_tracked" -eq 1 ]]
+}
+
+# Inspect what confirmation can back up, reporting any state that keeps the
+# worktree. Sets status_dirty, ignored_paths and build_dirs on success.
+inspect_worktree_for_backup() {
+  local wt_path=$1
+  local held hidden_path
+  local -a held_submodules=() hidden_edits=()
+
+  status_dirty=0
+  if ! worktree_status "$wt_path" 2>/dev/null; then
+    warn "failed to read worktree status; keeping: $wt_path"
+    return 1
+  fi
+  # A patch holds only a submodule's commit ID.
+  if ! add_held_submodules "$wt_path" ""; then
+    warn "failed to read submodules; keeping: $wt_path"
+    return 1
+  fi
+  if [[ "${#held_submodules[@]}" -gt 0 ]]; then
+    for held in "${held_submodules[@]}"; do
+      warn "keeping worktree for unsaved work in submodule: $wt_path/$held"
+    done
+    return 1
+  fi
+  # Git diff omits skip-worktree and assume-unchanged edits.
+  if ! list_hidden_edits "$wt_path"; then
+    warn "failed to check hidden edits (skip-worktree/assume-unchanged); keeping: $wt_path"
+    return 1
+  fi
+  if [[ "${#hidden_edits[@]}" -gt 0 ]]; then
+    for hidden_path in "${hidden_edits[@]}"; do
+      warn "keeping worktree for hidden edit (skip-worktree/assume-unchanged):" \
+        "$wt_path/$hidden_path"
+    done
+    return 1
+  fi
+  if ! list_saveable_ignored "$wt_path"; then
+    warn "failed to list ignored files; keeping: $wt_path"
+    return 1
+  fi
+}
+
+# Re-read from disk after saving. Porcelain alone cannot tell whether the
+# contents of an already dirty path changed. Compare the patch bytes and
+# stream the archive comparison so it does not use a second archive's space.
+# Re-list ignored paths after streaming to catch additions outside the saved list.
+# Empty arguments indicate a backup was unnecessary at the first inspection.
+verify_worktree_backup() {
+  local wt_path=$1
+  local saved_patch=$2
+  local saved_staged_patch=$3
+  local archive=$4
+  local idx
+  local -a saved_ignored_paths=(${ignored_paths[@]+"${ignored_paths[@]}"})
+
+  if [[ -n "$archive" ]] &&
+    ! stream_worktree_ignored "$wt_path" | cmp -s "$archive" -; then
+    warn "ignored files could not be verified against the saved archive; keeping: $wt_path"
+    return 1
+  fi
+  inspect_worktree_for_backup "$wt_path" || return 1
+  if [[ "${#ignored_paths[@]}" -ne "${#saved_ignored_paths[@]}" ]]; then
+    warn "ignored file paths changed during backup; keeping: $wt_path"
+    return 1
+  fi
+  for idx in ${ignored_paths[@]+"${!ignored_paths[@]}"}; do
+    if [[ "${ignored_paths[idx]}" != "${saved_ignored_paths[idx]}" ]]; then
+      warn "ignored file paths changed during backup; keeping: $wt_path"
+      return 1
+    fi
+  done
+  if [[ -n "$saved_patch" ]]; then
+    if [[ "$status_dirty" -ne 1 ]] ||
+      ! save_worktree_patch "$wt_path" \
+        "$scratch_dir/verify.patch" "$scratch_dir/verify.staged.patch" ||
+      ! cmp -s "$saved_patch" "$scratch_dir/verify.patch" ||
+      ! cmp -s "$saved_staged_patch" "$scratch_dir/verify.staged.patch"; then
+      warn "uncommitted changes could not be verified against the saved patches; keeping: $wt_path"
+      return 1
+    fi
+  elif [[ "$status_dirty" -ne 0 ]]; then
+    warn "uncommitted changes appeared during backup; keeping: $wt_path"
+    return 1
+  fi
 }
 
 # Pin $2 (a commit) under the recovery namespace as $1 so the tip outlives the
@@ -2632,45 +2728,8 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
 
   check_worktree_unlocked "$wt_path" "$locked" || continue
 
-  status_dirty=0
-  if ! worktree_status "$wt_path" 2>/dev/null; then
-    record_kept_item worktree "$wt_path" "failed to read worktree status; keeping: $wt_path"
-    continue
-  fi
-
-  # Checked before anything is saved: a patch holds only a submodule's commit ID.
-  held_submodules=()
-  if ! add_held_submodules "$wt_path" ""; then
-    record_kept_item worktree "$wt_path" "failed to read submodules; keeping: $wt_path"
-    continue
-  fi
-  if [[ "${#held_submodules[@]}" -gt 0 ]]; then
-    for held in "${held_submodules[@]}"; do
-      warn "keeping worktree for unsaved work in submodule: $wt_path/$held"
-    done
+  if ! inspect_worktree_for_backup "$wt_path"; then
     record_kept_item worktree "$wt_path"
-    continue
-  fi
-
-  # Checked before anything is saved: git diff omits skip-worktree and
-  # assume-unchanged edits, so patches cannot capture them.
-  hidden_edits=()
-  if ! list_hidden_edits "$wt_path"; then
-    record_kept_item worktree "$wt_path" \
-      "failed to check hidden edits (skip-worktree/assume-unchanged); keeping: $wt_path"
-    continue
-  fi
-  if [[ "${#hidden_edits[@]}" -gt 0 ]]; then
-    for hidden_path in "${hidden_edits[@]}"; do
-      warn "keeping worktree for hidden edit (skip-worktree/assume-unchanged):" \
-        "$wt_path/$hidden_path"
-    done
-    record_kept_item worktree "$wt_path"
-    continue
-  fi
-
-  if ! list_saveable_ignored "$wt_path"; then
-    record_kept_item worktree "$wt_path" "failed to list ignored files; keeping: $wt_path"
     continue
   fi
   for build_dir in ${build_dirs[@]+"${build_dirs[@]}"}; do
@@ -2700,6 +2759,9 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
     continue
   fi
 
+  saved_patch=""
+  saved_staged_patch=""
+  saved_archive=""
   if [[ "$status_dirty" -eq 1 || "${#ignored_paths[@]}" -gt 0 ]]; then
     if [[ -z "$patch_dir" ]]; then
       if ! patch_dir=$(make_surviving_patch_dir); then
@@ -2733,18 +2795,22 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
         continue
       fi
       if [[ -s "$staged_patch_file" ]]; then
+        saved_staged_patch=$staged_patch_file
         saved_files=$((saved_files + 1))
         echo "Saved dirty worktree staged patch: $staged_patch_file" \
           "(worktree: $wt_path, branch: $label, base: ${wt_base:-none})"
       else
         rm -f "$staged_patch_file"
+        saved_staged_patch=/dev/null
       fi
       if [[ -s "$patch_file" ]]; then
+        saved_patch=$patch_file
         saved_files=$((saved_files + 1))
         echo "Saved dirty worktree patch: $patch_file" \
           "(worktree: $wt_path, branch: $label, base: ${wt_base:-none})"
       else
         rm -f "$patch_file"
+        saved_patch=/dev/null
       fi
     fi
     if [[ "${#ignored_paths[@]}" -gt 0 ]]; then
@@ -2754,14 +2820,21 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
           "failed to save ignored files; keeping worktree: $wt_path"
         continue
       fi
+      saved_archive=$ignored_archive
       saved_files=$((saved_files + 1))
       echo "Saved ignored files: $ignored_archive" \
         "(worktree: $wt_path, branch: $label; restore with tar -xf in a checkout)"
     fi
   fi
 
-  # Pinning and saving patches take time: recheck the target right before
-  # the removal that cannot be undone.
+  if ! worktree_links_own_git_dir "$wt_path" ||
+    ! verify_worktree_backup "$wt_path" "$saved_patch" "$saved_staged_patch" "$saved_archive"; then
+    record_kept_item worktree "$wt_path" \
+      "worktree state changed or could not be verified since backup; keeping: $wt_path"
+    continue
+  fi
+
+  # Recheck selection after the backup and content reads, before removal.
   if ! changed=$(selection_unchanged "$wt_path" "$branch" "$wt_base"); then
     record_kept_item worktree "$wt_path" \
       "selected worktree changed since discovery ($changed); keeping: $wt_path"
