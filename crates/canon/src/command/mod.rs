@@ -109,6 +109,27 @@ impl Command {
             Self::Setup(_) => "setup",
         }
     }
+
+    /// Diagnostics for accepted retired flags that stderr must emit in every
+    /// mode whether the command succeeds or fails (STD-01 R35).
+    pub(crate) fn warnings(&self) -> Vec<&'static str> {
+        match self {
+            Self::Status(args) if args.report.is_some() => vec![status::REPORT_WARNING],
+            Self::Init(_)
+            | Self::Lint(_)
+            | Self::Status(_)
+            | Self::Adopt(_)
+            | Self::Amend(_)
+            | Self::Fetch(_)
+            | Self::Sync(_)
+            | Self::Check(_)
+            | Self::Resolve(_)
+            | Self::Baseline(_)
+            | Self::Gap(_)
+            | Self::Inbox(_)
+            | Self::Setup(_) => Vec::new(),
+        }
+    }
 }
 
 /// The default directory: the one the command runs in.
