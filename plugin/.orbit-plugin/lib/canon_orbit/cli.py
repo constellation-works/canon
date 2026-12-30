@@ -21,7 +21,7 @@ TOOLS = {
 }
 
 
-def call(verb, request, raw_config, context, make_context=Context):
+def call(verb, request, raw_config, context):
     """Check the request against its schema, then run the tool. Raises ToolError."""
     handler = TOOLS.get(verb)
     if handler is None:
@@ -34,13 +34,13 @@ def call(verb, request, raw_config, context, make_context=Context):
         raise ToolError("invalid_input", "invalid input: " + "; ".join(problems[:3]),
                         detail={"problems": problems[:20]})
     config = resolve_config(raw_config)
-    return handler(request, make_context(config, workspace_root(context)))
+    return handler(request, Context(config, workspace_root(context)))
 
 
-def respond(verb, request, raw_config, context, make_context=Context):
+def respond(verb, request, raw_config, context):
     """One response envelope; an unexpected exception is a tool error, never a crash."""
     try:
-        return {"ok": True, "output": call(verb, request, raw_config, context, make_context)}
+        return {"ok": True, "output": call(verb, request, raw_config, context)}
     except ToolError as error:
         return error.envelope()
     except Exception as error:  # noqa: BLE001 - reported as a tool error
