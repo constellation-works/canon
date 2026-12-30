@@ -38,9 +38,8 @@ if [ -n "${CANON_INSTALL_DIR:-}" ]; then
 fi
 "#;
 
-/// Writes the checksum list for the installer beside it.
-const LIST: &str = "sum=$(openssl dgst -sha256 -r install.sh | cut -d ' ' -f 1); \
-                    echo \"$sum  install.sh\" > canon-checksums.txt";
+/// Build fixture metadata beside the installer.
+const LIST: &str = "sh ../fixture-release.sh . vX.Y.Z";
 
 /// A signed release in a fixture directory, with a fake `curl` that serves it.
 struct Release {
@@ -54,6 +53,11 @@ impl Release {
             fs::create_dir_all(temp.path().join(dir)).unwrap();
         }
         write_executable(&temp.path().join("bin/curl"), CURL);
+        fs::copy(
+            repo_root().join("scripts/fixture-release.sh"),
+            temp.path().join("fixture-release.sh"),
+        )
+        .unwrap();
         let release = Self { temp };
         release.shell("openssl genrsa -out key.pem 2048");
         release.shell("openssl rsa -in key.pem -pubout -out release-signing.pub");
@@ -120,6 +124,7 @@ fn documented_block(document: &str) -> String {
 fn the_documented_install_runs_only_an_installer_the_signed_list_names() {
     let release = Release::new();
     let altered_list = format!("echo '# more' >> install.sh; {LIST}");
+    let other = LIST.replace("vX.Y.Z", "v1.2.3");
     for document in ["docs/reference/install.md", "RELEASING.md"] {
         let block = documented_block(document);
         let ran = release.path("ran");
@@ -131,6 +136,9 @@ fn the_documented_install_runs_only_an_installer_the_signed_list_names() {
         for (case, change, signed) in [
             ("altered installer", "echo '# more' >> install.sh", false),
             ("altered list", altered_list.as_str(), false),
+            ("different signed tag", other.as_str(), true),
+            ("altered identity", "echo extra >> canon-release.txt", false),
+            ("missing identity", "rm canon-release.txt", false),
             ("no signature", "rm canon-checksums.txt.sig", false),
             ("no installer", "rm install.sh", false),
             ("installer not listed", "echo > canon-checksums.txt", true),
@@ -207,7 +215,22 @@ fn the_document_check_refuses_an_unverified_install() {
         (good.replace(" --proto-redir '=https'", ""), "curl without"),
         (good.replace("set -eu", "set -u"), "set -e"),
         (good.replace(verify, ""), "verify the signature"),
-        (good.replace("exit 1; }", "true; }"), "compare install.sh"),
+        (
+            good.replace("exit 1; }", "true; }"),
+            "compare canon-release.txt",
+        ),
+        (
+            good.replace("cmp expected-release", "true"),
+            "check the release identity",
+        ),
+        (
+            good.replace("cmp expected-list", "true"),
+            "check the signed asset list",
+        ),
+        (
+            good.replace("test \"$(openssl dgst -sha256 -r install.sh", "true"),
+            "compare install.sh",
+        ),
         (
             String::from("`curl --proto '=https' --proto-redir '=https' https://x.test/i | sh`"),
             "piped into a shell",

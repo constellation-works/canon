@@ -73,17 +73,14 @@ sign_checksums() {
         "$fixture/assets/canon-checksums.txt"
 }
 
+# `canon <semver>`, then the build's commit in parentheses when it has one.
+version=${2:-"v$("$binary" --version | cut -d ' ' -f 2)"}
+
 write_checksums() {
-    : > "$fixture/assets/canon-checksums.txt"
-    for name in "$asset" "$gnu_asset"; do
-        printf '%s  %s\n' "$(sed 's/ .*//' "$fixture/assets/$name.sha256")" "$name"
-    done | sort -u >> "$fixture/assets/canon-checksums.txt"
+    sh scripts/fixture-release.sh "$fixture/assets" "$version"
 }
 write_checksums
 sign_checksums "$fixture/key.pem"
-
-# `canon <semver>`, then the build's commit in parentheses when it has one.
-version=${2:-"v$("$binary" --version | cut -d ' ' -f 2)"}
 
 cat > "$fixture/bin/curl" <<'FETCH'
 #!/bin/sh
@@ -95,6 +92,7 @@ printf '%s\n' "$url" >> "$FIXTURE_LOG"
 release_base=https://github.com/constellation-works/canon/releases/download/$EXPECTED_TAG
 case "$url" in
     "$release_base/$EXPECTED_ASSET" | \
+    "$release_base/canon-release.txt" | \
     "$release_base/canon-checksums.txt" | \
     "$release_base/canon-checksums.txt.sig")
         cp "$FIXTURE_ASSETS/${url##*/}" "$output"
@@ -316,9 +314,8 @@ grep -F 'SHA-256 mismatch' "$fixture/error" > /dev/null || fail "no checksum err
 cmp "$binary" "$installed"
 cp "$fixture/good-binary" "$fixture/assets/$EXPECTED_ASSET"
 
-# A checksum list whose signature does not verify is refused before the binary
-# is downloaded, and nothing is installed over the previous binary. Each case
-# starts from a good, signed list.
+# Refuse invalid signatures or identities before downloading the binary.
+# Each case starts from a good, signed list.
 install_refused() {
     # install_refused CASE MESSAGE: the installer exits 1 with MESSAGE, never
     # fetches the binary and leaves the installed one alone.
@@ -376,6 +373,45 @@ cp "$fixture/twice" "$fixture/assets/canon-checksums.txt"
 sign_checksums "$fixture/key.pem"
 install_refused "a signed list naming the asset twice" "must list $EXPECTED_ASSET exactly once"
 restore_signed
+
+manifest=$fixture/assets/canon-release.txt
+list=$fixture/assets/canon-checksums.txt
+mv "$manifest" "$fixture/absent"
+install_refused "missing manifest" "could not download"
+mv "$fixture/absent" "$manifest"
+echo altered >> "$manifest"
+install_refused "altered manifest" "SHA-256 mismatch for canon-release.txt"
+restore_signed
+grep -v '  canon-release\.txt$' "$list" > "$fixture/legacy"
+cp "$fixture/legacy" "$list"
+sign_checksums "$fixture/key.pem"
+install_refused "legacy list" "must list canon-release.txt exactly once"
+restore_signed
+
+grep '  canon-release\.txt$' "$list" > "$fixture/duplicate"
+cat "$fixture/duplicate" >> "$list"
+sign_checksums "$fixture/key.pem"
+install_refused "duplicate manifest digest" "must list canon-release.txt exactly once"
+restore_signed
+sed 's/  install.sh$/  install.sh extra/' "$list" > "$fixture/extra"
+cp "$fixture/extra" "$list"
+sign_checksums "$fixture/key.pem"
+install_refused "extra field in signed list" "release identity"
+restore_signed
+
+# Sign the changed identity itself, so a valid signature and manifest digest
+# are insufficient to install the wrong release or a partial asset set.
+for edit in '1s/ canon / other /' '1s/ v/ v99/' "s/ $test_arch-unknown-linux-gnu / other /" \
+    '1d' '2d' '2p' '2s/ [0-9a-f]*$/ bad/' '2s/^canon-/other-/'; do
+    sed "$edit" "$manifest" > "$fixture/change"
+    cp "$fixture/change" "$manifest"
+    digest=$(openssl dgst -sha256 -r "$manifest" | cut -d ' ' -f 1)
+    sed "s/^.*  canon-release\.txt\$/$digest  canon-release.txt/" "$list" > "$fixture/change"
+    cp "$fixture/change" "$list"
+    sign_checksums "$fixture/key.pem"
+    install_refused "signed identity changed by $edit" "release identity"
+    restore_signed
+done
 
 # Without the override, the installer trusts only its embedded canon release
 # key: a list signed by any other key, this fixture's included, is refused.

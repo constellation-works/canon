@@ -1,11 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 
-// Postinstall: requests the canon binary for this platform at the GitHub Release URL whose tag
-// is `v` plus the package version and installs it at `binaries/canon` only after two checks: the
-// release's `canon-checksums.txt` carries a valid signature by the canon release key embedded
-// below, and the binary matches the digest that signed list gives for it. Any failure exits
-// non-zero and installs nothing.
+// Postinstall verifies the signed checksum list, release identity and platform binary
+// before replacing binaries/canon. Any failure exits non-zero.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -15,9 +12,7 @@ const crypto = require('node:crypto');
 const PKG = require('../package.json');
 
 const BINARY_REPO = PKG.config.canon.binaryRepo;
-// The npm version selects the release tag in asset URLs: `0.1.0` requests assets under `v0.1.0`.
-// The signed checksum list does not include that tag, so its signature does not authenticate the
-// requested release version.
+// The npm version selects the tag in both the asset URLs and the authenticated identity.
 const BINARY_VERSION = `v${PKG.version}`;
 const BIN_DIR = path.resolve(__dirname, '..', 'binaries');
 
@@ -86,7 +81,8 @@ async function install({
   }
 
   const target = resolveTarget(platform, arch, glibc);
-  const { asset, binaryUrl, checksumsUrl, signatureUrl } = releaseUrls(repo, version, target);
+  const { asset, binaryUrl, checksumsUrl, signatureUrl, manifestUrl } =
+    releaseUrls(repo, version, target);
   log(`installing canon ${version} for ${target}...`);
 
   const checksums = await fetchAsset(fetch, checksumsUrl, MAX_CHECKSUMS_BYTES);
@@ -94,7 +90,12 @@ async function install({
   // No digest in the list is read before the list is authenticated, and a list that does not
   // name the asset exactly once is refused before the binary download.
   verifySignature(checksums, signature, publicKey, version);
-  const expected = parseChecksums(checksums.toString('utf8'), asset);
+  const list = checksums.toString('utf8');
+  const expected = parseChecksums(list, asset);
+  const digest = parseChecksums(list, 'canon-release.txt');
+  const manifest = await fetchAsset(fetch, manifestUrl, MAX_CHECKSUMS_BYTES);
+  verifyBinary('canon-release.txt', manifest, digest);
+  verifyIdentity(version, checksums, manifest);
 
   const binary = await fetchAsset(fetch, binaryUrl, MAX_BINARY_BYTES);
   verifyBinary(asset, binary, expected);
@@ -138,6 +139,7 @@ function releaseUrls(repo, version, target) {
     asset,
     binaryUrl: `${base}/${asset}`,
     checksumsUrl: `${base}/canon-checksums.txt`,
+    manifestUrl: `${base}/canon-release.txt`,
     signatureUrl: `${base}/canon-checksums.txt.sig`,
   };
 }
@@ -277,6 +279,28 @@ function parseChecksums(text, asset) {
   }
 
   return digest;
+}
+
+// Reconstruct both files from the signed digests and our own release contract.
+// Byte equality enforces the complete target set, unique rows, order and LF endings.
+function verifyIdentity(version, checksums, manifest) {
+  const list = checksums.toString('utf8');
+  const targets = new Map([['install.sh', 'portable']]);
+  for (const target of Object.values(TARGETS)) {
+    targets.set(`canon-${target}`, target);
+    targets.set(`canon-${target}.sha256`, target);
+  }
+
+  let identity = `canon-release-v1 canon ${version}\n`;
+  let canonical = '';
+  for (const name of [...targets.keys(), 'canon-release.txt'].sort()) {
+    const digest = parseChecksums(list, name);
+    canonical += `${digest}  ${name}\n`;
+    if (targets.has(name)) identity += `${name} ${targets.get(name)} ${digest}\n`;
+  }
+  if (!checksums.equals(Buffer.from(canonical)) || !manifest.equals(Buffer.from(identity))) {
+    throw new Error(`release identity does not match canon ${version} and its signed checksums`);
+  }
 }
 
 function verifyBinary(asset, binary, expected) {

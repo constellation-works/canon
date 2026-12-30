@@ -8,7 +8,8 @@
 # `canon-<target>.sha256` for each supported target. It refuses, writing
 # nothing, when a required asset is missing, a binary does not match the
 # checksum that ships with it, CHANGELOG.md has no section for the version, or
-# the signing key is missing. Otherwise it writes `canon-checksums.txt`
+# the signing key is missing. Otherwise it writes the release identity
+# `canon-release.txt` and `canon-checksums.txt`
 # (`sha256sum` format, one line for every other asset, install.sh included),
 # signs it into `canon-checksums.txt.sig` with the private key in
 # $CANON_RELEASE_SIGNING_KEY_PEM (detached RSA PKCS#1 v1.5 over SHA-256),
@@ -39,7 +40,7 @@ tag=$1
 dist=$2
 repo=${REPO:-${GITHUB_REPOSITORY:-}}
 [[ -n "$repo" ]] || fail "set REPO or GITHUB_REPOSITORY"
-[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "$tag is not a vX.Y.Z tag"
+[[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "$tag is not a vX.Y.Z tag"
 version=${tag#v}
 
 sha256() {
@@ -76,21 +77,45 @@ awk -v version="$version" '
 ' CHANGELOG.md >"$notes"
 grep -q '[^[:space:]]' "$notes" || fail "CHANGELOG.md has no section for $version"
 
-# The signed checksum list: every asset but itself and its signature, in
-# `sha256sum` format with bare names, so `sha256sum --check` works in a
-# directory holding the assets. RSA PKCS#1 v1.5 signatures are deterministic,
-# so a rebuild of identical assets signs to identical bytes.
+# Keep the checksum syntax understood by shipped installers. The tenth digest
+# authenticates the identity of the nine payloads without a circular digest.
+manifest=$dist/canon-release.txt
 checksums=$dist/canon-checksums.txt
 signature=$checksums.sig
-for asset in "${assets[@]}"; do
-    printf '%s  %s\n' "$(sha256 "$asset")" "$(basename "$asset")"
-done | LC_ALL=C sort -k 2 >"$checksums"
+
+release_identity() {
+    local asset name target digest
+    printf 'canon-release-v1 canon %s\n' "$tag"
+    for asset in "${assets[@]}"; do
+        name=${asset##*/}
+        target=${name#canon-}
+        if [[ "$name" == install.sh ]]; then target=portable; fi
+        digest=$(sha256 "$asset") || return 1
+        [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
+        printf '%s %s %s\n' "$name" "${target%.sha256}" "$digest"
+    done | LC_ALL=C sort
+}
+
+checksum_list() {
+    local asset digest
+    for asset in "${assets[@]}" "$manifest"; do
+        digest=$(sha256 "$asset") || return 1
+        [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
+        printf '%s  %s\n' "$digest" "${asset##*/}"
+    done | LC_ALL=C sort -k 2
+}
+
+release_identity >"$manifest"
+checksum_list >"$checksums"
 printf '%s\n' "$CANON_RELEASE_SIGNING_KEY_PEM" >"$signing_key"
 openssl dgst -sha256 -sign "$signing_key" -out "$signature" "$checksums" ||
     fail "could not sign canon-checksums.txt with CANON_RELEASE_SIGNING_KEY_PEM"
 openssl dgst -sha256 -verify release-signing.pub -signature "$signature" "$checksums" >/dev/null ||
     fail "the signature does not verify against release-signing.pub; the secret is not its private key"
-assets+=("$checksums" "$signature")
+# Recheck the exact signed bytes against the staged files before any GitHub call.
+checksum_list | cmp -s - "$checksums" || fail "signed checksums disagree with staged assets"
+release_identity | cmp -s - "$manifest" || fail "release identity disagrees with staged assets"
+assets+=("$manifest" "$checksums" "$signature")
 
 # R7: a retry never replaces a release or its assets.
 if existing=$(gh release view "$tag" --repo "$repo" --json isDraft,assets \

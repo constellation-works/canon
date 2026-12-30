@@ -4,8 +4,8 @@
 Reads the shell blocks and inline code of user, wiki and release documents. A
 `curl` of a URL must be HTTPS-only, redirects included, and must not feed a
 shell. A block that runs `install.sh` for a release must first verify the
-signature of the checksum list, then compare install.sh with that list, and stop
-at the first failure. `crates/canon/tests/install_doc.rs` runs the blocks.
+signature of the checksum list, check the manifest digest and release identity, compare
+install.sh with that list, and stop at the first failure. `crates/canon/tests/install_doc.rs` runs the blocks.
 """
 
 from pathlib import Path
@@ -24,6 +24,10 @@ STEPS = (
     ("verify the signature of canon-checksums.txt", re.compile(
         r"^\s*openssl dgst -sha256 -verify \S+ -signature canon-checksums\.txt\.sig "
         r"canon-checksums\.txt$", re.M)),
+    ("compare canon-release.txt with canon-checksums.txt", re.compile(
+        r"^\s*test .*canon-release\.txt.*canon-checksums\.txt\)\" \|\|\s*\{.*exit 1; \}$", re.M)),
+    ("check the signed asset list", re.compile(r"^\s*cmp expected-list canon-checksums\.txt$", re.M)),
+    ("check the release identity", re.compile(r"^\s*cmp expected-release canon-release\.txt$", re.M)),
     ("compare install.sh with canon-checksums.txt", re.compile(
         r"^\s*test .*\binstall\.sh\b.*canon-checksums\.txt\)\" \|\|\s*\{.*exit 1; \}$", re.M)),
 )

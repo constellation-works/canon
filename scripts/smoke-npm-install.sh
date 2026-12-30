@@ -141,8 +141,8 @@ make_offline_release() {
   mkdir -p "$ASSETS"
   cp "$binary" "$ASSETS/$ASSET"
   digest_of "$ASSETS/$ASSET" >"$ASSETS/$ASSET.sha256"
-  printf '%s  %s\n' "$(cat "$ASSETS/$ASSET.sha256")" "$ASSET" >"$ASSETS/canon-checksums.txt"
   require_bin openssl
+  sh "$ROOT/scripts/fixture-release.sh" "$ASSETS" "v$PKG_VERSION"
   openssl genrsa -out "$SCRATCH/smoke-key.pem" 3072 2>/dev/null
   openssl rsa -in "$SCRATCH/smoke-key.pem" -pubout -out "$SCRATCH/smoke-key.pub" 2>/dev/null
   openssl dgst -sha256 -sign "$SCRATCH/smoke-key.pem" -out "$ASSETS/canon-checksums.txt.sig" \
@@ -207,8 +207,9 @@ check_postinstall() {
   locate_install "$prefix"
   [[ -x "$INSTALLED" ]] || fail "postinstall did not install an executable binary"
   assert_equal "postinstall requests the v$PKG_VERSION release assets" \
-    "$(printf '%s\n%s\n%s' "$RELEASE_URL/canon-checksums.txt" \
-      "$RELEASE_URL/canon-checksums.txt.sig" "$RELEASE_URL/$ASSET")" \
+    "$(printf '%s\n%s\n%s\n%s' "$RELEASE_URL/canon-checksums.txt" \
+      "$RELEASE_URL/canon-checksums.txt.sig" \
+      "$RELEASE_URL/canon-release.txt" "$RELEASE_URL/$ASSET")" \
     "$(cat "$REQUEST_LOG")"
   assert_equal "installed binary SHA-256 equals the sidecar" \
     "$(cat "$ASSETS/$ASSET.sha256")" "$(digest_of "$INSTALLED")"

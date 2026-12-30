@@ -10,7 +10,7 @@ fail() {
 usage() {
     printf '%s\n' 'Usage: sh install.sh vMAJOR.MINOR.PATCH' \
         'Installs the matching GitHub release binary in $CANON_INSTALL_DIR or $HOME/.local/bin,' \
-        'after verifying the signature of the release checksums.'
+        'after verifying the signature, release identity and binary checksum.'
 }
 
 if [ "$#" -eq 1 ] && [ "$1" = "--help" ]; then
@@ -18,7 +18,7 @@ if [ "$#" -eq 1 ] && [ "$1" = "--help" ]; then
     exit 0
 fi
 
-[ "$#" -eq 1 ] || fail "pass a release tag such as v0.1.0"
+[ "$#" -eq 1 ] || fail "pass a release tag in the form vMAJOR.MINOR.PATCH"
 version=$1
 case "$version" in
     *[!v0-9.]*) fail "invalid release tag: $version" ;;
@@ -138,14 +138,43 @@ openssl dgst -sha256 -verify "$public_key" -signature "$scratch/checksums.sig" \
     "$scratch/checksums" > /dev/null 2>&1 ||
     fail "the signature of canon-checksums.txt for $version does not verify against the canon release signing key; refusing to install"
 
-# One line, exactly: a duplicate or missing entry is not a checksum to trust.
-[ "$(awk -v asset="$asset" '$2 == asset' "$scratch/checksums" | wc -l | tr -d ' ')" = 1 ] ||
-    fail "canon-checksums.txt must list $asset exactly once"
-expected=$(awk -v asset="$asset" '$2 == asset { print $1 }' "$scratch/checksums")
-case "$expected" in
-    '' | *[!0-9a-f]*) fail "invalid SHA-256 for $asset" ;;
-esac
-[ "${#expected}" -eq 64 ] || fail "invalid SHA-256 length for $asset"
+signed_digest() {
+    awk -v name="$1" '$2 == name { digest = $1; count++ }
+        END { if (count != 1) exit 1; print digest }' "$scratch/checksums" ||
+        fail "canon-checksums.txt must list $1 exactly once"
+}
+
+expected=$(signed_digest "$asset")
+identity=$(signed_digest canon-release.txt)
+download "$release_url/canon-release.txt" "$scratch/canon-release.txt"
+actual=$(checksum < "$scratch/canon-release.txt")
+[ "${actual%% *}" = "$identity" ] || fail "SHA-256 mismatch for canon-release.txt"
+
+# Reconstruct both files from the authenticated digests and the requested tag.
+# Ten strictly ordered names exhaust the allowed set. Compare even the final LF.
+(
+    cd "$scratch" || exit 1
+    LC_ALL=C awk -v tag="$version" '
+      BEGIN { print "canon-release-v1 canon " tag }
+      {
+        if (NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-f]/ || $2 <= prev) exit 1
+        prev = $2
+        print $1 "  " $2 > "expected-list"
+        if ($2 == "canon-release.txt") next
+        if ($2 == "install.sh") target = "portable"
+        else {
+          if ($2 !~ /^canon-(aarch64|x86_64)-(apple-darwin|unknown-linux-gnu)([.]sha256)?$/) exit 1
+          target = $2
+          sub(/^canon-/, "", target)
+          sub(/[.]sha256$/, "", target)
+        }
+        print $2, target, $1
+      }
+      END { if (NR != 10) exit 1 }
+    ' checksums > expected-release &&
+    cmp expected-list checksums &&
+    cmp expected-release canon-release.txt
+) || fail "release identity does not match canon $version and its signed checksums"
 
 download "$release_url/$asset" "$scratch/canon"
 actual=$(checksum < "$scratch/canon")
