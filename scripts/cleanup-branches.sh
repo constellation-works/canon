@@ -1780,6 +1780,27 @@ worktree_links_own_git_dir() {
 # The diff includes intent-to-add entries and staged gitlinks regardless of
 # submodule ignore settings. Unmerged entries and Git errors also keep it.
 missing_index_is_clean() {
+  local git_dir=$1 shared ref file_idx rc=0
+  local -a shared_files=() shared_refs=()
+  for shared in "$git_dir"/sharedindex.*; do
+    [[ -f "$shared" ]] || continue
+    ref="$inventory_dir/missing-sharedindex-mtime.${#shared_files[@]}"
+    if touch -r "$shared" "$ref" 2>/dev/null; then
+      shared_files+=("$shared")
+      shared_refs+=("$ref")
+    fi
+  done
+
+  missing_index_is_clean_read "$git_dir" || rc=$?
+
+  for file_idx in ${shared_files[@]+"${!shared_files[@]}"}; do
+    touch -m -r "${shared_refs[file_idx]}" "${shared_files[file_idx]}" 2>/dev/null || true
+    rm -f "${shared_refs[file_idx]}"
+  done
+  return "$rc"
+}
+
+missing_index_is_clean_read() {
   local git_dir=$1 rc=0 unmerged base
   [[ -f "$git_dir/index" && -r "$git_dir/index" && ! -L "$git_dir/index" ]] || return 1
   [[ ! -e "$git_dir/index.lock" && ! -L "$git_dir/index.lock" ]] || return 1
