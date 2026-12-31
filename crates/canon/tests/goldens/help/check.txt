@@ -58,7 +58,7 @@ Lowered and removed entries pass. A <rev> that names no commit is refused
 refused (base_unreadable); neither is a pass.
 
 With --by-rule, for each rule with a script or a finding it prints the
-findings the scripts printed for it, the files they are in, and the total
+findings the scripts printed on stdout for it, the files they are in, and the total
 canon.baseline tolerates for it, over every path. --standard names the rows
 to print; the scripts still run whole. With --json it also lists the
 findings, by rule, path and line, at most 200, and says when the list is

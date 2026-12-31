@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use super::{Canon, Error, Outcome, Refusal, Standard, base};
+use super::{Canon, Error, Outcome, Refusal, Standard, base, rule};
 use crate::app::fetch::{Declared, declared};
 use crate::app::lint::adopter_problems;
 use crate::app::sync::{Failure, Head, Located, Refusal as CanonRefusal, generation, head, locate};
@@ -62,12 +62,24 @@ impl From<Failure> for Unreachable {
     }
 }
 
+/// Diagnostic lines extracted from all captured stderr before display trimming.
+pub(super) struct StderrDiagnostics {
+    /// First `canon check: cannot run` reason on stderr, if any.
+    pub(super) cannot_run: Option<String>,
+    /// Whether stderr contained a `canon check: FAIL:` refusal line.
+    pub(super) refused_run: bool,
+    /// First `FAIL: ` detail on stderr, if any.
+    pub(super) fail_detail: Option<String>,
+}
+
 /// What [`execute`] ran: the vendored directory and how its `check.sh` ended.
 pub(super) struct Executed {
     /// The vendored directory, relative to the root.
     pub(super) path: String,
     /// How the script ended and what it printed.
     pub(super) ran: Ran,
+    /// Diagnostic markers scanned from all captured stderr before trimming.
+    pub(super) diagnostics: StderrDiagnostics,
 }
 
 /// What a check measures and compares against.
@@ -147,7 +159,7 @@ pub(super) fn check(ctx: &Ctx<'_>, root: &Path, against: &Against<'_>) -> Result
     };
     let observed = generation(&worktree, adopt)?;
     drop(hold);
-    let (ran, declaration) = run_unlocked(ctx, &worktree, adopt, root, &observed, || {
+    let (ran, _, declaration) = run_unlocked(ctx, &worktree, adopt, root, &observed, || {
         adopter_problems(adopt, &worktree)
     })?;
     Ok(Outcome::Checked {
@@ -200,10 +212,11 @@ pub(super) fn execute(ctx: &Ctx<'_>, root: &Path) -> Result<Executed, Error> {
     fresh(&worktree, root, &declared, pins.as_ref(), &names)?;
     let observed = generation(&worktree, adopt)?;
     drop(hold);
-    let (ran, ()) = run_unlocked(ctx, &worktree, adopt, root, &observed, || ())?;
+    let (ran, diagnostics, ()) = run_unlocked(ctx, &worktree, adopt, root, &observed, || ())?;
     Ok(Executed {
         path: adopt.path.clone(),
         ran,
+        diagnostics,
     })
 }
 
@@ -273,9 +286,9 @@ fn run_unlocked<T>(
     root: &Path,
     observed: &Stamp,
     read: impl FnOnce() -> T,
-) -> Result<(Ran, T), Error> {
-    let ran =
-        Script::new(root.to_path_buf(), ctx.state().check_vars().to_vec()).run(&adopt.path)?;
+) -> Result<(Ran, StderrDiagnostics, T), Error> {
+    let (ran, diagnostics) = Script::new(root.to_path_buf(), ctx.state().check_vars().to_vec())
+        .run(&adopt.path, scan_stderr)?;
     let read = read();
     let hold = worktree.hold_root_shared()?;
     let changed = generation(worktree, adopt)?.changed_since(observed);
@@ -285,7 +298,33 @@ fn run_unlocked<T>(
             root: root.to_path_buf(),
             refusal: Refusal::Superseded { path },
         }),
-        None => Ok((ran, read)),
+        None => Ok((ran, diagnostics, read)),
+    }
+}
+
+/// Extract cannot-run and refused-run diagnostics from all captured stderr
+/// before display trimming.
+fn scan_stderr(stderr: &str) -> StderrDiagnostics {
+    let mut cannot_run = None;
+    let mut refused_run = false;
+    let mut fail_detail = None;
+    for line in stderr.lines() {
+        if cannot_run.is_none() {
+            cannot_run = rule::cannot_run_line(line);
+        }
+        if rule::is_refused_line(line) {
+            refused_run = true;
+        }
+        if fail_detail.is_none()
+            && let Some((_, rest)) = line.split_once("FAIL: ")
+        {
+            fail_detail = Some(rest.to_owned());
+        }
+    }
+    StderrDiagnostics {
+        cannot_run,
+        refused_run,
+        fail_detail,
     }
 }
 

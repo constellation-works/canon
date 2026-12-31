@@ -2,7 +2,7 @@
 title: "Design: check script"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-29
+updated_date: 2026-12-31
 status: Accepted
 feature: check-script
 type: design
@@ -145,7 +145,7 @@ It was built as its own command, `canon audit`, and later folded into `canon che
 and its MCP tool were removed.
 
 A read. It runs the selected scripts under the same containment as `canon check`, reads their
-finding lines, and prints for each rule: findings, files with findings, and the baseline's
+finding lines on stdout, and prints for each rule: findings, files with findings, and the baseline's
 total for that rule. With `--json` it also lists the findings, bounded. It never fails on
 findings: exit 2 is kept for a script that could not run, and exit 1 for a run `check.sh`
 refused before any script ran.

@@ -2074,6 +2074,261 @@ fn adopter_for_by_rule(fx: &Fixture, silent_rule: bool) -> PathBuf {
     dir
 }
 
+/// Replace the vendored todo script with `body` and refresh its checksum,
+/// so the generated `check.sh` still passes integrity and runs it.
+fn replace_todo_script(fx: &Fixture, dir: &Path, body: &str) {
+    let relative = "STD-01-todo-comments/checks/todo-item.sh";
+    std::fs::write(dir.join("docs/standards").join(relative), body).unwrap();
+    refresh_checksum(fx, &dir.join("docs/standards"), relative);
+}
+
+/// Build a POSIX sh check script that emits an optional finding on stdout,
+/// `stdout_lines` lines of 1024 `'1'` bytes + newline on stdout, and
+/// `stderr_lines` lines of 1024 `'2'` bytes + newline on stderr, then exits
+/// with `exit_code`.
+fn split_stream_script(
+    finding: bool,
+    stdout_lines: usize,
+    stderr_lines: usize,
+    exit_code: i32,
+) -> String {
+    let mut script = String::from("#!/bin/sh\n");
+    if finding {
+        script.push_str("printf 'STD-01 §R1 src/a.rs:1: diagnostic\\n'\n");
+    }
+    if stdout_lines > 0 {
+        script.push_str(&format!(
+            "awk 'BEGIN {{ s = \"11111111\"; for (i = 0; i < 7; i++) s = s s; for (i = 0; i < {stdout_lines}; i++) print s }}'\n"
+        ));
+    }
+    if stderr_lines > 0 {
+        script.push_str(&format!(
+            "awk 'BEGIN {{ s = \"22222222\"; for (i = 0; i < 7; i++) s = s s; for (i = 0; i < {stderr_lines}; i++) print s }}' >&2\n"
+        ));
+    }
+    script.push_str(&format!("exit {exit_code}\n"));
+    script
+}
+
+/// Only stdout findings count in `--by-rule`: the same finding on stdout,
+/// on stderr with exit 0, and on both. The generated `check.sh` is the
+/// reference: it captures only a script's stdout, so a stderr-only finding
+/// leaves it clean. Plain `check` still shows the stderr line in its
+/// display.
+#[test]
+fn check_by_rule_counts_only_stdout_findings() {
+    const FINDING: &str = "STD-01 §R1 src/a.rs:1: diagnostic";
+    let cases = [
+        (
+            "stdout",
+            "#!/bin/sh\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n'\nexit 1\n",
+            Some(1),
+            1,
+        ),
+        (
+            "stderr",
+            "#!/bin/sh\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n' >&2\nexit 0\n",
+            Some(0),
+            0,
+        ),
+        (
+            "both",
+            "#!/bin/sh\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n'\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n' >&2\nexit 1\n",
+            Some(1),
+            1,
+        ),
+    ];
+    for (name, script, script_code, expected) in cases {
+        let fx = Fixture::new();
+        let dir = adopter_for_by_rule(&fx, false);
+        replace_todo_script(&fx, &dir, script);
+
+        // The generated checker, run as CI runs it, is the reference.
+        let (code, stdout, stderr) = run_script(&fx, &dir);
+        assert_eq!(code, script_code, "{name}: {stdout}{stderr}");
+        assert_eq!(
+            stdout.matches(FINDING).count(),
+            expected,
+            "{name} stdout: {stdout}"
+        );
+
+        let (code, report, error) = check_by_rule(&fx, &dir);
+        assert_eq!(code, Some(0), "{name}: {error}");
+        assert_eq!(
+            report["rules"],
+            serde_json::json!([{
+                "rule": "STD-01 §R1", "findings": expected, "files": expected,
+                "baseline": 0
+            }]),
+            "{name}: {report}"
+        );
+        assert_eq!(report["total"], expected, "{name}: {report}");
+        if expected == 1 {
+            assert_eq!(
+                report["findings"][0],
+                serde_json::json!({
+                    "rule": "STD-01 §R1", "path": "src/a.rs", "line": 1,
+                    "message": "diagnostic"
+                }),
+                "{name}: {report}"
+            );
+        } else {
+            assert_eq!(report["findings"], serde_json::json!([]), "{name}");
+            // Plain check keeps the stderr line in its display and exits as the script did.
+            let (plain, payload, _) = check(&fx, &dir, &[]);
+            assert_eq!(plain, Some(0), "{name}: {payload}");
+            assert!(
+                payload["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.as_str() == Some(FINDING)),
+                "{name}: plain check lost the stderr line: {payload}"
+            );
+        }
+    }
+}
+
+/// Separate stdout and stderr capture still enforces one combined 1 MiB
+/// output and display budget: combined 615035 + 615000 bytes marks the run
+/// cut and trims displayed bytes to at most 1 MiB, while 500 + 500 lines and
+/// either stream alone up to 1 MiB remain uncut.
+#[test]
+fn check_applies_shared_one_mib_cap_across_stdout_and_stderr() {
+    let cases = [
+        ("combined-over", true, 600, 600, 1, 1, true),
+        ("combined-under", true, 500, 500, 1, 1, false),
+        ("stderr-alone-under", false, 0, 900, 0, 0, false),
+        ("stdout-alone-under", true, 900, 0, 1, 1, false),
+        ("stderr-alone-over", false, 0, 1050, 0, 0, true),
+    ];
+    for (name, finding, stdout_lines, stderr_lines, exit_code, expected_findings, expect_cut) in
+        cases
+    {
+        let fx = Fixture::new();
+        let dir = adopter_for_by_rule(&fx, false);
+        let script = split_stream_script(finding, stdout_lines, stderr_lines, exit_code);
+        replace_todo_script(&fx, &dir, &script);
+
+        let (code, report, error) = check_by_rule(&fx, &dir);
+        assert_eq!(code, Some(0), "{name}: {error}");
+        assert_eq!(
+            report["output_cut"], expect_cut,
+            "{name}: unexpected output_cut in {report}"
+        );
+        assert_eq!(report["total"], expected_findings, "{name}: {report}");
+
+        let out = run_in_deadline(&fx, &dir, &["check", "--json"]);
+        assert_eq!(out.status.code(), Some(exit_code), "{name}");
+        let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let lines = payload["lines"].as_array().unwrap();
+        let displayed_bytes: usize = lines
+            .iter()
+            .map(|line| line.as_str().unwrap().len())
+            .sum::<usize>()
+            + lines.len().saturating_sub(1);
+        assert!(
+            displayed_bytes <= (1 << 20),
+            "{name}: displayed bytes {displayed_bytes} exceeded 1 MiB"
+        );
+        let stderr_text = text(&out.stderr);
+        assert_eq!(
+            stderr_text.contains("printed past the output cap"),
+            expect_cut,
+            "{name}: stderr={stderr_text}"
+        );
+        if name == "stderr-alone-under" {
+            assert_eq!(
+                lines
+                    .iter()
+                    .filter(|line| line.as_str().unwrap().len() == 1024)
+                    .count(),
+                900,
+                "{name}: stderr alone should keep all 900 lines"
+            );
+        }
+    }
+}
+
+/// A script that cannot run alongside ~25,000 findings (> 1 MiB on stdout)
+/// must still refuse with `check_cannot_run` (exit 2) in `--by-rule` and
+/// `baseline`, even when stderr noise pushes the marker past the 64 KiB
+/// display reserve; plain `check` keeps early stderr within the 1 MiB display.
+#[test]
+fn check_cannot_run_survives_stdout_cut_with_many_findings() {
+    let flood_findings = concat!(
+        "#!/bin/sh\n",
+        "awk 'BEGIN { for (i = 1; i <= 25000; i++) printf \"STD-01 §R1 src/a.rs:%d: diagnostic finding line\\n\", i }'\n",
+        "exit 1\n",
+    );
+    for (name, extra_stderr_lines) in [("short-stderr", 0usize), ("past-reserve-stderr", 70)] {
+        let fx = Fixture::new();
+        let dir = adopter_for_by_rule(&fx, true);
+        replace_todo_script(&fx, &dir, flood_findings);
+        if extra_stderr_lines > 0 {
+            let relative = "STD-01-todo-comments/checks/silent.sh";
+            let body = format!(
+                "#!/bin/sh\n\
+                 awk 'BEGIN {{ s = \"eeeeeeee\"; for (i = 0; i < 7; i++) s = s s; for (i = 0; i < {extra_stderr_lines}; i++) print s }}' >&2\n\
+                 exit 1\n"
+            );
+            std::fs::write(dir.join("docs/standards").join(relative), body).unwrap();
+            refresh_checksum(&fx, &dir.join("docs/standards"), relative);
+        }
+
+        let (code, _, error) = check_by_rule(&fx, &dir);
+        assert_eq!(code, Some(2), "{name} --by-rule: {error}");
+        assert_eq!(
+            error["code"], "check_cannot_run",
+            "{name} --by-rule: {error}"
+        );
+
+        let base_out = run_in_deadline(&fx, &dir, &["baseline", "--json"]);
+        assert_eq!(
+            base_out.status.code(),
+            Some(2),
+            "{name} baseline: {}",
+            text(&base_out.stderr)
+        );
+        let base_err: serde_json::Value = text(&base_out.stderr)
+            .lines()
+            .rev()
+            .find_map(|line| serde_json::from_str(line).ok())
+            .unwrap_or_default();
+        assert_eq!(
+            base_err["code"], "check_cannot_run",
+            "{name} baseline: {base_err}"
+        );
+
+        let plain = run_in_deadline(&fx, &dir, &["check", "--json"]);
+        let payload: serde_json::Value = serde_json::from_slice(&plain.stdout).unwrap();
+        let lines = payload["lines"].as_array().unwrap();
+        let displayed_bytes: usize = lines
+            .iter()
+            .map(|line| line.as_str().unwrap().len())
+            .sum::<usize>()
+            + lines.len().saturating_sub(1);
+        assert!(
+            displayed_bytes <= (1 << 20),
+            "{name} plain: displayed bytes {displayed_bytes} exceeded 1 MiB"
+        );
+        assert!(
+            text(&plain.stderr).contains("printed past the output cap"),
+            "{name} plain stderr: {}",
+            text(&plain.stderr)
+        );
+        if extra_stderr_lines == 0 {
+            assert!(
+                lines.iter().any(|line| {
+                    line.as_str()
+                        .is_some_and(|line| line.starts_with("canon check: cannot run"))
+                }),
+                "{name} plain: early stderr diagnostic was dropped from display"
+            );
+        }
+    }
+}
+
 #[test]
 fn check_by_rule_counts_findings_per_rule_exits_0_and_writes_nothing() {
     let fx = Fixture::new();

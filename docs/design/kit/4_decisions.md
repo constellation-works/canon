@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -356,7 +356,7 @@ cites.
 STD-02@14:
 
 - **§R25: met.** canon hands work to scripts: an adopter's `check.sh`
-  (`script/mod.rs:106`) and the configured inbox and scribe programs
+  (`crates/canon-core/src/script/mod.rs#Script::run`) and the configured inbox and scribe programs
   (`script/call.rs:82`). It leaves no obligation it later relies on to the
   script's say-so or to convention. Code maps how each child ended
   (`match outcome.end` in `script/mod.rs` and `script/call.rs`), and it takes a
@@ -418,7 +418,7 @@ STD-03@3:
   `amend` opens no `Store` transaction).
 - **§R11: met; §R13: met except one kit path.** The kit's `Run` makes each
   child its own process-group leader (`cw-supervise` `run/supervise.rs:57` at
-  rev 99619ff, which `Cargo.lock` pins). The call sites are `script/mod.rs:106`
+  rev 99619ff, which `Cargo.lock` pins). The call sites are `crates/canon-core/src/script/mod.rs#Script::run`
   (`sh` for `check.sh`) and `script/call.rs:82` (the inbox and scribe programs).
   Git calls use the kit's git runner (`cw-git`), which this pass did not trace.
   A timed-out or interrupted child maps to its own end state and is never
@@ -436,7 +436,9 @@ STD-03@3:
   The bare-PID clause of §R14 for canon's own lock holder waits for the owner, see
   [Open points](#open-points).
 - **§R15: met.** Output is drained concurrently and capped under `cw-supervise`:
-  `Cap::truncate(OUTPUT_CAP)` (`script/mod.rs:112`), and `Cap::kill(ANSWER_CAP)`
+  separate stdout and stderr `Cap::truncate(OUTPUT_CAP)` (1 MiB per pipe, up to
+  2 MiB held transiently during capture) trimmed to one combined 1 MiB output
+  and display cap in `crates/canon-core/src/script/mod.rs#Script::run`, and `Cap::kill(ANSWER_CAP)`
   (16 MiB stdout) and `Cap::truncate(STDERR_CAP)` (64 KiB stderr)
   (`script/call.rs`). On non-zero exit or signal (`Why::Exited`,
   `Why::Signaled`) for configured inbox backends and local Scribe calls,

@@ -4,7 +4,7 @@ summary: Command reference for canon check (including --by-rule) and canon basel
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
 question: "How does canon check verify your vendored standards, count findings per rule, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
 created_date: 2026-12-10
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 ---
 
 # Check
@@ -54,7 +54,7 @@ With a format 2 lock, it first checks the generated-check record and declared co
 
 The integrity checks — verifying vendored files against `SHA256SUMS`, checking `canon.lock` against the bound hash, and checking the managed block — run inside `check.sh` itself.
 
-To bound the child without authenticating it, `check` runs `check.sh` in its own process group with a 600-second deadline, a 1 MiB merged output cap, and an allow-listed environment (`PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR` only).
+To bound the child without authenticating it, `check` runs `check.sh` in its own process group with a 600-second deadline, a 1 MiB combined output and display cap (stdout and stderr are captured separately up to 1 MiB each — at most 2 MiB held transiently during capture — so either stream alone may use the full 1 MiB, while combined output past 1 MiB is marked truncated and trimmed to 1 MiB before counting, display or baseline writes, keeping up to the first 64 KiB of stderr and trimming stdout when needed after scanning all captured stderr for cannot-run and refusal diagnostics), and an allow-listed environment (`PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR` only). Plain `check` displays stdout lines, then stderr lines; `--by-rule` and `baseline` read findings from stdout alone.
 
 Only run `check` in a checkout whose script you trust, and review every sync diff like a dependency bump. The [MCP](mcp.md) `check` tool runs the same script with the server's access, so the same trust applies.
 
@@ -101,12 +101,12 @@ canon check --by-rule --standard STD-01 --json
 repository's generated `check.sh`, and so each portable script selected for
 it, through the same launcher [`canon check`](#running-a-check) uses (the same
 launch refusals, the same vendor-generation stamp, and the same process group,
-600-second deadline, 1 MiB output cap and allow-listed environment), then
+600-second deadline, 1 MiB combined output cap and allow-listed environment), then
 applies the report's own declaration and baseline stamp comparisons described
-below, and reads the finding lines the scripts print, `STD-nn §Rn
-<path>[:<line>]: <what>`. Lines that are not of that form, such as `check.sh`'s
+below, and reads the finding lines the scripts print on stdout, `STD-nn §Rn
+<path>[:<line>]: <what>`. Lines on stderr, and lines that are not of that form, such as `check.sh`'s
 own notices, are not
-findings. It does not run a script on its own: the integrity stage runs
+findings: stderr carries diagnostics, including the cannot-run markers. It does not run a script on its own: the integrity stage runs
 first, so a vendored file changed by hand stops it. It never fetches and
 never reads the canon. It cannot be combined with `--to`, `--canon` or `--base`.
 
@@ -241,7 +241,7 @@ canon baseline --json
 
 To record one deviated rule's current counts, pass it: `canon baseline --admit 'STD-02 §R5'`.
 
-`baseline` runs the scripts exactly as [`canon check --by-rule`](#counting-findings-with---by-rule) runs them, counts the finding lines by rule and path, and rewrites `canon.baseline` from those counts:
+`baseline` runs the scripts exactly as [`canon check --by-rule`](#counting-findings-with---by-rule) runs them, counts the finding lines on stdout by rule and path, and rewrites `canon.baseline` from those counts:
 
 - Each entry is lowered to the current count when that is lower, and removed when it is zero.
 - It never adds an entry and never raises one, so a new finding still fails `check.sh` until it is fixed or admitted.
@@ -336,7 +336,7 @@ It releases the lock while `check.sh` runs and while it then reads the record fo
 
 ## Output, exit codes and refusals
 
-When plain `check` reports a run of `check.sh`, its output appears first on stdout and any failure follows it. A run refused as `concurrent_edit` afterwards prints none of that output. Output past the 1 MiB cap, output whose tail may be missing because a process held the pipe open, and processes left behind that could not be stopped each produce a warning.
+When plain `check` reports a run of `check.sh`, its output appears first on stdout and any failure follows it. A run refused as `concurrent_edit` afterwards prints none of that output. Output past the 1 MiB combined cap (or either pipe's 1 MiB cap), output whose tail may be missing because a process held a pipe open, and processes left behind that could not be stopped each produce a warning.
 
 With `--json`, `check` returns one object:
 
@@ -345,7 +345,7 @@ With `--json`, `check` returns one object:
 | `root` | Repository root, as given |
 | `path` | Vendored directory relative to root |
 | `exit` | Script exit code, or `null` when it did not exit on its own |
-| `lines` | Script stdout and stderr merged, one entry per line |
+| `lines` | Script stdout lines, then stderr lines, one entry per line |
 | `canon` | `{"url", "commit"}` measured against, or `null` when unavailable |
 | `standards` | Array of `{"id", "pinned", "current", "distance"}` |
 | `base` | With `--base`, `{"rev", "commit", "admitted"}`, `admitted` listing the `{"rule", "path", "count", "was"}` a moved pin admitted; `null` without it |

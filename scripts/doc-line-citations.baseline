@@ -101,10 +101,7 @@ docs/design/kit/4_decisions.md	run/supervise.rs:57
 docs/design/kit/4_decisions.md	script/call.rs:15
 docs/design/kit/4_decisions.md	script/call.rs:82
 docs/design/kit/4_decisions.md	script/call.rs:82
-docs/design/kit/4_decisions.md	script/mod.rs:106
-docs/design/kit/4_decisions.md	script/mod.rs:106
 docs/design/kit/4_decisions.md	script/mod.rs:111
-docs/design/kit/4_decisions.md	script/mod.rs:112
 docs/design/kit/4_decisions.md	script/mod.rs:39
 docs/design/kit/4_decisions.md	support/mod.rs:161–166
 docs/design/kit/4_decisions.md	support/mod.rs:237–246
