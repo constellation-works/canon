@@ -3,7 +3,7 @@
 //! decisions, its generated `check.sh`, and the canon's [`View`]. Each
 //! function is pure; a caller reads the files and the canon.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Problem, Severity, View};
 use crate::format::baseline::{self, Fault};
@@ -373,10 +373,14 @@ pub fn against_canon(adopt: &Adopt, view: &View, profile: &BTreeSet<String>) -> 
 /// The problems of `canon.baseline`'s `text` (docs/format.md §7.1): each
 /// malformed line (`baseline_malformed`), each repeated rule and path
 /// (`baseline_duplicate`) and each rule that has entries but no
-/// `[[adopt.deviation]]` in the record (`baseline_no_deviation`, once per
-/// rule, at its first entry).
+/// `[[adopt.deviation]]` covering that live rule (`baseline_no_deviation`,
+/// once per rule, at its first entry).
+///
+/// `until` is a format 2 lock's `[renumbering].until` map. A deviation
+/// pinned at or below it names the retired holder and does not cover the
+/// reissued rule.
 #[must_use]
-pub fn baseline(adopt: &Adopt, text: &str) -> Vec<Problem> {
+pub fn baseline(adopt: &Adopt, text: &str, until: &BTreeMap<String, u32>) -> Vec<Problem> {
     let file = baseline::FILE;
     let (entries, faults) = baseline::parse(text);
     let mut problems: Vec<Problem> = faults
@@ -403,7 +407,7 @@ pub fn baseline(adopt: &Adopt, text: &str) -> Vec<Problem> {
         .deviation
         .iter()
         .filter_map(|deviation| adopt::parse_citation(&deviation.rule))
-        .map(|cited| format!("{} §R{}", cited.id, cited.rule))
+        .filter_map(|cited| adopt::live_rule(&cited, until))
         .collect();
     let mut reported = BTreeSet::new();
     for entry in &entries {

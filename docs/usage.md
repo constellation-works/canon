@@ -80,7 +80,7 @@ canon inbox list --all
 
 `status` reads local clones offline, without fetching or asking a URL.
 
-`canon baseline` writes `canon.baseline` and is audited. It runs the checks as `check --by-rule` does, then lowers each entry to its current count and removes an entry at zero; it never adds or raises one. `--admit <RULE>` also records that rule's current counts, and only for a rule with an `[[adopt.deviation]]`. `canon check --base <rev>` refuses (`baseline_raised`) an entry that is new or higher than at `<rev>`, unless the standard's pinned tree moved since then. See [Check](reference/check.md#writing-canonbaseline-with-canon-baseline).
+`canon baseline` writes `canon.baseline` and is audited. It runs the checks as `check --by-rule` does, then lowers each entry to its current count and removes an entry at zero; it never adds or raises one. `--admit <RULE>` also records that rule's current counts, and only for a rule with an `[[adopt.deviation]]` that covers that live rule. `canon check --base <rev>` refuses (`baseline_raised`) an entry that is new or higher than at `<rev>`, unless the standard's pinned tree moved since then. See [Check](reference/check.md#writing-canonbaseline-with-canon-baseline).
 
 `canon sync --dry-run` writes nothing in the repository and says what the sync would bring.
 

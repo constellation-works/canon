@@ -565,6 +565,16 @@ A line has exactly three fields, and no blank line is allowed. A rule and path p
 once. An entry is only for a rule that has an `[[adopt.deviation]]` in `canon.toml`: the
 deviation says why and until when, the baseline where and how much.
 
+That deviation covers the unversioned rule `STD-nn §Rn` when it cites the rule with no
+version, or with a version. When the vendored `canon.lock` is format 2 and its
+`[renumbering].until` maps `STD-nn` to a version, a citation `STD-nn@v §Rn` with `v` at or
+below that version names the retired holder ([a reissued number](#a-reissued-number)) and does
+not cover the live rule. `lint` and `check` then report `baseline_no_deviation`, and
+`canon baseline --admit` refuses the rule (`deviation_missing`). A version above `until`, an
+unversioned citation, and a version of a number `until` does not list still cover the live
+rule. A missing lock, a lock that is not format 2, or a lock that cannot be read as one
+records no `until`, so every version covers the unversioned rule.
+
 A line ends at a line feed. A carriage return before it is part of the path, so a CRLF line is
 malformed, and `lint` and `check.sh` both refuse it.
 
@@ -644,7 +654,7 @@ files are skipped as absent). They report under the standard `adopt`:
 |---|---|
 | `baseline_malformed` | A line that is not as above, or a file that is not valid UTF-8 |
 | `baseline_duplicate` | A rule and path that appear twice |
-| `baseline_no_deviation` | A rule with entries and no deviation in the record, once per rule, at its first entry |
+| `baseline_no_deviation` | A rule with entries and no deviation that covers that live rule, once per rule, at its first entry |
 
 ## 8. Lint codes
 
@@ -1054,7 +1064,7 @@ too).
 | `deviation_invalid` | error | `lint`, `check` | Section 8's cases, and in format 2 a deviation with no `decision` or a `kind` other than waiver or debt |
 | `deviation_invalid` | error | `lint`, `check` | In format 2, a debt with no `until`, an `until` that is neither a task id nor a date, or a `scope` that is not one line |
 | `deviation_decision_missing` | error | `lint`, `check` | A deviation's or a decline's `decision` file or anchor does not exist |
-| `baseline_malformed`, `baseline_duplicate`, `baseline_no_deviation` | error | `lint`, `check` | A `canon.baseline` line is not `STD-nn §Rn`, a positive count and a path, tab-separated, or the file is not valid UTF-8; a rule and path repeat; a rule with entries has no `[[adopt.deviation]]` (section 7.1) |
+| `baseline_malformed`, `baseline_duplicate`, `baseline_no_deviation` | error | `lint`, `check` | A `canon.baseline` line is not `STD-nn §Rn`, a positive count and a path, tab-separated, or the file is not valid UTF-8; a rule and path repeat; a rule with entries has no `[[adopt.deviation]]` that covers that live rule (section 7.1; a pin at or below a reissued number's `until` does not) |
 | `checks_stale` | error | `lint`, `check` | The vendored `check.sh` was generated for another profile or decline list |
 | `profile_undeclared` | error | `lint`, `check`, `status`, `sync` | The repository matches a profile key's `detect` globs and does not declare it; the key binds all the same |
 | `unreviewed_standard` | warning | `status` | An active standard concerns the repository and is neither adopted nor declined |

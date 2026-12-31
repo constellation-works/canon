@@ -32,7 +32,7 @@ pub mod code {
     pub const ADOPT_REMOVE_CANON_URL_CONFLICT: &str = "adopt_remove_canon_url_conflict";
 }
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use super::config::{self, Adopt, Declined, Deviation};
@@ -486,6 +486,22 @@ pub fn parse_citation(text: &str) -> Option<Citation> {
         version,
         rule,
     })
+}
+
+/// The live rule `cited` covers, `STD-nn §Rn`, or `None` when `cited` names
+/// the retired holder of a reissued number.
+///
+/// `until` is `[renumbering].until` from a format 2 `canon.lock`
+/// (docs/format.md §9.6). A version at or below the limit for `cited`'s id
+/// names the retired holder and covers no live baseline rule. An unversioned
+/// citation, a version above that limit, and a version of an id the map does
+/// not list all name the live rule.
+#[must_use]
+pub(crate) fn live_rule(cited: &Citation, until: &BTreeMap<String, u32>) -> Option<String> {
+    match (cited.version, until.get(&cited.id).copied()) {
+        (Some(version), Some(limit)) if version <= limit => None,
+        (Some(_) | None, Some(_) | None) => Some(format!("{} §R{}", cited.id, cited.rule)),
+    }
 }
 
 /// Whether `decision` is a path beneath the repository root, optionally

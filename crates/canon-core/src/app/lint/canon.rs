@@ -1,5 +1,6 @@
 //! `lint`: read a canon's `canon.toml` and standards, then lint them.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use super::{Adopted, Error, Outcome};
@@ -8,6 +9,8 @@ use crate::format::Tree;
 use crate::format::baseline;
 use crate::format::config::{self, Adopt};
 use crate::format::lint::{self, KEY_RETIRED, Problem, Report, Severity, adopter};
+use crate::format::vendor::LOCK;
+use crate::format::vendor::lock::Lock;
 use crate::format::vocabulary;
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Worktree};
@@ -296,7 +299,8 @@ fn adopter_record<Src: Files>(adopt: &Adopt, files: &Src) -> Result<Vec<Problem>
     if let Some(bytes) = files.read(baseline::FILE)? {
         match std::str::from_utf8(&bytes) {
             Ok(text) => {
-                problems.extend(adopter::baseline(adopt, text));
+                let until = reissued_until(adopt, files)?;
+                problems.extend(adopter::baseline(adopt, text, &until));
             }
             Err(err) => problems.push(Problem::new(
                 "adopt",
@@ -311,6 +315,22 @@ fn adopter_record<Src: Files>(adopt: &Adopt, files: &Src) -> Result<Vec<Problem>
         }
     }
     Ok(problems)
+}
+
+/// `[renumbering].until` from the vendored format 2 `canon.lock`, or empty
+/// when that lock is missing, not format 2, or not a lock this tool reads.
+fn reissued_until<Src: Files>(
+    adopt: &Adopt,
+    files: &Src,
+) -> Result<BTreeMap<String, u32>, Src::Error> {
+    let path = format!("{}/{}", adopt.path.trim_end_matches('/'), LOCK);
+    let Some(bytes) = files.read(&path)? else {
+        return Ok(BTreeMap::new());
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return Ok(BTreeMap::new());
+    };
+    Ok(Lock::reissued_until(text))
 }
 
 /// The path of every decision the record names that is a path beneath the

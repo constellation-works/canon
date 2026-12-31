@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use super::{Line, Removed};
 use crate::app::check::Finding;
-use crate::format::adopt::parse_citation;
+use crate::format::adopt::{live_rule, parse_citation};
 use crate::format::baseline::{Entry, key};
 use crate::format::config::Adopt;
 
@@ -32,14 +32,20 @@ pub(super) fn admitted(given: &str) -> Option<String> {
         .map(|cited| format!("{} §R{}", cited.id, cited.rule))
 }
 
-/// Whether an `[[adopt.deviation]]` of `adopt` is on `rule`, `STD-nn §Rn`,
-/// at any version.
-pub(super) fn deviated(adopt: &Adopt, rule: &str) -> bool {
+/// Whether an `[[adopt.deviation]]` of `adopt` covers `rule`, `STD-nn §Rn`.
+///
+/// A versioned citation covers that unversioned rule, except when `until`
+/// (a format 2 lock's `[renumbering].until`) lists the standard and the
+/// citation's version is at or below it: that citation names the retired
+/// holder (docs/format.md §9.6). An unversioned citation covers the live
+/// rule.
+pub(super) fn deviated(adopt: &Adopt, rule: &str, until: &BTreeMap<String, u32>) -> bool {
     adopt
         .deviation
         .iter()
         .filter_map(|deviation| parse_citation(&deviation.rule))
-        .any(|cited| format!("{} §R{}", cited.id, cited.rule) == rule)
+        .filter_map(|cited| live_rule(&cited, until))
+        .any(|live| live == rule)
 }
 
 /// How many findings each rule has in each path.

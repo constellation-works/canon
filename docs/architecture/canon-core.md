@@ -87,7 +87,7 @@ Additional per-app details:
 ### `adopt`, `baseline` and `check` in detail
 
 - **`adopt`, looking ids up:** The ids to add are looked up in the canon without the lock. It reads the mirror through `sync`'s `locate` and `head`, and to add ids fills a missing one through `fetch`'s `fill`. A listing only reads, and a removal reads no canon.
-- **`baseline`, the rewrite:** It lowers each `canon.baseline` entry to the current count and removes one at zero. For a rule `--admit` names that has a deviation, it records that rule's current counts.
+- **`baseline`, the rewrite:** It lowers each `canon.baseline` entry to the current count and removes one at zero. For a rule `--admit` names that a deviation covers, it records that rule's current counts.
 - **`baseline`, the write:** The file is stamped and read without a lock. It is written whole, or removed when no entry is left, under the worktree lock and only while unchanged.
 - **`check`, the run:** `check.sh` runs unlocked between two shared-lock generation stamps, and a run whose stamps differ is refused.
 - **`check --base`:** A `canon.baseline` entry that is new or higher than at the base is refused while its standard's pinned tree is unchanged.

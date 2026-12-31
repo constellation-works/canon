@@ -2,6 +2,8 @@
 //! that only lowers but for the admitted rule.
 //! STD-04 R23: pure rewrite and counting rules tested without spawning check.sh.
 
+use std::collections::BTreeMap;
+
 use crate::app::baseline::rule::{Counts, admitted, counts, deviated, rewrite};
 use crate::app::baseline::{Line, Removed};
 use crate::app::check::Finding;
@@ -55,9 +57,32 @@ fn a_deviation_at_any_version_allows_its_rule_and_no_other() {
         "{declared}[[adopt.deviation]]\nrule = \"STD-12@9 §R13\"\ndecision = \"docs/d.md\"\n"
     );
 
-    assert!(deviated(&adopt(&deviating), "STD-12 §R13"));
-    assert!(!deviated(&adopt(&deviating), "STD-12 §R1"));
-    assert!(!deviated(&adopt(declared), "STD-12 §R13"));
+    let none = BTreeMap::new();
+    assert!(deviated(&adopt(&deviating), "STD-12 §R13", &none));
+    assert!(!deviated(&adopt(&deviating), "STD-12 §R1", &none));
+    assert!(!deviated(&adopt(declared), "STD-12 §R13", &none));
+}
+
+#[test]
+fn a_deviation_at_or_below_until_does_not_cover_the_reissued_rule() {
+    let until = BTreeMap::from([("STD-08".to_owned(), 4)]);
+    let citing = |rule: &str| {
+        adopt(&format!(
+            "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-08\"]\n\
+             [[adopt.deviation]]\nrule = \"{rule}\"\ndecision = \"docs/d.md\"\n"
+        ))
+    };
+
+    assert!(!deviated(&citing("STD-08@4 §R1"), "STD-08 §R1", &until));
+    assert!(!deviated(&citing("STD-08@2 §R1"), "STD-08 §R1", &until));
+    assert!(deviated(&citing("STD-08@5 §R1"), "STD-08 §R1", &until));
+    assert!(deviated(&citing("STD-08 §R1"), "STD-08 §R1", &until));
+    assert!(deviated(&citing("STD-01@1 §R1"), "STD-01 §R1", &until));
+    assert!(deviated(
+        &citing("STD-08@4 §R1"),
+        "STD-08 §R1",
+        &BTreeMap::new()
+    ));
 }
 
 #[test]

@@ -187,7 +187,6 @@ fn baseline_removes_the_file_when_no_entry_is_left_and_writes_none_from_nothing(
 
 /// [`adopter`] with a format 2 record and a declared profile, so a run walks
 /// the repository for the profile in effect.
-#[cfg(target_os = "linux")]
 fn adopter_format_two(fx: &Fixture) -> PathBuf {
     let canon = fx.elsewhere("canon-two");
     support::copy_dir(
@@ -522,6 +521,148 @@ fn admit_refuses_unrepresentable_paths_without_mutating_the_baseline() {
             assert_eq!(code, Some(0), "subsequent read: {error}");
         }
     }
+}
+
+/// The SHA-256 of `relative`, which is inside `dir`, from `sha256sum` or `shasum`.
+fn file_sha256(fx: &Fixture, dir: &Path, relative: &str) -> String {
+    ["sha256sum", "shasum"]
+        .into_iter()
+        .find_map(|program| {
+            let mut command = fx.command(program);
+            if program == "shasum" {
+                command.arg("-a").arg("256");
+            }
+            let out = command
+                .arg(relative)
+                .current_dir(dir)
+                .output_with_deadline()
+                .ok()?;
+            out.status.success().then(|| {
+                text(&out.stdout)
+                    .split_whitespace()
+                    .next()
+                    .map(ToOwned::to_owned)
+            })?
+        })
+        .expect("the host has sha256sum or shasum")
+}
+
+/// Replace the `SHA256SUMS` digest of `relative` with the file's current one.
+fn replace_listed_digest(fx: &Fixture, standards: &Path, relative: &str) {
+    let digest = file_sha256(fx, standards, relative);
+    let sums_path = standards.join("SHA256SUMS");
+    let sums = std::fs::read_to_string(&sums_path).unwrap();
+    let mut replaced = false;
+    let updated: Vec<String> = sums
+        .lines()
+        .map(|line| {
+            let mut fields = line.split_whitespace();
+            let _old = fields.next();
+            let listed = fields.next().unwrap_or_default();
+            if listed == relative {
+                replaced = true;
+                format!("{digest}  {listed}")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    assert!(replaced, "{relative} is listed in SHA256SUMS");
+    std::fs::write(sums_path, format!("{}\n", updated.join("\n"))).unwrap();
+}
+
+/// Record `[renumbering].until` on the vendored format 2 lock and refresh
+/// the digests `check.sh` verifies, so a later admit still runs the scripts.
+fn set_reissued_until(fx: &Fixture, dir: &Path, until: &str) {
+    let standards = dir.join("docs/standards");
+    let lock_path = standards.join("canon.lock");
+    let old_digest = file_sha256(fx, &standards, "canon.lock");
+    let mut lock = std::fs::read_to_string(&lock_path).unwrap();
+    assert!(
+        !lock.contains("[renumbering]"),
+        "the synced lock already renumbers: {lock}"
+    );
+    let section = format!(
+        "\n[renumbering]\ndate = \"2027-01-14\"\nmap = {{ \"STD-09\" = \"STD-02\" }}\n\
+         until = {{ {until} }}\n"
+    );
+    if let Some(at) = lock.find("\n[[standard]]") {
+        lock.insert_str(at, &section);
+    } else {
+        lock.push_str(&section);
+    }
+    std::fs::write(&lock_path, lock).unwrap();
+    let check_path = standards.join("check.sh");
+    let check = std::fs::read_to_string(&check_path).unwrap();
+    assert!(
+        check.contains(&old_digest),
+        "check.sh does not pin the lock digest {old_digest}"
+    );
+    let new_digest = file_sha256(fx, &standards, "canon.lock");
+    std::fs::write(check_path, check.replace(&old_digest, &new_digest)).unwrap();
+    replace_listed_digest(fx, &standards, "canon.lock");
+    replace_listed_digest(fx, &standards, "check.sh");
+}
+
+/// Point the format 2 adopter's one deviation at `rule`.
+fn deviate_on(dir: &Path, rule: &str) {
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!(
+            "[adopt]\nformat = 2\nprofile = []\ncanon = \"{URL}\"\nstandards = [\"STD-02\"]\n\n\
+             [[adopt.deviation]]\nrule = \"{rule}\"\ndecision = \"docs/decisions.md\"\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn admit_refuses_a_retired_holders_deviation_and_accepts_the_live_rules() {
+    let fx = Fixture::new();
+    let dir = adopter_format_two(&fx);
+    set_reissued_until(&fx, &dir, "\"STD-02\" = 4");
+    for rule in ["STD-02@4 §R1", "STD-02@2 §R1"] {
+        deviate_on(&dir, rule);
+        let baseline = dir.join("canon.baseline");
+        if baseline.exists() {
+            std::fs::remove_file(&baseline).unwrap();
+        }
+        let (code, _, error) = json_in(&fx, &dir, &["baseline", "--admit", "STD-02 §R1"]);
+        assert_eq!(code, Some(1), "{rule}: {error}");
+        assert_eq!(error["code"], "deviation_missing", "{rule}: {error}");
+        assert_eq!(baseline_file(&dir), None, "{rule} wrote a baseline");
+    }
+    deviate_on(&dir, "STD-02@5 §R1");
+    let (code, written, error) = json_in(&fx, &dir, &["baseline", "--admit", "STD-02 §R1"]);
+    assert_eq!(code, Some(0), "v > until: {error}");
+    assert_eq!(written["admitted"], "STD-02 §R1");
+    assert_eq!(
+        baseline_file(&dir).as_deref(),
+        Some("STD-02 §R1\t1\tsrc/a.py\n")
+    );
+
+    // An unversioned deviation covers the live rule in the matcher, and the
+    // declaration still refuses it: a deviation must name a version.
+    deviate_on(&dir, "STD-02 §R1");
+    std::fs::remove_file(dir.join("canon.baseline")).unwrap();
+    let (code, _, error) = json_in(&fx, &dir, &["baseline", "--admit", "STD-02 §R1"]);
+    assert_eq!(code, Some(1), "unversioned: {error}");
+    assert_eq!(error["code"], "deviation_invalid", "{error}");
+    assert_eq!(baseline_file(&dir), None);
+
+    // A second canon in the same fixture reuses `elsewhere("canon-two")`, which
+    // is already committed, so this case gets its own fixture.
+    let other_fx = Fixture::new();
+    let other = adopter_format_two(&other_fx);
+    set_reissued_until(&other_fx, &other, "\"STD-08\" = 4");
+    deviate_on(&other, "STD-02@1 §R1");
+    let (code, written, error) = json_in(&other_fx, &other, &["baseline", "--admit", "STD-02 §R1"]);
+    assert_eq!(code, Some(0), "non-reissued: {error}");
+    assert_eq!(written["admitted"], "STD-02 §R1");
+    assert_eq!(
+        baseline_file(&other).as_deref(),
+        Some("STD-02 §R1\t1\tsrc/a.py\n")
+    );
 }
 
 #[test]
