@@ -4,7 +4,7 @@ summary: Command reference for canon init, starting a new canon.
 reader: "Someone starting a canon"
 question: "How do I start a new canon?"
 created_date: 2026-12-10
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 ---
 
 # Init
@@ -59,7 +59,8 @@ the check is kept byte-for-byte and `init` reports `canon_exists`.
 
 If a write fails, `init` removes only unchanged files it created. It prunes the staging
 or template directory, the standards directories and DIR only where it created them and they
-are still empty. Added files, edited files and replacement entries are kept. Any parents
+are still empty. Added files, edited files and replacement entries are kept. Off Unix,
+an entry replaced by an identical one may be removed on rollback. Any parents
 created above DIR are also kept. If cleanup cannot verify or remove an entry, that entry
 may remain. The identity check and removal are separate filesystem operations. Avoid
 concurrent writes during cleanup and check any remaining entries before retrying.
