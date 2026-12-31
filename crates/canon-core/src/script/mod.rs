@@ -37,6 +37,11 @@ pub const DEADLINE: Duration = Duration::from_secs(600);
 /// trimmed and marked truncated before counting, display or baseline writes.
 pub(crate) const OUTPUT_CAP: usize = 1 << 20;
 
+/// Minimum bytes of stderr kept in the combined display when total output
+/// exceeds [`OUTPUT_CAP`], trimming stdout instead so early stderr diagnostics
+/// stay visible.
+const STDERR_DISPLAY_RESERVE: usize = 64 << 10;
+
 /// The variables a check gets from the captured environment, and nothing
 /// else (STD-05): `sh` and the tools a check calls are found on `PATH`,
 /// and the locale and temporary directory are the operator's. No terminal
@@ -116,11 +121,17 @@ impl Script {
 
     /// Run `./<path>/check.sh`, `path` relative to the root, from the root;
     /// the `./` keeps a path that starts with `-` from reading as an option.
+    /// `inspect_stderr` reads all captured stderr before display trimming so
+    /// diagnostic markers survive a cut stdout.
     ///
     /// # Errors
     ///
     /// [`Error::Unavailable`] when `sh` could not be started.
-    pub fn run(&self, path: &str) -> Result<Ran, Error> {
+    pub fn run<M>(
+        &self,
+        path: &str,
+        inspect_stderr: impl FnOnce(&str) -> M,
+    ) -> Result<(Ran, M), Error> {
         let mut command = Command::new("sh");
         command
             .arg(format!("./{path}/{SCRIPT}"))
@@ -138,13 +149,41 @@ impl Script {
             End::TimedOut | End::OutputLimit => Ended::TimedOut,
             End::Interrupted(_) => Ended::Interrupted,
         };
+        let markers = {
+            let full_stderr = String::from_utf8_lossy(&outcome.stderr.bytes);
+            inspect_stderr(&full_stderr)
+        };
         let stdout_bytes = outcome.stdout.bytes.len();
         let stderr_bytes = outcome.stderr.bytes.len();
         let truncated = outcome.stdout.truncated
             || outcome.stderr.truncated
             || stdout_bytes.saturating_add(stderr_bytes) > OUTPUT_CAP;
-        let stderr_keep = OUTPUT_CAP.saturating_sub(stdout_bytes).min(stderr_bytes);
-        let mut lines: Vec<String> = String::from_utf8_lossy(&outcome.stdout.bytes)
+        let stderr_budget = if stdout_bytes.saturating_add(stderr_bytes) <= OUTPUT_CAP {
+            stderr_bytes
+        } else {
+            stderr_bytes.min(STDERR_DISPLAY_RESERVE.max(OUTPUT_CAP.saturating_sub(stdout_bytes)))
+        };
+        let stderr_keep = floor_utf8_cut(&outcome.stderr.bytes, stderr_budget);
+        let mut stdout_keep = floor_utf8_cut(
+            &outcome.stdout.bytes,
+            stdout_bytes.min(OUTPUT_CAP.saturating_sub(stderr_keep)),
+        );
+        if stdout_keep > 0
+            && stderr_keep > 0
+            && outcome
+                .stdout
+                .bytes
+                .get(..stdout_keep)
+                .is_some_and(|slice| !slice.ends_with(b"\n"))
+        {
+            stdout_keep = floor_utf8_cut(&outcome.stdout.bytes, stdout_keep.saturating_sub(1));
+        }
+        let stdout_slice = outcome
+            .stdout
+            .bytes
+            .get(..stdout_keep)
+            .unwrap_or(&outcome.stdout.bytes);
+        let mut lines: Vec<String> = String::from_utf8_lossy(stdout_slice)
             .lines()
             .map(ToOwned::to_owned)
             .collect();
@@ -159,14 +198,17 @@ impl Script {
                 .lines()
                 .map(ToOwned::to_owned),
         );
-        Ok(Ran {
-            ended,
-            lines,
-            stdout_len,
-            truncated,
-            incomplete: !outcome.stdout.complete || !outcome.stderr.complete,
-            unswept: !outcome.swept,
-        })
+        Ok((
+            Ran {
+                ended,
+                lines,
+                stdout_len,
+                truncated,
+                incomplete: !outcome.stdout.complete || !outcome.stderr.complete,
+                unswept: !outcome.swept,
+            },
+            markers,
+        ))
     }
 }
 
@@ -206,6 +248,27 @@ impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         Self::new(err.kind(), err.code(), err)
     }
+}
+
+/// Step back past a partial trailing UTF-8 sequence at `limit` so trimming
+/// does not split a multibyte character into a 3-byte replacement character.
+fn floor_utf8_cut(bytes: &[u8], limit: usize) -> usize {
+    let mut cut = limit.min(bytes.len());
+    if cut == bytes.len() {
+        return cut;
+    }
+    let mut back = 0usize;
+    while cut > 0
+        && back < 3
+        && bytes
+            .get(cut)
+            .copied()
+            .is_some_and(|byte| (byte & 0b1100_0000) == 0b1000_0000)
+    {
+        cut -= 1;
+        back += 1;
+    }
+    cut
 }
 
 /// The supervisor's failure as one line.

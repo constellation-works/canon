@@ -153,20 +153,26 @@ pub(crate) fn scan(ctx: &Ctx<'_>, root: &Path, earlier: Option<&Stamp>) -> Resul
             return Err(WorktreeError::Changed { path }.into());
         }
     }
-    let (path, ran) = (executed.path, executed.ran);
+    let (path, ran, diagnostics) = (executed.path, executed.ran, executed.diagnostics);
     let found = rule::findings(ran.stdout_lines());
     // check.sh exits 1 when a script found something even if another could
-    // not run, so its own line is read before the exit code.
-    if let Some(stuck) = rule::cannot_run(&ran.lines) {
+    // not run, so its own line is read before the exit code, across all of
+    // captured stderr before display trimming as well as retained lines.
+    if let Some(stuck) = diagnostics
+        .cannot_run
+        .or_else(|| rule::cannot_run(&ran.lines))
+    {
         return Err(refused(Refusal::CannotRun { path, why: stuck }));
     }
     match ran.ended {
         Ended::Exited(0) => {}
         Ended::Exited(1) if !found.is_empty() => {}
-        Ended::Exited(1) if rule::refused_run(&ran.lines) => {
+        Ended::Exited(1) if diagnostics.refused_run || rule::refused_run(&ran.lines) => {
             return Err(refused(Refusal::Failed {
                 path,
-                detail: first_failure(&ran.lines)
+                detail: diagnostics
+                    .fail_detail
+                    .or_else(|| first_failure(&ran.lines))
                     .unwrap_or_else(|| "it printed nothing".to_owned()),
             }));
         }

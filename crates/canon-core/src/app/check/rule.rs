@@ -137,19 +137,28 @@ pub(super) fn findings(lines: &[String]) -> Vec<Finding> {
     found
 }
 
+/// Why `check.sh` says a script could not run on `line`, if it is a cannot-run
+/// marker.
+pub(super) fn cannot_run_line(line: &str) -> Option<String> {
+    line.strip_prefix(CANNOT_RUN)
+        .map(|rest| rest.trim_start_matches(':').trim().to_owned())
+}
+
+/// Whether `line` is a `check.sh` refusal (`canon check: FAIL:`).
+pub(super) fn is_refused_line(line: &str) -> bool {
+    line.starts_with(REFUSED)
+}
+
 /// Why `check.sh` says a script could not run, from its first such line:
 /// the script's name and the reason, as the line gives them.
 pub(super) fn cannot_run(lines: &[String]) -> Option<String> {
-    lines.iter().find_map(|line| {
-        line.strip_prefix(CANNOT_RUN)
-            .map(|rest| rest.trim_start_matches(':').trim().to_owned())
-    })
+    lines.iter().find_map(|line| cannot_run_line(line))
 }
 
 /// Whether `check.sh` refused the run before any script ran, as it does for
 /// a vendored file changed by hand: each such refusal prints a `FAIL` line.
 pub(super) fn refused_run(lines: &[String]) -> bool {
-    lines.iter().any(|line| line.starts_with(REFUSED))
+    lines.iter().any(|line| is_refused_line(line))
 }
 
 /// A standard id as a sort key: `STD-9` before `STD-10`.

@@ -2250,6 +2250,85 @@ fn check_applies_shared_one_mib_cap_across_stdout_and_stderr() {
     }
 }
 
+/// A script that cannot run alongside ~25,000 findings (> 1 MiB on stdout)
+/// must still refuse with `check_cannot_run` (exit 2) in `--by-rule` and
+/// `baseline`, even when stderr noise pushes the marker past the 64 KiB
+/// display reserve; plain `check` keeps early stderr within the 1 MiB display.
+#[test]
+fn check_cannot_run_survives_stdout_cut_with_many_findings() {
+    let flood_findings = concat!(
+        "#!/bin/sh\n",
+        "awk 'BEGIN { for (i = 1; i <= 25000; i++) printf \"STD-01 §R1 src/a.rs:%d: diagnostic finding line\\n\", i }'\n",
+        "exit 1\n",
+    );
+    for (name, extra_stderr_lines) in [("short-stderr", 0usize), ("past-reserve-stderr", 70)] {
+        let fx = Fixture::new();
+        let dir = adopter_for_by_rule(&fx, true);
+        replace_todo_script(&fx, &dir, flood_findings);
+        if extra_stderr_lines > 0 {
+            let relative = "STD-01-todo-comments/checks/silent.sh";
+            let body = format!(
+                "#!/bin/sh\n\
+                 awk 'BEGIN {{ s = \"eeeeeeee\"; for (i = 0; i < 7; i++) s = s s; for (i = 0; i < {extra_stderr_lines}; i++) print s }}' >&2\n\
+                 exit 1\n"
+            );
+            std::fs::write(dir.join("docs/standards").join(relative), body).unwrap();
+            refresh_checksum(&fx, &dir.join("docs/standards"), relative);
+        }
+
+        let (code, _, error) = check_by_rule(&fx, &dir);
+        assert_eq!(code, Some(2), "{name} --by-rule: {error}");
+        assert_eq!(
+            error["code"], "check_cannot_run",
+            "{name} --by-rule: {error}"
+        );
+
+        let base_out = run_in_deadline(&fx, &dir, &["baseline", "--json"]);
+        assert_eq!(
+            base_out.status.code(),
+            Some(2),
+            "{name} baseline: {}",
+            text(&base_out.stderr)
+        );
+        let base_err: serde_json::Value = text(&base_out.stderr)
+            .lines()
+            .rev()
+            .find_map(|line| serde_json::from_str(line).ok())
+            .unwrap_or_default();
+        assert_eq!(
+            base_err["code"], "check_cannot_run",
+            "{name} baseline: {base_err}"
+        );
+
+        let plain = run_in_deadline(&fx, &dir, &["check", "--json"]);
+        let payload: serde_json::Value = serde_json::from_slice(&plain.stdout).unwrap();
+        let lines = payload["lines"].as_array().unwrap();
+        let displayed_bytes: usize = lines
+            .iter()
+            .map(|line| line.as_str().unwrap().len())
+            .sum::<usize>()
+            + lines.len().saturating_sub(1);
+        assert!(
+            displayed_bytes <= (1 << 20),
+            "{name} plain: displayed bytes {displayed_bytes} exceeded 1 MiB"
+        );
+        assert!(
+            text(&plain.stderr).contains("printed past the output cap"),
+            "{name} plain stderr: {}",
+            text(&plain.stderr)
+        );
+        if extra_stderr_lines == 0 {
+            assert!(
+                lines.iter().any(|line| {
+                    line.as_str()
+                        .is_some_and(|line| line.starts_with("canon check: cannot run"))
+                }),
+                "{name} plain: early stderr diagnostic was dropped from display"
+            );
+        }
+    }
+}
+
 #[test]
 fn check_by_rule_counts_findings_per_rule_exits_0_and_writes_nothing() {
     let fx = Fixture::new();

@@ -356,7 +356,7 @@ cites.
 STD-02@14:
 
 - **§R25: met.** canon hands work to scripts: an adopter's `check.sh`
-  (`script/mod.rs:106`) and the configured inbox and scribe programs
+  (`crates/canon-core/src/script/mod.rs#Script::run`) and the configured inbox and scribe programs
   (`script/call.rs:82`). It leaves no obligation it later relies on to the
   script's say-so or to convention. Code maps how each child ended
   (`match outcome.end` in `script/mod.rs` and `script/call.rs`), and it takes a
@@ -418,7 +418,7 @@ STD-03@3:
   `amend` opens no `Store` transaction).
 - **§R11: met; §R13: met except one kit path.** The kit's `Run` makes each
   child its own process-group leader (`cw-supervise` `run/supervise.rs:57` at
-  rev 99619ff, which `Cargo.lock` pins). The call sites are `script/mod.rs:106`
+  rev 99619ff, which `Cargo.lock` pins). The call sites are `crates/canon-core/src/script/mod.rs#Script::run`
   (`sh` for `check.sh`) and `script/call.rs:82` (the inbox and scribe programs).
   Git calls use the kit's git runner (`cw-git`), which this pass did not trace.
   A timed-out or interrupted child maps to its own end state and is never
