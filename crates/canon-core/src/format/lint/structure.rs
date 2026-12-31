@@ -686,11 +686,28 @@ pub struct View {
     pub standards: BTreeMap<String, Summary>,
     /// Each retired standard by id.
     pub retired: BTreeMap<String, Gone>,
-    /// Each retired id (`STD-nn §Rn`, `STD-nn §Pn` or `CP-n`) with the live
+    /// Each reissued number with the last version its retired holder had.
+    pub until: BTreeMap<String, u32>,
+    /// Each retired id (`STD-nn §Rn`, `STD-nn §Pn`, `CP-n`, or
+    /// `STD-nn@<until> §Rn`/`§Pn` for a reissued number) with the live
     /// ids it ends in after every hop; empty when nothing took it over.
     pub forward: BTreeMap<String, Vec<String>>,
     /// Locations outside the canon reached through each retired citation.
     pub relocated: BTreeMap<String, Vec<String>>,
+}
+
+impl View {
+    /// The key under which `id` (optionally cited at `version`) and member
+    /// `key` (such as `R1` or `P1`) appear in [`Self::forward`] and
+    /// [`Self::relocated`]: `STD-nn@<until> §<key>` when `id` was reissued
+    /// and `version <= until`, otherwise `STD-nn §<key>`.
+    #[must_use]
+    pub fn forward_key(&self, id: &str, version: Option<u32>, key: &str) -> String {
+        match version.and_then(|cited| self.until.get(id).filter(|until| cited <= **until)) {
+            Some(until) => format!("{id}@{until} §{key}"),
+            None => format!("{id} §{key}"),
+        }
+    }
 }
 
 /// A retired standard in a [`View`].
@@ -866,9 +883,15 @@ pub fn view(canon: &Canon, tree: &Tree) -> View {
         }
         forward.insert(node, ends.into_iter().collect());
     }
+    let until = canon
+        .retired
+        .iter()
+        .filter_map(|entry| Some((entry.id.clone(), entry.until?)))
+        .collect();
     View {
         standards,
         retired,
+        until,
         forward,
         relocated,
     }
@@ -959,6 +982,36 @@ fn gone_name(entry: &Retired) -> String {
     }
 }
 
+/// Rewrite a versioned target `STD-nn@v §Rn` or `STD-nn@v §Pn` whose version
+/// lies at or below a reissued retired standard's `until` to that retired
+/// holder's canonical node `STD-nn@<until> §Rn`/`§Pn`.
+fn normalize_target(canon: &Canon, target: &str) -> String {
+    let Some((standard, rest)) = target.split_once(" §") else {
+        return target.to_owned();
+    };
+    let is_member =
+        rule::parse_rule_number(rest).is_some() || rule::parse_principle_number(rest).is_some();
+    if !is_member {
+        return target.to_owned();
+    }
+    let Some((id, version)) = standard.split_once('@') else {
+        return target.to_owned();
+    };
+    if !adopt::is_standard_id(id) {
+        return target.to_owned();
+    }
+    let Some(version) = frontmatter::positive(version) else {
+        return target.to_owned();
+    };
+    let Some(until) = canon
+        .retired_for(id, Some(version))
+        .and_then(|entry| entry.until)
+    else {
+        return target.to_owned();
+    };
+    format!("{id}@{until} §{rest}")
+}
+
 /// Every forwarding edge of the canon, by the id it leaves: `merged_into`
 /// (flagged `true`), `moved_to`, a retired standard's `rules` map and a
 /// retired canon principle's `Replaced by`.
@@ -986,7 +1039,7 @@ fn edges(
                     graph
                         .entry(from.clone())
                         .or_default()
-                        .push((target.clone(), false));
+                        .push((normalize_target(canon, target), false));
                 }
             }
         }
@@ -999,7 +1052,7 @@ fn edges(
                 graph
                     .entry(from.clone())
                     .or_default()
-                    .push((target.clone(), false));
+                    .push((normalize_target(canon, target), false));
             }
         }
     }

@@ -164,3 +164,50 @@ fn a_deviation_is_listed_when_its_rule_changed_after_its_version() {
         }]
     );
 }
+
+#[test]
+fn reissued_number_deviations_at_or_below_until_are_not_compared_to_new_standard() {
+    let lock =
+        b"format = 2\ntool = \"t\"\n\n[canon]\nurl = \"u\"\nname = \"n\"\ncommit = \"c\"\n\n\
+                 [forward]\n\n[renumbering]\ndate = \"2027-01-14\"\n\
+                 map = { \"STD-09\" = \"STD-08\" }\nuntil = { \"STD-08\" = 4 }\n\n\
+                 [[standard]]\nid = \"STD-08\"\nversion = 6\ntree = \"t\"\n";
+    let new = Tree::default().with("canon.lock", lock).with(
+        "STD-08-new/rules.toml",
+        b"[R1]\nstate = \"live\"\nadded = { version = 5, date = \"2027-01-14\" }\n\
+          changed = { version = 6, date = \"2027-01-20\" }\norigin = \"unrecorded\"\n\
+          check = \"review\"\n",
+    );
+    let reissued = Standard {
+        id: "STD-08".to_owned(),
+        directory: "STD-08-new".to_owned(),
+        version: 6,
+        title: "New".to_owned(),
+        tree: String::new(),
+    };
+    let deviation = |rule: &str| Deviation {
+        rule: rule.to_owned(),
+        decision: "d.md".to_owned(),
+        ..Deviation::default()
+    };
+
+    let changed = deviations(
+        &[
+            deviation("STD-08@2 §R1"),
+            deviation("STD-08@4 §R1"),
+            deviation("STD-08@5 §R1"),
+            deviation("STD-08@6 §R1"),
+        ],
+        &[reissued],
+        &new,
+    );
+
+    assert_eq!(
+        changed,
+        [Changed {
+            rule: "STD-08@5 §R1".to_owned(),
+            decision: "d.md".to_owned(),
+            version: 6
+        }]
+    );
+}

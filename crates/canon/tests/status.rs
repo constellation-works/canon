@@ -1447,3 +1447,127 @@ fn status_reports_incomplete_citation_scan_for_missing_promised_blob() {
         .unwrap();
     assert!(!still_missing.status.success());
 }
+
+#[test]
+fn status_resolves_reissued_standard_versions_by_until() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("canon");
+    support::copy_dir(Path::new(CANON_TWO), &dir);
+    let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
+    let updated = config.replace(
+        "retired = [{ id = \"STD-03\", into = \"STD-01\", rules = { R1 = [\"STD-01 §R1\"], R2 = [\"CP-1\"] } }]",
+        "retired = [{ id = \"STD-03\", into = \"STD-01\", until = 4, rules = { R1 = [\"STD-01 §R1\"], R2 = [] } }]\n\n\
+         [canon.renumbering]\ndate = \"2027-01-14\"\nmap = { \"STD-04\" = \"STD-03\" }",
+    );
+    std::fs::write(dir.join("canon.toml"), updated).unwrap();
+    let std03 = dir.join("standards/STD-03-reissued");
+    std::fs::create_dir_all(&std03).unwrap();
+    std::fs::write(
+        std03.join("STD-03.md"),
+        "---\nid: STD-03-reissued\ntitle: Reissued standard\nsummary: \"Reissued after renumbering.\"\n\
+         tags: [standard]\nversion: 5\nstatus: active\nconcern: \"Does reissued STD-03 hold?\"\n\
+         created_date: 2027-01-14\nupdated_date: 2027-01-14\nlast_validated: 2027-01-14\n\
+         binds:\n  tags: [git]\n  globs: []\n---\n\n# Reissued\n\n## Rules\n\n### Core\n\n\
+         - **R1.** First reissued rule MUST hold.\n\
+         - **R2.** Second reissued rule MUST hold.\n\n## Applies to\n\n`universal`.\n",
+    )
+    .unwrap();
+    let live_rules = "[R1]\nstate = \"live\"\ncluster = \"Core\"\n\
+        added = { version = 5, date = \"2027-01-14\" }\norigin = \"unrecorded\"\ncheck = \"review\"\n\n\
+        [R2]\nstate = \"live\"\ncluster = \"Core\"\n\
+        added = { version = 5, date = \"2027-01-14\" }\norigin = \"unrecorded\"\ncheck = \"review\"\n";
+    std::fs::write(std03.join("rules.toml"), live_rules).unwrap();
+    fx.git(&dir, &["init", "-q"]);
+    commit(&fx, &dir, "canon reissued live");
+
+    let clones = fx.elsewhere("clones");
+    let adopter = clones.join("example-app");
+    std::fs::create_dir_all(adopter.join("docs")).unwrap();
+    std::fs::write(
+        adopter.join("canon.toml"),
+        format!(
+            "[adopt]\nformat = 2\ncanon = \"{}\"\nstandards = [\"STD-01\", \"STD-03\"]\n\n\
+             [[adopt.deviation]]\nrule = \"STD-03@2 §R1\"\ndecision = \"docs/d.md#a\"\n\n\
+             [[adopt.deviation]]\nrule = \"STD-03@4 §R2\"\ndecision = \"docs/d.md#b\"\n\n\
+             [[adopt.deviation]]\nrule = \"STD-03@5 §R1\"\ndecision = \"docs/d.md#c\"\n",
+            dir.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        adopter.join("docs/guide.md"),
+        "Cites STD-03@2 §R1, STD-03@4 §R2, STD-03@5 §R1 and STD-03 §R1.\n",
+    )
+    .unwrap();
+    fx.git(&adopter, &["init", "-q"]);
+    publish(&fx, &adopter, "adopt and cite");
+
+    let deviation_findings = |read: &Value| -> Vec<(String, String)> {
+        named(read, "example-app")["findings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|problem| {
+                problem["code"]
+                    .as_str()
+                    .is_some_and(|code| code.starts_with("deviation_"))
+            })
+            .map(|problem| {
+                (
+                    problem["code"].as_str().unwrap().to_owned(),
+                    problem["message"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+
+    // When reissued STD-03 R1 and R2 are live:
+    let read = status(&fx, &dir, &clones);
+    assert_eq!(
+        forwarded(named(&read, "example-app")),
+        [
+            "docs/guide.md: STD-03@4 §R1 is retired; it ends in STD-01 §R1",
+            "docs/guide.md: STD-03@4 §R2 is retired; nothing took it over",
+        ]
+    );
+    let devs = deviation_findings(&read);
+    assert_eq!(devs.len(), 2, "{devs:?}");
+    assert_eq!(devs[0].0, "deviation_forwarded");
+    assert!(devs[0].1.contains("STD-03@2 §R1"), "{}", devs[0].1);
+    assert!(devs[0].1.contains("STD-01 §R1"), "{}", devs[0].1);
+    assert_eq!(devs[1].0, "deviation_lapsed");
+    assert!(devs[1].1.contains("STD-03@4 §R2"), "{}", devs[1].1);
+
+    // When reissued STD-03 retires R1 -> STD-01 §R4 and R2 -> STD-01 §R3:
+    let retired_rules = "[R1]\nstate = \"retired\"\ncluster = \"Core\"\n\
+        added = { version = 5, date = \"2027-01-14\" }\n\
+        retired = { version = 6, date = \"2027-01-20\" }\n\
+        moved_to = [\"STD-01 §R4\"]\norigin = \"unrecorded\"\ncheck = \"review\"\n\n\
+        [R2]\nstate = \"retired\"\ncluster = \"Core\"\n\
+        added = { version = 5, date = \"2027-01-14\" }\n\
+        retired = { version = 6, date = \"2027-01-20\" }\n\
+        moved_to = [\"STD-01 §R3\"]\norigin = \"unrecorded\"\ncheck = \"review\"\n";
+    std::fs::write(std03.join("rules.toml"), retired_rules).unwrap();
+    commit(&fx, &dir, "canon reissued retired");
+
+    let read = status(&fx, &dir, &clones);
+    assert_eq!(
+        forwarded(named(&read, "example-app")),
+        [
+            "docs/guide.md: STD-03@4 §R1 is retired; it ends in STD-01 §R1",
+            "docs/guide.md: STD-03@4 §R2 is retired; nothing took it over",
+            "docs/guide.md: STD-03 §R1 is retired; it ends in STD-01 §R4",
+            "docs/guide.md: STD-03 §R1 is retired; it ends in STD-01 §R4",
+        ]
+    );
+    let devs = deviation_findings(&read);
+    assert_eq!(devs.len(), 3, "{devs:?}");
+    assert_eq!(devs[0].0, "deviation_forwarded");
+    assert!(devs[0].1.contains("STD-03@2 §R1"), "{}", devs[0].1);
+    assert!(devs[0].1.contains("STD-01 §R1"), "{}", devs[0].1);
+    assert_eq!(devs[1].0, "deviation_lapsed");
+    assert!(devs[1].1.contains("STD-03@4 §R2"), "{}", devs[1].1);
+    assert_eq!(devs[2].0, "deviation_forwarded");
+    assert!(devs[2].1.contains("STD-03@5 §R1"), "{}", devs[2].1);
+    assert!(devs[2].1.contains("STD-01 §R4"), "{}", devs[2].1);
+}

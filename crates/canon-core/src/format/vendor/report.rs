@@ -189,6 +189,13 @@ fn differ(old: &Tree, new: &Tree, keep: impl Fn(&str) -> bool) -> Vec<Script> {
 /// `new`, changed or was retired in a version after the one it cites.
 #[must_use]
 pub fn deviations(deviations: &[Deviation], standards: &[Standard], new: &Tree) -> Vec<Changed> {
+    let until = new
+        .text(LOCK)
+        .and_then(|text| Lock::parse(&text).ok())
+        .filter(|lock| lock.format == 2)
+        .and_then(|lock| lock.renumbering)
+        .map(|renumbering| renumbering.until)
+        .unwrap_or_default();
     let mut changed = Vec::new();
     for deviation in deviations {
         let Some(citation) = parse_citation(&deviation.rule) else {
@@ -197,6 +204,12 @@ pub fn deviations(deviations: &[Deviation], standards: &[Standard], new: &Tree) 
         let Some(decided) = citation.version else {
             continue;
         };
+        if until
+            .get(&citation.id)
+            .is_some_and(|limit| decided <= *limit)
+        {
+            continue;
+        }
         let Some(standard) = standards.iter().find(|known| known.id == citation.id) else {
             continue;
         };

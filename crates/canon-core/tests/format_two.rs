@@ -1127,3 +1127,211 @@ fn a_rule_gap_records_whether_the_missing_numbers_are_rules_or_principles() {
             && problem.message.contains("R3 is")
     }));
 }
+
+/// Build a format 2 canon where `STD-03` was retired at `until = 4` (with
+/// `R1`, `R2`, `P1` mapped) and then reissued at version 5 (renumbered from
+/// `STD-04`), with optional retired rules on the reissued `STD-03`.
+fn reissued_canon(reissued_rules: &str, retired_r1: &str, retired_p1: &str) -> (String, Tree) {
+    let (mut config, mut tree) = fixture();
+    config_edit(
+        &mut config,
+        "retired = [{ id = \"STD-03\", into = \"STD-01\", rules = { R1 = [\"STD-01 §R1\"], R2 = [\"CP-1\"] } }]",
+        &format!(
+            "retired = [\
+                {{ id = \"STD-03\", into = \"STD-01\", until = 4, \
+                   rules = {{ R1 = {retired_r1}, R2 = [], P1 = {retired_p1} }}, \
+                   relocated = {{ R1 = \"docs/legacy-r1.md\", P1 = \"docs/legacy-p1.md\" }} }},\
+                {{ id = \"STD-05\", into = \"STD-03\", \
+                   rules = {{ R1 = [\"STD-03@2 §R1\"], R2 = [\"STD-03@2 §P1\"] }} }}\
+            ]\n\n[canon.renumbering]\ndate = \"2027-01-14\"\nmap = {{ \"STD-04\" = \"STD-03\" }}"
+        ),
+    );
+    put(
+        &mut tree,
+        "STD-03-reissued/STD-03.md",
+        "---\nid: STD-03-reissued\ntitle: Reissued standard\nsummary: \"Reissued after renumbering.\"\n\
+         tags: [standard]\nversion: 5\nstatus: active\nconcern: \"Does reissued STD-03 hold?\"\n\
+         created_date: 2027-01-14\nupdated_date: 2027-01-14\nlast_validated: 2027-01-14\n\
+         binds:\n  tags: [git]\n  globs: []\n---\n\n# Reissued\n\n## Principles\n\n\
+         - **P1.** Keep history clear.\n\n## Rules\n\n### Core\n\n\
+         - **R1.** First reissued rule MUST hold.\n\
+         - **R2.** Second reissued rule MUST hold.\n\n## Applies to\n\n`universal`.\n",
+    );
+    put(&mut tree, "STD-03-reissued/rules.toml", reissued_rules);
+    (config, tree)
+}
+
+#[test]
+fn reissued_retired_version_targets_normalize_for_cycles_and_view() {
+    let moved_rules = "[R1]\nstate = \"retired\"\ncluster = \"Core\"\n\
+        added = { version = 5, date = \"2027-01-14\" }\n\
+        retired = { version = 6, date = \"2027-01-20\" }\n\
+        moved_to = [\"STD-03@2 §R1\"]\norigin = \"unrecorded\"\ncheck = \"review\"\n\n\
+        [R2]\nstate = \"live\"\ncluster = \"Core\"\n\
+        added = { version = 5, date = \"2027-01-14\" }\n\
+        origin = \"unrecorded\"\ncheck = \"review\"\n\n\
+        [P1]\nstate = \"live\"\nadded = { version = 5, date = \"2027-01-14\" }\n";
+
+    // Cycle through a v < until rule target.
+    let (cycle_cfg, cycle_tree) =
+        reissued_canon(moved_rules, "[\"STD-03 §R1\"]", "[\"STD-01 §R1\"]");
+    let cycle_codes: Vec<&'static str> = lint::canon(&cycle_cfg, &cycle_tree)
+        .problems
+        .into_iter()
+        .map(|problem| problem.code)
+        .collect();
+    assert!(
+        cycle_codes.contains(&"forward_cycle"),
+        "expected forward_cycle through v < until target, got {cycle_codes:?}"
+    );
+
+    // Cycle through a v < until principle target.
+    let (p_cycle_cfg, p_cycle_tree) =
+        reissued_canon(moved_rules, "[\"STD-01 §R1\"]", "[\"STD-03@2 §P1\"]");
+    let p_cycle_codes: Vec<&'static str> = lint::canon(&p_cycle_cfg, &p_cycle_tree)
+        .problems
+        .into_iter()
+        .map(|problem| problem.code)
+        .collect();
+    assert!(
+        p_cycle_codes.contains(&"forward_cycle"),
+        "expected forward_cycle through v < until §P target, got {p_cycle_codes:?}"
+    );
+
+    // Transitive successors and relocated destinations through v < until hops.
+    let (cfg, tree) = reissued_canon(moved_rules, "[\"STD-01 §R1\"]", "[\"STD-01 §R1\"]");
+    let canon = config::read(&cfg).unwrap().canon.unwrap();
+    let view = lint::view(&canon, &tree);
+    assert_eq!(view.until.get("STD-03"), Some(&4));
+    assert_eq!(
+        view.forward.get("STD-03 §R1").map(Vec::as_slice),
+        Some(["STD-01 §R1".to_owned()].as_slice())
+    );
+    assert_eq!(
+        view.relocated.get("STD-03 §R1").map(Vec::as_slice),
+        Some(["docs/legacy-r1.md".to_owned()].as_slice())
+    );
+    assert_eq!(
+        view.forward.get("STD-05 §R1").map(Vec::as_slice),
+        Some(["STD-01 §R1".to_owned()].as_slice())
+    );
+    assert_eq!(
+        view.relocated.get("STD-05 §R1").map(Vec::as_slice),
+        Some(["docs/legacy-r1.md".to_owned()].as_slice())
+    );
+    assert_eq!(
+        view.forward.get("STD-05 §R2").map(Vec::as_slice),
+        Some(["STD-01 §R1".to_owned()].as_slice())
+    );
+    assert_eq!(
+        view.relocated.get("STD-05 §R2").map(Vec::as_slice),
+        Some(["docs/legacy-p1.md".to_owned()].as_slice())
+    );
+}
+
+#[test]
+fn adopter_checks_resolve_reissued_versions_against_until() {
+    let profile: BTreeSet<String> = ["cli".to_owned(), "rust".to_owned()].into();
+    let principles = fixture_principles();
+    let deviation_record = |rule: &str| {
+        adopt(&format!(
+            "[adopt]\nformat = 2\ncanon = \"https://example.invalid/canon\"\n\
+             standards = [\"STD-01\", \"STD-03\"]\nprofile = [\"cli\", \"rust\"]\n\n\
+             [[adopt.deviation]]\nrule = \"{rule}\"\n\
+             decision = \"docs/d.md#a\"\n"
+        ))
+    };
+    let deviation_findings = |view: &View, rule: &str| -> Vec<(&'static str, String)> {
+        adopter::against_canon(&deviation_record(rule), view, &profile)
+            .into_iter()
+            .filter(|problem| problem.code.starts_with("deviation_"))
+            .map(|problem| (problem.code, problem.message))
+            .collect()
+    };
+    let cite_notes = |view: &View, text: &str| -> Vec<String> {
+        adopter::citations("docs/guide.md", text, view, Some(&principles))
+            .into_iter()
+            .map(|problem| problem.message)
+            .collect()
+    };
+
+    // Subcase A: reissued STD-03 has live R1, R2, P1.
+    let live_rules = "[R1]\nstate = \"live\"\ncluster = \"Core\"\n\
+        added = { version = 5, date = \"2027-01-14\" }\norigin = \"unrecorded\"\ncheck = \"review\"\n\n\
+        [R2]\nstate = \"live\"\ncluster = \"Core\"\n\
+        added = { version = 5, date = \"2027-01-14\" }\norigin = \"unrecorded\"\ncheck = \"review\"\n\n\
+        [P1]\nstate = \"live\"\nadded = { version = 5, date = \"2027-01-14\" }\n";
+    let (live_cfg, live_tree) = reissued_canon(live_rules, "[\"STD-01 §R1\"]", "[\"CP-1\"]");
+    let live_view = lint::view(&config::read(&live_cfg).unwrap().canon.unwrap(), &live_tree);
+
+    let r1_old = deviation_findings(&live_view, "STD-03@2 §R1");
+    assert_eq!(r1_old.len(), 1, "{r1_old:?}");
+    assert_eq!(r1_old[0].0, "deviation_forwarded");
+    assert!(r1_old[0].1.contains("STD-01 §R1"), "{}", r1_old[0].1);
+
+    let r2_at_until = deviation_findings(&live_view, "STD-03@4 §R2");
+    assert_eq!(r2_at_until.len(), 1, "{r2_at_until:?}");
+    assert_eq!(r2_at_until[0].0, "deviation_lapsed");
+
+    assert!(deviation_findings(&live_view, "STD-03@5 §R1").is_empty());
+
+    assert_eq!(
+        cite_notes(
+            &live_view,
+            "STD-03@2 §R1, STD-03@4 §R2, STD-03@4 §P1, STD-03@5 §R1, STD-03 §R1"
+        ),
+        [
+            "docs/guide.md: STD-03@4 §R1 is retired; it ends in STD-01 §R1",
+            "docs/guide.md: STD-03@4 §R2 is retired; nothing took it over",
+            "docs/guide.md: STD-03@4 §P1 is retired; no rule replaces it; it gave way to CP-1",
+        ]
+    );
+
+    // Subcase B: reissued STD-03 retired R1 -> STD-01 §R4 and R2 -> STD-01 §R3.
+    let retired_rules = "[R1]\nstate = \"retired\"\ncluster = \"Core\"\n\
+        added = { version = 5, date = \"2027-01-14\" }\n\
+        retired = { version = 6, date = \"2027-01-20\" }\n\
+        moved_to = [\"STD-01 §R4\"]\norigin = \"unrecorded\"\ncheck = \"review\"\n\n\
+        [R2]\nstate = \"retired\"\ncluster = \"Core\"\n\
+        added = { version = 5, date = \"2027-01-14\" }\n\
+        retired = { version = 6, date = \"2027-01-20\" }\n\
+        moved_to = [\"STD-01 §R3\"]\norigin = \"unrecorded\"\ncheck = \"review\"\n\n\
+        [P1]\nstate = \"live\"\nadded = { version = 5, date = \"2027-01-14\" }\n";
+    let (ret_cfg, ret_tree) = reissued_canon(retired_rules, "[\"STD-01 §R1\"]", "[\"CP-1\"]");
+    let ret_view = lint::view(&config::read(&ret_cfg).unwrap().canon.unwrap(), &ret_tree);
+
+    let r1_old_ret = deviation_findings(&ret_view, "STD-03@2 §R1");
+    assert_eq!(r1_old_ret.len(), 1, "{r1_old_ret:?}");
+    assert_eq!(r1_old_ret[0].0, "deviation_forwarded");
+    assert!(
+        r1_old_ret[0].1.contains("STD-01 §R1"),
+        "{}",
+        r1_old_ret[0].1
+    );
+
+    let r2_old_ret = deviation_findings(&ret_view, "STD-03@4 §R2");
+    assert_eq!(r2_old_ret.len(), 1, "{r2_old_ret:?}");
+    assert_eq!(r2_old_ret[0].0, "deviation_lapsed");
+
+    let r1_new_ret = deviation_findings(&ret_view, "STD-03@5 §R1");
+    assert_eq!(r1_new_ret.len(), 1, "{r1_new_ret:?}");
+    assert_eq!(r1_new_ret[0].0, "deviation_forwarded");
+    assert!(
+        r1_new_ret[0].1.contains("STD-01 §R4"),
+        "{}",
+        r1_new_ret[0].1
+    );
+
+    assert_eq!(
+        cite_notes(
+            &ret_view,
+            "STD-03@2 §R1, STD-03@4 §P1, STD-03@5 §R1, STD-03 §R1"
+        ),
+        [
+            "docs/guide.md: STD-03@4 §R1 is retired; it ends in STD-01 §R1",
+            "docs/guide.md: STD-03@4 §P1 is retired; no rule replaces it; it gave way to CP-1",
+            "docs/guide.md: STD-03 §R1 is retired; it ends in STD-01 §R4",
+            "docs/guide.md: STD-03 §R1 is retired; it ends in STD-01 §R4",
+        ]
+    );
+}

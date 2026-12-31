@@ -518,9 +518,20 @@ fn answer(loaded: &Loaded, mut vendored: BTreeMap<String, Vendored>, ask: &Ask<'
 fn deviations(adopt: &Adopt, lock: Option<&Lock>) -> BTreeMap<String, super::Deviation> {
     let mut deviations = BTreeMap::new();
     if let Some(lock) = lock.filter(|lock| lock.format == 2) {
+        let until = lock.renumbering.as_ref().map(|item| &item.until);
         for record in &adopt.deviation {
             if let Some(citation) = adopt::parse_citation(&record.rule) {
-                let id = format!("{} §R{}", citation.id, citation.rule);
+                let id = match (
+                    citation.version,
+                    until.and_then(|map| map.get(&citation.id)),
+                ) {
+                    (Some(version), Some(limit)) if version <= *limit => {
+                        format!("{}@{limit} §R{}", citation.id, citation.rule)
+                    }
+                    (Some(_) | None, Some(_) | None) => {
+                        format!("{} §R{}", citation.id, citation.rule)
+                    }
+                };
                 let target = match lock.forward.get(&id) {
                     None => id,
                     Some(forward) => {

@@ -676,3 +676,159 @@ fn a_malformed_range_alone_warns_on_stderr_and_binds_nothing() {
     );
     assert!(stderr.contains("no adopted standard binds"), "{stderr}");
 }
+
+/// Find a rule's `deviation` field in `canon resolve --json` output.
+fn rule_deviation(out: &Value, standard: &str, rule: &str) -> Value {
+    out["standards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == standard)
+        .unwrap_or_else(|| panic!("missing {standard} in {out}"))["index"]["clusters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|cluster| cluster["rules"].as_array().unwrap())
+        .find(|entry| entry["id"] == rule)
+        .unwrap()["deviation"]
+        .clone()
+}
+
+#[test]
+fn resolve_respects_until_for_reissued_standard_deviations() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("adopter");
+    write(
+        &dir,
+        "canon.toml",
+        "[adopt]\nformat = 2\ncanon = \"https://example.invalid/canon\"\n\
+         standards = [\"STD-01\", \"STD-08\"]\n\n\
+         [[adopt.deviation]]\nrule = \"STD-08@2 §R1\"\n\
+         decision = \"docs/d.md#old-r1\"\nscope = \"old-r1\"\n\n\
+         [[adopt.deviation]]\nrule = \"STD-08@4 §R2\"\n\
+         decision = \"docs/d.md#old-r2\"\nscope = \"old-r2\"\n\n\
+         [[adopt.deviation]]\nrule = \"STD-08@5 §R2\"\n\
+         decision = \"docs/d.md#new-r2\"\nscope = \"new-r2\"\n",
+    );
+    let base = "docs/standards";
+    write(
+        &dir,
+        &format!("{base}/STD-01-alpha/STD-01.md"),
+        &standard(
+            "STD-01",
+            1,
+            "status: active\nbinds:\n  tags: [alpha]\n  globs: []\n",
+            "- **R1.** Alpha one MUST hold.\n- **R2.** Alpha two MUST hold.\n",
+        ),
+    );
+    write(
+        &dir,
+        &format!("{base}/STD-01-alpha/rules.toml"),
+        &format!(
+            "{}{}",
+            live(1, "Rules", "review"),
+            live(2, "Rules", "review")
+        ),
+    );
+    write(
+        &dir,
+        &format!("{base}/STD-08-reissued/STD-08.md"),
+        &standard(
+            "STD-08",
+            5,
+            "status: active\nbinds:\n  tags: [alpha]\n  globs: []\n",
+            "- **R1.** New one MUST hold.\n- **R2.** New two MUST hold.\n",
+        ),
+    );
+    write(
+        &dir,
+        &format!("{base}/STD-08-reissued/rules.toml"),
+        &format!(
+            "{}{}",
+            live(1, "Rules", "review"),
+            live(2, "Rules", "review")
+        ),
+    );
+    let lock_live = "format = 2\ntool = \"canon 0.0.0\"\n\n\
+        [canon]\nurl = \"https://example.invalid/canon\"\nname = \"example\"\n\
+        commit = \"0000000000000000000000000000000000000000\"\n\n\
+        [forward]\n\
+        \"STD-08@4 §R1\" = { successors = [\"STD-01 §R1\"], relocated = [] }\n\
+        \"STD-08@4 §R2\" = { successors = [], relocated = [] }\n\n\
+        [renumbering]\ndate = \"2027-01-14\"\n\
+        map = { \"STD-09\" = \"STD-08\" }\nuntil = { \"STD-08\" = 4 }\n\n\
+        [[standard]]\nid = \"STD-01\"\nversion = 1\ntree = \"t1\"\n\n\
+        [[standard]]\nid = \"STD-08\"\nversion = 5\ntree = \"t8\"\n";
+    write(&dir, &format!("{base}/canon.lock"), lock_live);
+
+    // When reissued STD-08 R1 and R2 are live:
+    let out = resolve(&fx, &dir, &["--tags", "alpha"]);
+    assert_eq!(rule_deviation(&out, "STD-01", "R1")["scope"], "old-r1");
+    assert_eq!(rule_deviation(&out, "STD-08", "R1"), Value::Null);
+    assert_eq!(rule_deviation(&out, "STD-08", "R2")["scope"], "new-r2");
+
+    // Without the STD-08@5 §R2 deviation, STD-08@4 §R2 must NOT excuse live STD-08 R2.
+    write(
+        &dir,
+        "canon.toml",
+        "[adopt]\nformat = 2\ncanon = \"https://example.invalid/canon\"\n\
+         standards = [\"STD-01\", \"STD-08\"]\n\n\
+         [[adopt.deviation]]\nrule = \"STD-08@2 §R1\"\n\
+         decision = \"docs/d.md#old-r1\"\nscope = \"old-r1\"\n\n\
+         [[adopt.deviation]]\nrule = \"STD-08@4 §R2\"\n\
+         decision = \"docs/d.md#old-r2\"\nscope = \"old-r2\"\n\n\
+         [[adopt.deviation]]\nrule = \"STD-08@5 §R1\"\n\
+         decision = \"docs/d.md#new-r1\"\nscope = \"new-r1\"\n",
+    );
+    let out_no_new_r2 = resolve(&fx, &dir, &["--tags", "alpha"]);
+    assert_eq!(rule_deviation(&out_no_new_r2, "STD-08", "R2"), Value::Null);
+    assert_eq!(
+        rule_deviation(&out_no_new_r2, "STD-08", "R1")["scope"],
+        "new-r1"
+    );
+
+    // When reissued STD-08 retired R1 -> STD-01 §R2:
+    write(
+        &dir,
+        &format!("{base}/STD-08-reissued/STD-08.md"),
+        &standard(
+            "STD-08",
+            6,
+            "status: active\nbinds:\n  tags: [alpha]\n  globs: []\n",
+            "- **R1.** *Retired in v6.* Moved.\n- **R2.** New two MUST hold.\n",
+        ),
+    );
+    write(
+        &dir,
+        &format!("{base}/STD-08-reissued/rules.toml"),
+        &format!(
+            "[R1]\nstate = \"retired\"\ncluster = \"Rules\"\nadded = \"unknown\"\n\
+             origin = \"unrecorded\"\ncheck = \"review\"\n\
+             retired = {{ version = 6, date = \"2027-01-20\" }}\n\n{}",
+            live(2, "Rules", "review")
+        ),
+    );
+    let lock_retired = "format = 2\ntool = \"canon 0.0.0\"\n\n\
+        [canon]\nurl = \"https://example.invalid/canon\"\nname = \"example\"\n\
+        commit = \"0000000000000000000000000000000000000000\"\n\n\
+        [forward]\n\
+        \"STD-08 §R1\" = { successors = [\"STD-01 §R2\"], relocated = [] }\n\
+        \"STD-08@4 §R1\" = { successors = [\"STD-01 §R1\"], relocated = [] }\n\
+        \"STD-08@4 §R2\" = { successors = [], relocated = [] }\n\n\
+        [renumbering]\ndate = \"2027-01-14\"\n\
+        map = { \"STD-09\" = \"STD-08\" }\nuntil = { \"STD-08\" = 4 }\n\n\
+        [[standard]]\nid = \"STD-01\"\nversion = 1\ntree = \"t1\"\n\n\
+        [[standard]]\nid = \"STD-08\"\nversion = 6\ntree = \"t8\"\n";
+    write(&dir, &format!("{base}/canon.lock"), lock_retired);
+
+    let out_retired = resolve(&fx, &dir, &["--tags", "alpha"]);
+    assert_eq!(
+        rule_deviation(&out_retired, "STD-01", "R1")["scope"],
+        "old-r1"
+    );
+    assert_eq!(
+        rule_deviation(&out_retired, "STD-01", "R2")["scope"],
+        "new-r1"
+    );
+    assert_eq!(rule_deviation(&out_retired, "STD-08", "R2"), Value::Null);
+}
