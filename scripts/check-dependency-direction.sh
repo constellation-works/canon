@@ -377,11 +377,11 @@ ban "$STORE" \
 ban "$CORE" \
     'std::net|tempfile::|rustix::|cw_fs\b|cw_sqlite\b|rusqlite\b' \
     "the core reaches files only through canon-store"
-# Only the worktree adapter needs platform flags and file identity.
+# Only the worktree adapter needs Unix directory open flags.
 for module in "$CORE"/*; do
   [[ "$module" == "$CORE/worktree" ]] && continue
-  ban "$module" '(libc|windows_sys|winapi_util)::' \
-      "platform file identity belongs in canon-core/src/worktree/"
+  ban "$module" 'libc::' \
+      "Unix directory open flags belong in canon-core/src/worktree/"
 done
 # The record-access seam: the core reaches a record only through
 # snapshot.<record>() and tx.<record>(). The store's `repository` module is

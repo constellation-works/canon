@@ -55,8 +55,8 @@ A change that knowingly leaves a limit lists it here in the same change.
   publication at the canon URL unless you supply `--mirrors`. Canon
   checks that its data directory is owner-only on every read and write.
   Keep it in a location other users cannot write to.
-- **Concurrent edits during init.** Rollback checks file identity and
-  contents before cleanup. Checking a name and removing or renaming it are
+- **Concurrent edits during init.** Rollback checks file identity (on Unix)
+  and contents before cleanup. Checking a name and removing or renaming it are
   separate filesystem operations. Keep other writers out of the working
   tree while `init` runs, and inspect any remaining entries before retrying.
 - **Check runs the checkout's script.** `canon check` (and the MCP `check`

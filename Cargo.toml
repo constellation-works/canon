@@ -59,10 +59,8 @@ toml = { version = "1", default-features = false, features = ["std", "parse", "s
 time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
 tracing = "0.1"
 unicode-ident = "1"
-# Platform constants and safe file identity queries for worktree rollback.
+# Unix directory open flags for worktree rollback.
 libc = "0.2"
-winapi-util = "0.1.11"
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [profile.release]
 strip = true

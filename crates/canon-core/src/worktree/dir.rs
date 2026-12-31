@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use super::error::classify;
 use super::probe::dir_removal_failure;
+#[cfg(unix)]
+use super::same_file;
 use super::write::sync_dir;
 use super::{Error, Worktree, join};
 
@@ -12,32 +14,27 @@ use super::{Error, Worktree, join};
 #[cfg(unix)]
 pub(crate) type LinkChain = (u32, (u32, u32), Vec<(u32, u32)>);
 
-/// A created directory's name and, where supported, its identity handle.
+/// A created directory's name and, on Unix, an open handle that prevents inode reuse.
 pub(crate) struct CreatedDir {
     /// The root-relative name, empty for the root itself.
     pub(crate) path: String,
-    #[cfg(any(unix, windows))]
+    #[cfg(unix)]
     handle: std::fs::File,
 }
 
 impl CreatedDir {
-    #[cfg(any(unix, windows))]
+    #[cfg(unix)]
     fn open(path: String, full: &Path) -> Result<Self, Error> {
-        #[cfg(unix)]
-        let opened = {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-                .open(full)
-        };
-        #[cfg(windows)]
-        let opened = super::open_entry(full);
-        let handle = opened.map_err(|source| classify(&path, source))?;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let handle = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(full)
+            .map_err(|source| classify(&path, source))?;
         Ok(Self { path, handle })
     }
 
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(unix))]
     fn open(path: String, full: &Path) -> Result<Self, Error> {
         if std::fs::symlink_metadata(full)
             .map_err(|source| classify(&path, source))?
@@ -234,14 +231,7 @@ impl Worktree {
 
     /// Track the created directory's new name even if syncing the rename fails.
     pub(crate) fn rename_created_dir(&self, dir: &mut CreatedDir, to: &str) -> Result<(), Error> {
-        #[cfg(any(unix, windows))]
-        let verified = self.owns_dir(dir);
-        // Without an identity API a directory can still be published, but
-        // rollback must leave entries whose ownership it cannot establish.
-        #[cfg(not(any(unix, windows)))]
-        let verified =
-            std::fs::symlink_metadata(self.contained(&dir.path)?).is_ok_and(|meta| meta.is_dir());
-        if !verified {
+        if !self.owns_dir(dir) {
             return Err(Error::Changed {
                 path: dir.path.clone(),
             });
@@ -320,12 +310,6 @@ impl Worktree {
         }
     }
 
-    #[cfg(not(any(unix, windows)))]
-    fn created_dir_path(&self, _dir: &CreatedDir) -> Option<PathBuf> {
-        None
-    }
-
-    #[cfg(any(unix, windows))]
     fn created_dir_path(&self, dir: &CreatedDir) -> Option<PathBuf> {
         let full = if dir.path.is_empty() {
             self.normalized_root()
@@ -333,7 +317,17 @@ impl Worktree {
             self.contained(&dir.path).ok()?
         };
         let named = std::fs::symlink_metadata(&full).ok()?;
-        (named.is_dir() && super::matches_handle(&full, &named, &dir.handle).ok()?).then_some(full)
+        if !named.is_dir() {
+            return None;
+        }
+        #[cfg(unix)]
+        {
+            let held = dir.handle.metadata().ok()?;
+            if !same_file(&named, &held) {
+                return None;
+            }
+        }
+        Some(full)
     }
 
     fn rename_dir_with(&self, from: &str, to: &str, renamed: impl FnOnce()) -> Result<(), Error> {

@@ -4,7 +4,9 @@
 
 #[cfg(test)]
 use std::cell::Cell;
-use std::io::{Read as _, Seek as _, Write as _};
+#[cfg(unix)]
+use std::io::Seek as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -12,7 +14,7 @@ use super::error::classify;
 #[cfg(test)]
 use super::probe::AFTER_COMPARE;
 use super::probe::{before_compare, before_rollback, take_post_link_error, undo_cleanup_failure};
-use super::{Error, Mode, Worktree, matches_handle, same_file};
+use super::{Error, Mode, Worktree, same_file};
 use crate::format::vendor::digest;
 
 /// Distinguishes the temporary files of concurrent writes in one process.
@@ -303,10 +305,13 @@ impl Worktree {
             }
         };
         let created = CreatedFile {
+            #[cfg(unix)]
             file,
             metadata,
             expected: bytes,
         };
+        #[cfg(not(unix))]
+        drop(file);
         // A hard link, unlike a rename, refuses a target that exists. The
         // link and the temp share the held inode until a name is replaced.
         let linked = std::fs::hard_link(&temp, &full);
@@ -432,16 +437,18 @@ impl Worktree {
     }
 }
 
-/// Keep the published inode allocated even if a peer unlinks its name.
+/// Proof of a file created by this invocation. On Unix, holding the open file
+/// keeps its inode allocated even if a peer unlinks its name.
 pub(crate) struct CreatedFile<'bytes> {
+    #[cfg(unix)]
     file: std::fs::File,
     metadata: std::fs::Metadata,
     expected: &'bytes [u8],
 }
 
 impl CreatedFile<'_> {
-    /// Check the name without following a replacement link, then read the
-    /// held file up to one byte more than the bytes originally written.
+    /// Check the name without following a replacement link, then read up to
+    /// one byte more than the bytes originally written.
     fn still_matches(&self, path: &Path) -> std::io::Result<bool> {
         let named = match std::fs::symlink_metadata(path) {
             Ok(named) => named,
@@ -449,17 +456,35 @@ impl CreatedFile<'_> {
             Err(source) => return Err(source),
         };
         if !named.is_file()
-            || !matches_handle(path, &named, &self.file)?
             || named.permissions() != self.metadata.permissions()
             || named.len() != self.metadata.len()
         {
             return Ok(false);
         }
-        let mut held = &self.file;
-        held.rewind()?;
-        let mut bytes = Vec::new();
-        held.take(self.metadata.len().saturating_add(1))
-            .read_to_end(&mut bytes)?;
+        #[cfg(unix)]
+        let bytes = {
+            if !same_file(&named, &self.metadata) {
+                return Ok(false);
+            }
+            let mut held = &self.file;
+            held.rewind()?;
+            let mut bytes = Vec::new();
+            held.take(self.metadata.len().saturating_add(1))
+                .read_to_end(&mut bytes)?;
+            bytes
+        };
+        #[cfg(not(unix))]
+        let bytes = {
+            let file = match std::fs::File::open(path) {
+                Ok(file) => file,
+                Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(source) => return Err(source),
+            };
+            let mut bytes = Vec::new();
+            file.take(self.metadata.len().saturating_add(1))
+                .read_to_end(&mut bytes)?;
+            bytes
+        };
         Ok(bytes == self.expected)
     }
 }
@@ -602,22 +627,27 @@ fn staged_label(path: &str, temp: &Path) -> String {
     }
 }
 
-/// A peer may have edited the published file in place. Drop our extra
-/// staging link only while the public name still holds those same bytes.
+/// A peer may have edited the published file in place. On Unix, drop our extra
+/// staging link only while the public name still holds the same inode.
 fn remove_temp_link(full: &Path, temp: &Path, created: &CreatedFile<'_>) -> std::io::Result<()> {
-    let named = match std::fs::symlink_metadata(temp) {
-        Ok(named) => named,
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(source) => return Err(source),
-    };
-    if named.is_file()
-        && matches_handle(temp, &named, &created.file)?
-        && let Ok(target) = std::fs::symlink_metadata(full)
-        && target.is_file()
-        && matches_handle(full, &target, &created.file)?
+    #[cfg(unix)]
     {
-        return std::fs::remove_file(temp);
+        let named = match std::fs::symlink_metadata(temp) {
+            Ok(named) => named,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(source) => return Err(source),
+        };
+        if named.is_file()
+            && same_file(&named, &created.metadata)
+            && let Ok(target) = std::fs::symlink_metadata(full)
+            && target.is_file()
+            && same_file(&target, &created.metadata)
+        {
+            return std::fs::remove_file(temp);
+        }
     }
+    #[cfg(not(unix))]
+    let _ = full;
     remove_if_owned(temp, created)
 }
 

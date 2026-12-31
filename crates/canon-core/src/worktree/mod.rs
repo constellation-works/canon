@@ -266,47 +266,6 @@ pub enum Mode {
     Executable,
 }
 
-/// Open files and directories for identity checks without following a reparse point.
-#[cfg(windows)]
-fn open_entry(path: &Path) -> std::io::Result<std::fs::File> {
-    use std::os::windows::fs::OpenOptionsExt as _;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    };
-    std::fs::OpenOptions::new()
-        .access_mode(0)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)
-}
-
-/// Compare the named entry with a handle kept open since creation.
-fn matches_handle(
-    path: &Path,
-    named: &std::fs::Metadata,
-    held: &std::fs::File,
-) -> std::io::Result<bool> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt as _;
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        if named.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Ok(false);
-        }
-        let entry = open_entry(path)?;
-        let current = winapi_util::file::information(&entry)?;
-        let original = winapi_util::file::information(held)?;
-        Ok(
-            current.volume_serial_number() == original.volume_serial_number()
-                && current.file_index() == original.file_index(),
-        )
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = path;
-        Ok(same_file(named, &held.metadata()?))
-    }
-}
-
 /// Whether two metadata records identify the same filesystem entry.
 fn same_file(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
     #[cfg(unix)]
