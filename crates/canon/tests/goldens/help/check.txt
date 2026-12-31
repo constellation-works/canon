@@ -38,7 +38,7 @@ managed block first, then each adopted standard's portable checks. Exit
 read) exits 1 with no payload, or 2 when it is a usage error: a --to with
 no --canon whose canon URL names no mirror. With a mirror or
 --canon it also says how far each pin is from the canon: current, behind,
-editorial, ahead, missing or unreadable. A mirror that cannot be read is
+inapplicable, editorial, ahead, missing or unreadable. A mirror that cannot be read is
 a notice, not a failure. It never fetches. It also reads the [adopt]
 declaration and, for format 2, the files beside it (profile, decision
 anchors, canon.baseline), reporting each lint problem as a warning

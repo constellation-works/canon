@@ -86,7 +86,8 @@ pub(crate) struct CheckStandard {
     pub(crate) pinned: u32,
     /// The version at the canon commit; `null` when it has none.
     pub(crate) current: Option<u32>,
-    /// `current`, `behind`, `editorial`, `ahead` or `missing`.
+    /// `current`, `behind`, `inapplicable`, `editorial`, `ahead`, `missing` or
+    /// `unreadable`.
     pub(crate) distance: String,
 }
 

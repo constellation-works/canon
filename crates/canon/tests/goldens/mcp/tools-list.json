@@ -498,6 +498,7 @@
           ]
         },
         "topic": {
+          "default": null,
           "description": "List rules in adopted parts tagged with this keyword [default: none]",
           "type": [
             "string",

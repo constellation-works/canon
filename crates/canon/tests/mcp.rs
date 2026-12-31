@@ -517,3 +517,129 @@ kind = \"waiver\"
         json!("deviation_decision_missing")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn amend_keeps_typed_warnings_separate_from_audit_warnings() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("canon-budget");
+    let standards = dir.join("docs/standards");
+    std::fs::create_dir_all(&standards).unwrap();
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    support::copy_dir(&manifest.join("tests/fixture/amend/standards"), &standards);
+    support::copy_dir(
+        &manifest.join("../canon-core/tests/fixture/canon/standards/_template"),
+        &standards.join("_template"),
+    );
+    let std_dir = std::fs::read_dir(&standards)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("STD-08-")
+        })
+        .unwrap();
+    let main = std::fs::read_to_string(std_dir.join("STD-08.md")).unwrap();
+    let head_version: u32 = main
+        .lines()
+        .find_map(|line| line.strip_prefix("version:"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let mut inside_rules = false;
+    let mut cluster = None;
+    let mut live = 0usize;
+    for line in main.lines() {
+        if let Some(heading) = line.strip_prefix("## ") {
+            inside_rules = heading.trim() == "Rules";
+        } else if let Some(heading) = line.strip_prefix("### ").filter(|_| inside_rules) {
+            if cluster.is_none() {
+                cluster = Some(heading.trim().to_owned());
+            }
+        } else if inside_rules && line.starts_with("- **R") {
+            live += 1;
+        }
+    }
+    let config = std::fs::read_to_string(manifest.join("tests/fixture/amend/canon.toml")).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!("{config}\n[canon.budget]\n\"STD-08\" = {{ rules = {live} }}\n"),
+    )
+    .unwrap();
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-qm", "canon with budget"]);
+
+    let orig_path = fx
+        .command("true")
+        .get_envs()
+        .find_map(|(name, value)| (name == "PATH").then(|| value.unwrap().to_os_string()))
+        .unwrap();
+    let real_git = std::env::split_paths(&orig_path)
+        .map(|entry| entry.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("git on fixture PATH");
+    let bin = fx.elsewhere("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let audit = fx.root().join("audit.jsonl");
+    let audit_bak = fx.root().join("audit.jsonl.bak");
+    let wrapper = format!(
+        "#!/bin/sh\nif [ -f '{}' ]; then\n  mv '{}' '{}' && mkdir '{}'\nfi\nexec '{}' \"$@\"\n",
+        audit.display(),
+        audit.display(),
+        audit_bak.display(),
+        audit.display(),
+        real_git.display(),
+    );
+    support::write_executable(&bin.join("git"), wrapper);
+    let mut wrapped_path = std::ffi::OsString::from(&bin);
+    wrapped_path.push(":");
+    wrapped_path.push(&orig_path);
+
+    let mut change = json!({
+        "op": "add",
+        "standard": "STD-08",
+        "expect_version": head_version,
+        "text": "One past the budget MUST still be written.",
+        "why": "Seen twice in review.",
+        "check": "review-only",
+        "kind": "review",
+        "origin": "incident",
+        "changelog": "adds a rule past budget.",
+    });
+    if let Some(cluster) = cluster {
+        change["cluster"] = json!(cluster);
+    }
+
+    let mut session = Session::like_the_binary(&fx, Some(&wrapped_path));
+    let reply = session.call(
+        "amend",
+        &json!({"dir": dir.to_str().unwrap(), "change": change}),
+    );
+    session.close();
+
+    let payload = structured(&reply);
+    assert_eq!(
+        payload["warnings"],
+        json!([{"code": "over_budget", "live": live + 1, "line": live}]),
+        "{payload}"
+    );
+    let audit_warnings = payload["audit_warnings"]
+        .as_array()
+        .expect("audit_warnings array");
+    assert_eq!(audit_warnings.len(), 1, "{payload}");
+    let text = audit_warnings[0].as_str().expect("audit warning string");
+    assert!(text.contains("audit outcome"), "{text}");
+    assert!(
+        audit.is_dir(),
+        "wrapper swapped audit.jsonl with a directory"
+    );
+    let started = std::fs::read_to_string(&audit_bak).unwrap();
+    assert!(
+        started.contains("\"phase\":\"started\"") && started.contains("\"command\":\"amend\""),
+        "{started}"
+    );
+}

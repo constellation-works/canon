@@ -7,7 +7,7 @@
 //! A tool is a second mapping onto the same command, not a second command:
 //! its input is the command's own clap `Args` struct (which also derives
 //! `Deserialize` and `JsonSchema`; a text argument is read through its
-//! type's `FromStr`, as the example's `command/common/input.rs` shows), its description is the
+//! type's `FromStr`), its description is the
 //! command's summary, and its function wraps the input in the CLI's
 //! [`Command`] and calls the same handler, [`command::run`], which runs the
 //! app through `app::<app>::exec` and the kit's `cw_app::exec`. So the tool
@@ -17,9 +17,11 @@
 //!
 //! The server runs against the runtime `run` started from the environment
 //! `main` captured; this module reads no environment and never writes to
-//! standard output, which carries the protocol. Warnings are logged and also
-//! carried in the tool result's `warnings` field so callers see them whatever
-//! the log level.
+//! standard output, which carries the protocol. Command and payload warnings
+//! (`command.warnings()` and `output.warnings`) are logged only, preserving
+//! `--json` payload parity. Only an audit-outcome write warning is attached to
+//! the tool result, under `audit_warnings`, so callers see it whatever the log
+//! level without colliding with a payload's own `warnings` field.
 //!
 //! To add a tool for a new command: give its `Args` the same derives as
 //! `LintArgs`, and add one line to [`tools`].
@@ -123,8 +125,8 @@ fn summary(path: &[&str]) -> String {
 
 /// Run `command` through the same handler the command line uses, settle its
 /// audit record, and return what `--json` prints, carrying any audit-write
-/// warning in `warnings` so the log level cannot hide them
-/// (STD-02 R31, R32).
+/// warning in `audit_warnings` so the log level cannot hide it and a payload's
+/// own `warnings` field stays untouched (STD-02 R31, R32).
 fn call(runtime: &Runtime, origin: &Origin, command: Command) -> Result<Value, Error> {
     for warning in command.warnings() {
         tracing::warn!(warning = ?warning, "command warning");
@@ -142,28 +144,29 @@ fn call(runtime: &Runtime, origin: &Origin, command: Command) -> Result<Value, E
         tracing::warn!(warning = ?warning, "store warning");
     }
 
-    let mut extra_warnings = Vec::new();
-
-    if let Some(warning) = audit_warning {
-        extra_warnings.push(Value::String(warning));
-    }
-
     let mut value = json(&output.payload)?;
-    attach_warnings(&mut value, extra_warnings);
+    attach_warnings(&mut value, audit_warning);
     Ok(value)
 }
 
-/// Append `extra` to `value["warnings"]` when non-empty, adding the field if
-/// the payload does not already carry one.
-fn attach_warnings(value: &mut Value, extra: Vec<Value>) {
-    if extra.is_empty() {
+/// Attach `audit_warning` under `value["audit_warnings"]` when present,
+/// leaving any payload `warnings` field (such as `amend`'s typed warning
+/// objects) untouched.
+fn attach_warnings(value: &mut Value, audit_warning: Option<String>) {
+    let Some(warning) = audit_warning else {
         return;
-    }
+    };
     if let Some(object) = value.as_object_mut() {
-        match object.get_mut("warnings").and_then(Value::as_array_mut) {
-            Some(existing) => existing.extend(extra),
+        match object
+            .get_mut("audit_warnings")
+            .and_then(Value::as_array_mut)
+        {
+            Some(existing) => existing.push(Value::String(warning)),
             None => {
-                object.insert(String::from("warnings"), Value::Array(extra));
+                object.insert(
+                    String::from("audit_warnings"),
+                    Value::Array(vec![Value::String(warning)]),
+                );
             }
         }
     }

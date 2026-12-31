@@ -51,6 +51,7 @@ pub(crate) struct ResolveArgs {
     pub(crate) standard: Option<String>,
     /// List rules in adopted parts tagged with this keyword [default: none]
     #[arg(long, value_name = "KEY")]
+    #[serde(default)]
     pub(crate) topic: Option<String>,
     /// Read citations as written on this date, YYYY-MM-DD [default: today]
     #[arg(long, value_name = "DATE")]
