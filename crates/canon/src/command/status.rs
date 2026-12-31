@@ -53,6 +53,10 @@ pub(crate) struct StatusArgs {
     #[arg(long, value_name = "DIR")]
     #[serde(default)]
     pub(crate) clones: Option<PathBuf>,
+    /// Only this declared adopter; repeatable [default: all declared]
+    #[arg(long = "adopter", value_name = "NAME")]
+    #[serde(default)]
+    pub(crate) adopters: Vec<String>,
     /// A task id confirmed closed, for debt checks; repeatable [default: none]
     #[arg(long = "closed-task", value_name = "ID")]
     #[serde(default)]
@@ -75,6 +79,7 @@ pub(super) fn run<R>(
         dir: args.dir,
         rev: args.rev,
         clones: args.clones,
+        adopters: args.adopters.into_iter().collect(),
         closed_tasks: args.closed_tasks.into_iter().collect(),
     };
     let (outcome, audit) = status::exec(runtime, origin, command).into_parts();

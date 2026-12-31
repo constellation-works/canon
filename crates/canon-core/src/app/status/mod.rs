@@ -11,6 +11,7 @@ mod rule;
 
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crate::app::inbox::Unresolved;
@@ -35,8 +36,10 @@ pub enum Command {
         /// The directory holding the adopters' clones, one per name; `None`
         /// reads no adopter.
         clones: Option<PathBuf>,
+        /// Declared adopter names to read; empty reads every declared adopter.
+        adopters: BTreeSet<String>,
         /// Closed task ids supplied by the caller for debt reviews.
-        closed_tasks: std::collections::BTreeSet<String>,
+        closed_tasks: BTreeSet<String>,
     },
 }
 
@@ -311,8 +314,16 @@ impl App for StatusApp {
                 dir,
                 rev,
                 clones,
+                adopters,
                 closed_tasks,
-            } => read::read(ctx, dir, rev.as_deref(), clones.as_deref(), closed_tasks),
+            } => read::read(
+                ctx,
+                dir,
+                rev.as_deref(),
+                clones.as_deref(),
+                &adopters,
+                closed_tasks,
+            ),
         }
     }
 

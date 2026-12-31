@@ -69,6 +69,14 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "adopters": {
+          "default": [],
+          "description": "Only this declared adopter; repeatable [default: all declared]",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "clones": {
           "default": null,
           "description": "Adopters' clones, each at <DIR>/<name> [default: none; no adopter read]",

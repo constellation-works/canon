@@ -418,6 +418,67 @@ class Adapter(support.Sandbox):
         other = self.mkdir("other")
         self.assertEqual(self.refused(other, "drift")["code"], "workspace_not_an_adopter")
 
+    def test_drift_filters_status_to_the_calling_adopter_only(self):
+        # Declare a sibling adopter with an unsupported format so a full scan
+        # would read and warn on it; also declare a symlinked adopter.
+        with open(os.path.join(self.canon_dir, "canon.toml"), "a", encoding="utf-8") as handle:
+            handle.write('\n[[canon.adopter]]\nname = "sibling"\n'
+                         'url = "https://example.invalid/sibling"\nbranch = "agent-main"\n'
+                         '\n[[canon.adopter]]\nname = "linked"\n'
+                         'url = "https://example.invalid/linked"\nbranch = "agent-main"\n')
+        git(self.canon_dir, "add", "canon.toml")
+        git(self.canon_dir, "commit", "-qm", "add sibling and linked adopters")
+        sibling = self.mkdir("clones", "sibling")
+        git(sibling, "init", "-q")
+        self.write(sibling, "canon.toml", '[adopt]\nformat = 3\ncanon = "u"\nstandards = []\n')
+        git(sibling, "add", "-A")
+        git(sibling, "commit", "-qm", "unsupported sibling")
+        git(sibling, "update-ref", "refs/remotes/origin/agent-main", "HEAD")
+
+        linked_target = self.mkdir("elsewhere-repo")
+        git(linked_target, "init", "-q")
+        self.write(linked_target, "canon.toml", ADOPT)
+        self.write(linked_target, "AGENTS.md", "# Agents\n")
+        self.canon("sync", "--dir=" + linked_target, "--canon=" + self.canon_dir,
+                   "--to=" + self.v1)
+        git(linked_target, "add", "-A")
+        git(linked_target, "commit", "-qm", "adopt linked")
+        git(linked_target, "update-ref", "refs/remotes/origin/agent-main", "HEAD")
+        os.symlink(linked_target, os.path.join(self.clones, "linked"))
+
+        # Record the exact argv of each `canon status` invocation.
+        log = os.path.join(self.tmp, "status-calls.jsonl")
+        wrapper = os.path.join(self.bin_dir, "canon")
+        os.remove(wrapper)
+        self.write(self.bin_dir, "canon", """#!/bin/sh
+python3 -I -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$@" >> '%s'
+exec '%s' "$@"
+""" % (log, CANON))
+        os.chmod(wrapper, 0o755)
+
+        out = self.ok(self.app, "drift")
+        self.assertEqual((out["adopter"], out["action"]), ("app", "none"))
+        linked_out = self.ok(linked_target, "drift")
+        self.assertEqual((linked_out["adopter"], linked_out["action"]), ("linked", "none"))
+        undeclared = self.mkdir("clones", "undeclared")
+        self.assertEqual(self.refused(undeclared, "drift")["code"], "workspace_not_an_adopter")
+        outside = self.mkdir("outside")
+        self.assertEqual(self.refused(outside, "drift")["code"], "workspace_not_an_adopter")
+
+        with open(log, encoding="utf-8") as handle:
+            calls = [json.loads(line) for line in handle if line.strip()]
+        status_calls = [argv for argv in calls if "status" in argv]
+        self.assertEqual(len(status_calls), 4, status_calls)
+        self.assertIn("--adopter=app", status_calls[0])
+        self.assertIn("--clones=" + self.clones, status_calls[0])
+        self.assertNotIn("--adopter=sibling", status_calls[0])
+        self.assertIn("--adopter=linked", status_calls[1])
+        self.assertIn("--clones=" + self.clones, status_calls[1])
+        self.assertIn("--adopter=undeclared", status_calls[2])
+        self.assertIn("--clones=" + self.clones, status_calls[2])
+        self.assertFalse(any(arg.startswith("--clones") for arg in status_calls[3]),
+                         status_calls[3])
+
     # gap, misses
 
     def test_a_gap_is_kept_as_a_friction_canon_reads_back(self):

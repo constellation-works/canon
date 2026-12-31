@@ -277,7 +277,9 @@ it imports or files anything.
   operator admitting other standards work runs the preflight first.
 - `canon.misses` and `canon.gap` read the workspace's vendored copy in its working tree, not
   `origin/<branch>`. `canon.drift` and `canon.status` read each adopter's clone at its remote
-  branch through `canon status --clones`.
+  branch through `canon status --clones`; `canon.drift` passes `--adopter` for the calling
+  workspace's clone name(s) under `clones` (and omits `--clones` when none match) so it reads only
+  its own clone.
 - The inbox's compare-and-write is atomic on one host only. Two hosts drafting the same item at
   once can both write, and the later write wins. The same holds for a keyed `add`: two hosts
   filing one key at once can both file, and the lookup reads the same search results as `list`

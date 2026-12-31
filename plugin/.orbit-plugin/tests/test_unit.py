@@ -204,6 +204,24 @@ class Drift(unittest.TestCase):
         self.assertEqual(drift.target_of({"tags": ["x-canon-target:std-01@3",
                                                    "canon-target:std-01@3x"]}), {})
 
+    def test_candidate_adopters_matches_workspace_entries_and_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clones = os.path.realpath(os.path.join(tmp, "clones"))
+            app = os.path.join(clones, "app")
+            elsewhere = os.path.realpath(os.path.join(tmp, "different-name"))
+            outside = os.path.realpath(os.path.join(tmp, "outside"))
+            for path in (app, elsewhere, outside):
+                os.makedirs(path)
+            os.symlink(elsewhere, os.path.join(clones, "linked-app"))
+            os.symlink(app, os.path.join(clones, "alias-app"))
+            os.symlink(os.path.join(tmp, "missing"), os.path.join(clones, "broken"))
+            self.assertEqual(drift._candidate_adopters(clones, app), ["alias-app", "app"])
+            self.assertEqual(drift._candidate_adopters(clones, elsewhere), ["linked-app"])
+            self.assertEqual(drift._candidate_adopters(clones, outside), [])
+            with mock.patch("os.listdir", side_effect=PermissionError("denied")):
+                self.assertEqual(drift._candidate_adopters(clones, app), ["app"])
+                self.assertEqual(drift._candidate_adopters(clones, outside), [])
+
 
 class FakeOrbit:
     """Answers drift's callbacks from a list of open tasks and records each call."""
