@@ -1335,3 +1335,195 @@ fn adopter_checks_resolve_reissued_versions_against_until() {
         ]
     );
 }
+
+#[test]
+fn forwarding_cycles_handle_diamond_dag_deep_chain_and_merge_exclusion() {
+    // Acyclic diamond DAG of depth 32 (2^32 paths if unmemoized).
+    let (mut dag_cfg, dag_tree) = fixture();
+    let mut dag_entries = Vec::new();
+    for layer in 0..32u32 {
+        let first = layer * 2 + 1;
+        let second = first + 1;
+        let next_first = first + 2;
+        let next_second = first + 3;
+        dag_entries.push(format!(
+            "R{first} = [\"STD-03 §R{next_first}\", \"STD-03 §R{next_second}\"]"
+        ));
+        dag_entries.push(format!(
+            "R{second} = [\"STD-03 §R{next_first}\", \"STD-03 §R{next_second}\"]"
+        ));
+    }
+    dag_entries.push("R65 = [\"STD-01 §R1\"]".to_owned());
+    dag_entries.push("R66 = [\"CP-1\"]".to_owned());
+    config_edit(
+        &mut dag_cfg,
+        "rules = { R1 = [\"STD-01 §R1\"], R2 = [\"CP-1\"] }",
+        &format!("rules = {{ {} }}", dag_entries.join(", ")),
+    );
+    let dag_cycles: Vec<_> = lint::canon(&dag_cfg, &dag_tree)
+        .problems
+        .into_iter()
+        .filter(|problem| problem.code == "forward_cycle")
+        .collect();
+    assert!(dag_cycles.is_empty(), "unexpected cycles: {dag_cycles:?}");
+
+    // Deep acyclic forwarding chain (10_000 nodes; overflows unbounded recursion).
+    let (mut chain_cfg, chain_tree) = fixture();
+    let chain_len = 10_000usize;
+    let mut chain_entries = Vec::with_capacity(chain_len);
+    for number in 1..chain_len {
+        chain_entries.push(format!("R{number} = [\"STD-03 §R{}\"]", number + 1));
+    }
+    chain_entries.push(format!("R{chain_len} = [\"STD-01 §R1\"]"));
+    config_edit(
+        &mut chain_cfg,
+        "rules = { R1 = [\"STD-01 §R1\"], R2 = [\"CP-1\"] }",
+        &format!("rules = {{ {} }}", chain_entries.join(", ")),
+    );
+    let chain_cycles: Vec<_> = lint::canon(&chain_cfg, &chain_tree)
+        .problems
+        .into_iter()
+        .filter(|problem| problem.code == "forward_cycle")
+        .collect();
+    assert!(
+        chain_cycles.is_empty(),
+        "unexpected cycles: {chain_cycles:?}"
+    );
+
+    // Pure merge-only cycle and a non-merge edge entering it are excluded.
+    let (mut merge_cfg, mut merge_tree) = fixture();
+    config_edit(
+        &mut merge_cfg,
+        "R1 = [\"STD-01 §R1\"]",
+        "R1 = [\"STD-01 §R2\"]",
+    );
+    edit(
+        &mut merge_tree,
+        &facts(STD01),
+        "[R4]\nstate = \"live\"",
+        "[R4]\nstate = \"retired\"\nretired = { version = 3, date = \"2026-03-02\" }\nmerged_into = \"R2\"",
+    );
+    let merge_cycles: Vec<_> = lint::canon(&merge_cfg, &merge_tree)
+        .problems
+        .into_iter()
+        .filter(|problem| problem.code == "forward_cycle")
+        .collect();
+    assert!(
+        merge_cycles.is_empty(),
+        "merge-only cycle should be excluded: {merge_cycles:?}"
+    );
+
+    // Mixed merge + non-merge cycle IS reported as forward_cycle.
+    let (mixed_cfg, mut mixed_tree) = fixture();
+    edit(
+        &mut mixed_tree,
+        &facts(STD01),
+        "[R4]\nstate = \"live\"",
+        "[R4]\nstate = \"retired\"\nretired = { version = 3, date = \"2026-03-02\" }\nmoved_to = [\"STD-01 §R2\"]",
+    );
+    let mixed_cycles: Vec<_> = lint::canon(&mixed_cfg, &mixed_tree)
+        .problems
+        .into_iter()
+        .filter(|problem| problem.code == "forward_cycle")
+        .collect();
+    assert_eq!(mixed_cycles.len(), 1, "{mixed_cycles:?}");
+
+    // Self-loop on a non-merge edge IS reported as forward_cycle.
+    let (mut self_cfg, self_tree) = fixture();
+    config_edit(
+        &mut self_cfg,
+        "R1 = [\"STD-01 §R1\"]",
+        "R1 = [\"STD-03 §R1\"]",
+    );
+    let self_cycles: Vec<_> = lint::canon(&self_cfg, &self_tree)
+        .problems
+        .into_iter()
+        .filter(|problem| problem.code == "forward_cycle")
+        .collect();
+    assert_eq!(self_cycles.len(), 1, "{self_cycles:?}");
+}
+
+#[test]
+fn non_regular_entries_under_principles_are_rejected() {
+    let (config, base) = fixture();
+
+    // Non-regular principles/why.md is rejected instead of passing lint.
+    let mut why = base.clone();
+    why.files.insert(
+        "principles/why.md".to_owned(),
+        File {
+            kind: FileKind::Other,
+            bytes: Vec::new(),
+        },
+    );
+    let why_problems = lint::canon(&config, &why).problems;
+    assert!(
+        why_problems.iter().any(|problem| {
+            problem.code == "layout_extra" && problem.message.contains("not a regular file")
+        }),
+        "expected layout_extra for non-regular principles/why.md, got {why_problems:?}"
+    );
+
+    // Non-regular principles/CHANGELOG.md is rejected as not a regular file, not missing.
+    let mut changelog = base.clone();
+    changelog.files.insert(
+        principle::CHANGELOG.to_owned(),
+        File {
+            kind: FileKind::Other,
+            bytes: Vec::new(),
+        },
+    );
+    let changelog_problems = lint::canon(&config, &changelog).problems;
+    assert!(
+        changelog_problems.iter().any(|problem| {
+            problem.code == "layout_extra" && problem.message.contains("not a regular file")
+        }),
+        "expected layout_extra for non-regular principles/CHANGELOG.md, got {changelog_problems:?}"
+    );
+    assert!(
+        !changelog_problems
+            .iter()
+            .any(|problem| problem.code == "layout_missing"),
+        "non-regular CHANGELOG.md must not be reported missing: {changelog_problems:?}"
+    );
+
+    // Non-regular principles/principles.md is reported as not a regular file, not missing.
+    let mut main_file = base.clone();
+    main_file.files.insert(
+        principle::FILE.to_owned(),
+        File {
+            kind: FileKind::Other,
+            bytes: Vec::new(),
+        },
+    );
+    let main_problems = lint::canon(&config, &main_file).problems;
+    assert!(
+        main_problems.iter().any(|problem| {
+            problem.code == "principles_invalid" && problem.message.contains("not a regular file")
+        }),
+        "expected principles_invalid not-a-regular-file for principles/principles.md, got {main_problems:?}"
+    );
+    assert!(
+        !main_problems
+            .iter()
+            .any(|problem| problem.message.contains("is missing")),
+        "non-regular principles.md must not be reported missing: {main_problems:?}"
+    );
+
+    // Non-regular unexpected entry under principles/ is also rejected as not a regular file.
+    let mut extra = base;
+    extra.files.insert(
+        "principles/link".to_owned(),
+        File {
+            kind: FileKind::Other,
+            bytes: Vec::new(),
+        },
+    );
+    let extra_problems = lint::canon(&config, &extra).problems;
+    assert!(
+        extra_problems.iter().any(|problem| {
+            problem.code == "layout_extra" && problem.message.contains("not a regular file")
+        }),
+        "expected layout_extra not-a-regular-file for principles/link, got {extra_problems:?}"
+    );
+}

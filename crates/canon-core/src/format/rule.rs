@@ -431,6 +431,8 @@ fn bold_lead(line: &str) -> Option<&str> {
 }
 
 /// Every number a span such as `R3`, `R3–R5`, `R3 to R5` or `R1, R4` names.
+/// A range that runs backwards or spans `cite::MAX_RANGE` or more rules is
+/// ignored.
 #[must_use]
 pub fn numbers(span: &str) -> Vec<u32> {
     let mut found = Vec::new();
@@ -441,11 +443,16 @@ pub fn numbers(span: &str) -> Vec<u32> {
             continue;
         };
         rest = after;
-        let last = range_end(after).map_or(first, |(last, after_range)| {
+        if let Some((last, after_range)) = range_end(after) {
             rest = after_range;
-            last
-        });
-        found.extend(first..=last.max(first));
+            if let Some(width) = last.checked_sub(first)
+                && u64::from(width) < super::cite::MAX_RANGE
+            {
+                found.extend(first..=last);
+            }
+        } else {
+            found.push(first);
+        }
     }
     found
 }
