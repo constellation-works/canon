@@ -8,6 +8,7 @@ Arguments:
 Options:
       --rev <REV>         Read the canon at this branch, tag or commit id [default: HEAD]
       --clones <DIR>      Adopters' clones, each at <DIR>/<name> [default: none; no adopter read]
+      --adopter <NAME>    Only this declared adopter; repeatable [default: all declared]
       --closed-task <ID>  A task id confirmed closed, for debt checks; repeatable [default: none]
       --report <DIR>      No longer used and ignored; the next release refuses it [default: none]
   -h, --help              Print help

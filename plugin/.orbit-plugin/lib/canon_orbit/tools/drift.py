@@ -76,8 +76,12 @@ def run(request, ctx):
                         "set [plugins.canon] clones to the directory holding the adopters' "
                         "clones (each at <clones>/<name>), so canon.drift can read this "
                         "workspace's pins from git objects")
-    payload, _ = ctx.canon.call(["status", canon_root, "--rev=" + ctx.config["canon_ref"],
-                                 "--clones=" + ctx.config["clones"]], cwd=canon_root)
+    args = ["status", canon_root, "--rev=" + ctx.config["canon_ref"]]
+    candidates = _candidate_adopters(ctx.config["clones"], ctx.workspace_root)
+    if candidates:
+        args.append("--clones=" + ctx.config["clones"])
+        args.extend("--adopter=" + name for name in candidates)
+    payload, _ = ctx.canon.call(args, cwd=canon_root)
     adopter = _adopter(payload, ctx.workspace_root)
     behind = [{"id": pin["id"], "pinned": pin.get("pinned"), "canon": pin.get("current")}
               for pin in adopter.get("pins") or ()
@@ -96,6 +100,21 @@ def run(request, ctx):
         "task_status": task.get("status") if task else None,
         "preflight": check,
     }
+
+
+def _candidate_adopters(clones, root):
+    """Names under `clones` whose real path is the calling workspace `root`.
+
+    `canon status` resolves each declared adopter's clone to `<clones>/<name>` (one plain path
+    segment), so only matching entries can be this workspace; passing them via `--adopter` keeps
+    `canon.drift` from scanning every other adopter's repository.
+    """
+    try:
+        entries = sorted(os.listdir(clones))
+    except OSError:
+        base = os.path.basename(root)
+        return [base] if base and os.path.realpath(os.path.join(clones, base)) == root else []
+    return [name for name in entries if os.path.realpath(os.path.join(clones, name)) == root]
 
 
 def _adopter(payload, root):

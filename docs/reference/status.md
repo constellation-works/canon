@@ -35,9 +35,12 @@ canon status --clones .. --json | jq '.adopters[] | select(.state == "unread")'
 | `[DIR]` | `.` | Canon repository root |
 | `--rev <REV>` | `HEAD` | Canon commit, branch or tag to read |
 | `--clones <DIR>` | none | Directory holding adopter clones at `<clones>/<name>` |
+| `--adopter <NAME>` | all declared | Only this declared adopter (repeatable); unknown names are omitted |
 | `--closed-task <ID>` | none | Task id confirmed closed for format 2 debt checks (repeatable) |
 
 `status` reads the canon at `--rev` and each `[[canon.adopter]]` from `<clones>/<name>` using git objects, at `origin/<branch>` or `origin/HEAD` when no branch is set. Where clones sit belongs to the machine, not the canon, so `--clones` is a flag rather than a `canon.toml` key; without it, no adopter is read.
+
+Pass `--adopter <NAME>` one or more times to limit the reading to specific declared adopters; results stay in declaration order with repeated names deduplicated, and clones for unselected adopters are not read. Names not declared in `canon.toml` are omitted, so if none match, `adopters` is empty and `status` still exits 0. Without `--clones`, matching declared adopters are returned with `reason: "no_clones"`.
 
 `status` fetches nothing, runs no adopter checks and writes nothing; it is not audited. Each adopter reflects its clone's last fetch: `ref` names the ref read, and `fetched` gives its newest reflog entry's timestamp in RFC 3339 UTC. A no-op fetch leaves `fetched` unchanged, and it is `null` when unknown (including when that reflog entry set a different commit than the one read).
 

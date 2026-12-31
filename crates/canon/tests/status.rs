@@ -1571,3 +1571,150 @@ fn status_resolves_reissued_standard_versions_by_until() {
     assert!(devs[2].1.contains("STD-03@5 §R1"), "{}", devs[2].1);
     assert!(devs[2].1.contains("STD-01 §R4"), "{}", devs[2].1);
 }
+
+fn adopter_names(read: &Value) -> Vec<&str> {
+    read["adopters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|adopter| adopter["name"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn adopter_filter_reads_only_matching_declared_adopters() {
+    use support::CommandDeadline as _;
+    use support::mcp::Session;
+
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    // Give `second` an unsupported format so reading it would emit a warning
+    // and report `format_unsupported`.
+    republish(&fx, &clones, "second", "canon.toml", |text| {
+        text.replacen("[adopt]\n", "[adopt]\nformat = 3\n", 1)
+    });
+    let canon_arg = dir.display().to_string();
+    let clones_arg = clones.display().to_string();
+
+    // Single adopter: only `kept` is read, `second` is skipped silently.
+    let single = fx
+        .cmd(&[
+            "status",
+            &canon_arg,
+            "--clones",
+            &clones_arg,
+            "--adopter",
+            "kept",
+            "--json",
+        ])
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(single.status.code(), Some(0), "{}", text(&single.stderr));
+    let single_json: Value = serde_json::from_slice(&single.stdout).unwrap();
+    assert_eq!(adopter_names(&single_json), ["kept"]);
+    assert_eq!(named(&single_json, "kept")["state"], "read");
+    let single_err = text(&single.stderr);
+    assert!(
+        single_err.contains("1 adopter(s) read, 0 unread"),
+        "{single_err}"
+    );
+    assert!(!single_err.contains("adopter second"), "{single_err}");
+    assert!(!single_err.contains("format_unsupported"), "{single_err}");
+
+    // Repeatable in reverse flag order with a duplicate: declaration order,
+    // deduplicated.
+    let multi = fx
+        .cmd(&[
+            "status",
+            &canon_arg,
+            "--clones",
+            &clones_arg,
+            "--adopter",
+            "plain",
+            "--adopter",
+            "kept",
+            "--adopter",
+            "kept",
+            "--json",
+        ])
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(multi.status.code(), Some(0), "{}", text(&multi.stderr));
+    let multi_json: Value = serde_json::from_slice(&multi.stdout).unwrap();
+    assert_eq!(adopter_names(&multi_json), ["kept", "plain"]);
+    assert_eq!(named(&multi_json, "kept")["state"], "read");
+    assert_eq!(named(&multi_json, "plain")["reason"], "ref_unavailable");
+
+    // Unknown name alone: exits 0 with an empty adopters list.
+    let unknown = fx
+        .cmd(&[
+            "status",
+            &canon_arg,
+            "--clones",
+            &clones_arg,
+            "--adopter",
+            "no-such-adopter",
+            "--json",
+        ])
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(unknown.status.code(), Some(0), "{}", text(&unknown.stderr));
+    let unknown_json: Value = serde_json::from_slice(&unknown.stdout).unwrap();
+    assert!(adopter_names(&unknown_json).is_empty(), "{unknown_json}");
+    assert!(
+        text(&unknown.stderr).contains("0 adopter(s) read, 0 unread"),
+        "{}",
+        text(&unknown.stderr)
+    );
+
+    // Mixed known and unknown names: only the declared match is returned.
+    let mixed = fx
+        .cmd(&[
+            "status",
+            &canon_arg,
+            "--clones",
+            &clones_arg,
+            "--adopter",
+            "kept",
+            "--adopter",
+            "no-such-adopter",
+            "--json",
+        ])
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(mixed.status.code(), Some(0), "{}", text(&mixed.stderr));
+    let mixed_json: Value = serde_json::from_slice(&mixed.stdout).unwrap();
+    assert_eq!(adopter_names(&mixed_json), ["kept"]);
+
+    // Without `--clones`, filtering still limits the declared adopters listed.
+    let no_clones = fx
+        .cmd(&["status", &canon_arg, "--adopter", "kept", "--json"])
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(
+        no_clones.status.code(),
+        Some(0),
+        "{}",
+        text(&no_clones.stderr)
+    );
+    let no_clones_json: Value = serde_json::from_slice(&no_clones.stdout).unwrap();
+    assert_eq!(adopter_names(&no_clones_json), ["kept"]);
+    assert_eq!(named(&no_clones_json, "kept")["reason"], "no_clones");
+
+    // MCP `status` tool accepts the matching `adopters` array parameter.
+    let mut session = Session::start(&fx);
+    let reply = session.call(
+        "status",
+        &serde_json::json!({
+            "dir": canon_arg,
+            "clones": clones_arg,
+            "adopters": ["plain", "kept"],
+        }),
+    );
+    session.close();
+    assert_eq!(reply["isError"], false, "{reply}");
+    assert_eq!(
+        adopter_names(&reply["structuredContent"]),
+        ["kept", "plain"]
+    );
+}

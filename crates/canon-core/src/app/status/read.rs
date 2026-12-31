@@ -61,13 +61,15 @@ struct Comparison<'a> {
 }
 
 /// Read the canon at `rev` (default `HEAD`) in the repository at `dir`,
-/// and each adopter it declares from its clone in `clones`.
+/// and each adopter it declares (or only those named in `only`, when
+/// non-empty) from its clone in `clones`.
 pub(super) fn read(
     ctx: &Ctx<'_>,
     dir: PathBuf,
     rev: Option<&str>,
     clones: Option<&Path>,
-    closed_tasks: std::collections::BTreeSet<String>,
+    only: &BTreeSet<String>,
+    closed_tasks: BTreeSet<String>,
 ) -> Result<Outcome, Error> {
     let search_path = ctx.state().search_path().cloned();
     let repository = Repository::new(dir.clone(), search_path.clone());
@@ -110,8 +112,13 @@ pub(super) fn read(
         today: ctx.now().date().to_string(),
         closed_tasks,
     };
-    let mut adopters = Vec::with_capacity(canon.adopter.len());
-    for declared in &canon.adopter {
+    let selected: Vec<&config::Adopter> = canon
+        .adopter
+        .iter()
+        .filter(|declared| only.is_empty() || only.contains(&declared.name))
+        .collect();
+    let mut adopters = Vec::with_capacity(selected.len());
+    for declared in selected {
         adopters.push(adopter(
             clones,
             search_path.clone(),
