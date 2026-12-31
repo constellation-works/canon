@@ -5,6 +5,35 @@
 //! segments, none included, except as the last, where at least one must
 //! remain.
 
+/// What one position of a glob segment matches.
+enum Token<'pattern> {
+    /// `*`: any run of characters, none included.
+    Star,
+    /// `?`: any one character.
+    Any,
+    /// `[...]`: one character in the class, or outside it when negated.
+    Class {
+        /// The class opened with `!`.
+        negated: bool,
+        /// The members between the brackets, ranges included.
+        body: &'pattern [char],
+    },
+    /// Any other character, itself.
+    Literal(char),
+}
+
+impl Token<'_> {
+    /// Whether this token, other than [`Token::Star`], matches `ch`.
+    fn accepts(&self, ch: char) -> bool {
+        match self {
+            Self::Star => false,
+            Self::Any => true,
+            Self::Class { negated, body } => in_class(body, ch) != *negated,
+            Self::Literal(literal) => *literal == ch,
+        }
+    }
+}
+
 /// Whether `glob` matches the file at `path`, both relative to the root.
 #[must_use]
 pub fn matches(glob: &str, path: &str) -> bool {
@@ -15,73 +44,148 @@ pub fn matches(glob: &str, path: &str) -> bool {
 
 /// Whether the segments of `glob` match the segments of `path`; with
 /// `under`, whether they could match a file beneath it.
+///
+/// One pass over `path` carries the set of glob positions reachable so far,
+/// so each glob segment is compared with each path segment at most once,
+/// however many `**` the glob holds.
 pub(crate) fn segments(glob: &[&str], path: &[&str], under: bool) -> bool {
-    let Some((first, rest)) = glob.split_first() else {
-        return path.is_empty() && !under;
-    };
-    if *first == "**" {
-        if rest.is_empty() {
-            return !path.is_empty() || under;
+    let end = glob.len();
+    let mut reached = vec![false; end + 1];
+    reached[0] = true;
+    skip_globstars(glob, &mut reached);
+    for part in path {
+        let name: Vec<char> = part.chars().collect();
+        let mut next = vec![false; end + 1];
+        for (at, pattern) in glob.iter().enumerate() {
+            if !reached[at] {
+                continue;
+            }
+            if *pattern == "**" {
+                next[at] = true;
+                // The last `**` has spanned the segment it needs.
+                next[at + 1] |= at + 1 == end;
+            } else if segment(pattern, &name) {
+                next[at + 1] = true;
+            }
         }
-        return segments(rest, path, under)
-            || (!path.is_empty() && segments(glob, &path[1..], under));
+        skip_globstars(glob, &mut next);
+        if !next.contains(&true) {
+            return false;
+        }
+        reached = next;
     }
-    let Some((name, path_rest)) = path.split_first() else {
-        return under;
-    };
-    let pattern: Vec<char> = first.chars().collect();
-    let name: Vec<char> = name.chars().collect();
-    segment(&pattern, &name) && segments(rest, path_rest, under)
+    if under {
+        // Whatever is left of the glob could match beneath the path.
+        reached[..end].contains(&true)
+    } else {
+        reached[end]
+    }
+}
+
+/// Reach the position after each reached `**`, which may span no segment
+/// unless it is the last.
+fn skip_globstars(glob: &[&str], reached: &mut [bool]) {
+    for at in 1..glob.len() {
+        reached[at] |= reached[at - 1] && glob[at - 1] == "**";
+    }
 }
 
 /// Whether one glob segment matches one path segment.
-fn segment(pattern: &[char], name: &[char]) -> bool {
-    let Some((first, rest)) = pattern.split_first() else {
-        return name.is_empty();
-    };
-    match first {
-        '*' => (0..=name.len()).any(|skip| segment(rest, &name[skip..])),
-        '?' => !name.is_empty() && segment(rest, &name[1..]),
-        '[' => match class(rest) {
-            Some((matches, after)) => name
-                .split_first()
-                .is_some_and(|(ch, name_rest)| matches(*ch) && segment(after, name_rest)),
-            None => name
-                .split_first()
-                .is_some_and(|(ch, name_rest)| *ch == '[' && segment(rest, name_rest)),
-        },
-        literal => name
-            .split_first()
-            .is_some_and(|(ch, name_rest)| ch == literal && segment(rest, name_rest)),
+///
+/// Every token but `*` takes exactly one character, so on a mismatch only
+/// the latest `*` needs to take one more. Each retry moves that `*` forward,
+/// which bounds the work by the pattern's length times the name's.
+fn segment(pattern: &str, name: &[char]) -> bool {
+    let pattern: Vec<char> = pattern.chars().collect();
+    let tokens = tokens(&pattern);
+    let (mut at, mut taken) = (0, 0);
+    // The token after the latest `*`, and the characters taken up to there.
+    let mut retry: Option<(usize, usize)> = None;
+    while taken < name.len() {
+        match tokens.get(at) {
+            Some(Token::Star) => {
+                at += 1;
+                retry = Some((at, taken));
+            }
+            Some(token) if token.accepts(name[taken]) => {
+                at += 1;
+                taken += 1;
+            }
+            Some(_) | None => {
+                let Some((after, start)) = retry else {
+                    return false;
+                };
+                at = after;
+                taken = start + 1;
+                retry = Some((at, taken));
+            }
+        }
     }
+    tokens[at..]
+        .iter()
+        .all(|token| matches!(token, Token::Star))
 }
 
-/// The class opening `pattern` after its `[`: a test for one character and
-/// the pattern after the closing `]`, or `None` when no `]` closes it, so
-/// the `[` is a literal. A `]` first in the class is a member.
-fn class(pattern: &[char]) -> Option<(impl Fn(char) -> bool + '_, &[char])> {
+/// The tokens of one glob segment. A `[` no `]` closes is a literal, and a
+/// `]` first in a class is a member.
+fn tokens(pattern: &[char]) -> Vec<Token<'_>> {
+    let mut tokens = Vec::with_capacity(pattern.len());
+    let mut at = 0;
+    // Once one `[` is left open, no later one can be closed either.
+    let mut closable = true;
+    while let Some(ch) = pattern.get(at) {
+        at += 1;
+        let class = if *ch == '[' && closable {
+            class(&pattern[at..])
+        } else {
+            None
+        };
+        tokens.push(match (ch, class) {
+            (_, Some((token, length))) => {
+                at += length;
+                token
+            }
+            ('*', None) => Token::Star,
+            ('?', None) => Token::Any,
+            (literal, None) => {
+                closable &= *literal != '[';
+                Token::Literal(*literal)
+            }
+        });
+    }
+    tokens
+}
+
+/// The class opening `pattern` after its `[`, and the characters it spans up
+/// to and with its `]`; `None` when no `]` closes it.
+fn class(pattern: &[char]) -> Option<(Token<'_>, usize)> {
     let negated = matches!(pattern.first(), Some('!'));
-    let body_start = usize::from(negated);
+    let start = usize::from(negated);
     let close = pattern
         .iter()
         .enumerate()
-        .skip(body_start + 1)
+        .skip(start + 1)
         .find(|(_, ch)| **ch == ']')
         .map(|(index, _)| index)?;
-    let body = &pattern[body_start..close];
-    let test = move |ch: char| {
-        let mut index = 0;
-        let mut found = false;
-        while index < body.len() {
-            if index + 2 < body.len() && body[index + 1] == '-' {
-                found |= body[index] <= ch && ch <= body[index + 2];
-                index += 3;
-            } else {
-                found |= body[index] == ch;
-                index += 1;
+    let body = &pattern[start..close];
+    Some((Token::Class { negated, body }, close + 1))
+}
+
+/// Whether `ch` is a member of the class `body`, alone or in a range.
+fn in_class(body: &[char], ch: char) -> bool {
+    let mut index = 0;
+    while index < body.len() {
+        if index + 2 < body.len() && body[index + 1] == '-' {
+            if body[index] <= ch && ch <= body[index + 2] {
+                return true;
             }
+            index += 3;
+        } else {
+            if body[index] == ch {
+                return true;
+            }
+            index += 1;
         }
-        found != negated
-    };
-    Some((test, &pattern[close + 1..]))
+    }
+    false
 }

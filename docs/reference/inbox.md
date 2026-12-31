@@ -4,14 +4,14 @@ reader: Maintainers, reviewers and agents filing canon feedback, triaging inbox 
 question: How do you file, draft, resolve and import canon inbox items, and how do you configure a command backend?
 summary: Command reference for canon gap, canon inbox, importing corrections from Scribe and configuring a command backend.
 created_date: 2026-12-10
-updated_date: 2026-12-28
+updated_date: 2026-12-31
 ---
 
 # Inbox
 
 Use `canon gap` and `canon inbox` to record gaps, misses, and owner corrections for a canon, attach drafted amendments, import entries from Scribe, or store items in a command backend instead of the built-in SQLite database.
 
-Contents:
+## Contents
 
 - [Filing and managing items](#filing-and-managing-items)
 - [Redaction and quote isolation](#redaction-and-quote-isolation)
@@ -91,7 +91,7 @@ The redactor replaces matched secrets with `***`:
 | Secret source | Matching rule |
 |---|---|
 | Credential environment variables | Live values of known credential variables (such as `GITHUB_TOKEN`, `GH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and AWS credentials). Values under 8 characters, common words such as `credential`, or matches glued inside a longer word are left alone. |
-| `Authorization` header | The token in the value of an `Authorization` header (any letter case, also as `Proxy-Authorization`) is masked, whatever quotes, spaces, `:`, `=`, line breaks or repeated scheme words stand between the name and the token. The name is followed by `:` or `=`, or by a comma when it is quoted, and the value starts with `Bearer`, `Basic`, `Token` or `ApiKey`. After `Bearer`, any token is masked. After another scheme, a comma, a blank line or a line break with no indent after it (on either side of the scheme word), a token is masked only when it has at least 8 characters and holds a digit or a capital after its first letter, so prose stays readable. So does the name of a header on the next line, such as `User-Agent:`, unless it holds a digit. |
+| `Authorization` header | The token in the header's value, in any letter case and also as `Proxy-Authorization` ([which tokens](#tokens-in-an-authorization-header)) |
 | `Bearer` tokens elsewhere | After `Bearer` (any letter case) and one or more spaces or tabs, a token is masked when it has at least 8 characters and holds a digit. |
 | Provider key shapes | Whole tokens matching shapes such as `ghp_`, `github_pat_`, `sk-ant-`, and `AKIA`. |
 
@@ -102,6 +102,14 @@ A secret stored under an unlisted variable name is masked only if it matches a k
 A correction's `quote` stays in the built-in store. With a command backend, `canon` sends the quote in the item on `add`, `draft`, and `resolve`. In both cases `draft` is the only item field `amend --item` writes from, so a draft is the only way `canon` could carry the quote into a canon file.
 
 Both `inbox draft` and `amend --item` refuse any draft whose strings hold the item's quote, ignoring case and whitespace runs, with `item_quote_in_draft`. Restate the rule in your own words. The guard looks for the whole quote within one string at a time: part of the quote, a rewording, or a quote split across two strings passes it.
+
+### Tokens in an `Authorization` header
+
+A token is masked whatever quotes, spaces, `:`, `=`, line breaks or repeated scheme words stand between the header's name and the token. The name is followed by `:` or `=`, or by a comma when it is quoted, and the value starts with `Bearer`, `Basic`, `Token` or `ApiKey`.
+
+- **After `Bearer`,** any token is masked.
+- **After another scheme, a comma, a blank line or a line break with no indent after it** (on either side of the scheme word), a token is masked only when it has at least 8 characters and holds a digit or a capital after its first letter, so prose stays readable.
+- **The name of a header on the next line,** such as `User-Agent:`, stays readable too, unless it holds a digit.
 
 ## Importing from scribe
 
@@ -153,7 +161,11 @@ With the default `--scribe-source cli`, `canon` runs `--scribe-program` (default
 
 Each filed entry's pickup is noted directly with `scribe entry pickup <id> --author canon`.
 
-If listing fails, times out, or returns a truncated or malformed answer, import fails with `scribe_failed` or `scribe_timeout` and files nothing. If a pickup times out, is interrupted, exits by signal, answers with more than 16 MiB, or returns unreadable JSON, it is reported in `unnoted` as `outcome unknown` rather than a failure: Scribe may have noted it, and the next import lists it again only if Scribe did not. Truncated or overflowing Scribe stderr follows the same redaction, durable capture, and retention rules as command backends (see [Backend and Scribe diagnostics](#backend-and-scribe-diagnostics)).
+If listing fails, times out, or returns a truncated or malformed answer, import fails with `scribe_failed` or `scribe_timeout` and files nothing.
+
+If a pickup times out, is interrupted, exits by signal, answers with more than 16 MiB, or returns unreadable JSON, it is reported in `unnoted` as `outcome unknown` rather than a failure: Scribe may have noted it, and the next import lists it again only if Scribe did not.
+
+Truncated or overflowing Scribe stderr follows the same redaction, durable capture, and retention rules as command backends (see [Backend and Scribe diagnostics](#backend-and-scribe-diagnostics)).
 
 ### Relay spool mode (`--scribe-source relay`)
 
@@ -246,11 +258,46 @@ When a command exits non-zero or ends by signal:
 
 - **Decoding and redaction:** Captured stderr is decoded lossily as UTF-8 (replacing invalid byte sequences with U+FFFD) and passed through canon's single redactor before shortening or persistence, masking live `SECRET_VARS` values, `Authorization` header credentials, standalone `Bearer` tokens, and provider key shapes while keeping ordinary words and identifier substrings.
 - **Short single-line stderr:** Empty stderr or a complete single non-empty line up to 256 characters (with no capture overflow or incomplete pipe) is returned inline without a truncation marker and writes no diagnostic file.
-- **Shortened, overflowing, or incomplete stderr:** If stderr has multiple non-empty lines, a first line longer than 256 characters, exceeds the 64 KiB capture cap, or ends before EOF, `canon` keeps a bounded first-line preview (at most 256 characters) and appends an explicit marker that distinguishes display shortening from 64 KiB capture overflow. From a command that writes, the marker names the saved file path for retrieval and never implies bytes beyond the 64 KiB capture cap were saved. From a command that only reads, it says `the rest was not saved because this command only reads` and names no saved path. `status` reports only the error's code.
-- **Retrieval and permissions:** Saved diagnostics are written atomically to `<root>/diagnostics/<YYYYMMDD>T<HHMMSS>-<nanos>Z-<source>-<pid>-<seq>.log` (where `<source>` is `inbox-backend` or `scribe`), with `0700` directory and `0600` file permissions verified through `cw-fs`. Each file opens with capture metadata (`source`, `program`, `outcome`, `captured_bytes`, `capture_cap_bytes`, `capture_overflow`, `capture_complete`, and an explicit cap-overflow note when bytes beyond 64 KiB were discarded) followed by the entire redacted capture within the 64 KiB cap.
+- **Shortened, overflowing, or incomplete stderr:** `canon` keeps a bounded first-line preview (at most 256 characters) and appends an explicit marker ([below](#shortened-stderr)). `status` reports only the error's code.
+- **Retrieval and permissions:** Saved diagnostics are written atomically to `<root>/diagnostics/<YYYYMMDD>T<HHMMSS>-<nanos>Z-<source>-<pid>-<seq>.log` (where `<source>` is `inbox-backend` or `scribe`), with `0700` directory and `0600` file permissions verified through `cw-fs`.
+- **File contents:** Each file opens with capture metadata (`source`, `program`, `outcome`, `captured_bytes`, `capture_cap_bytes`, `capture_overflow`, `capture_complete`, and an explicit cap-overflow note when bytes beyond 64 KiB were discarded). The entire redacted capture within the 64 KiB cap follows.
 - **Unsafe destinations and persistence failures:** Symlinks, non-directories, foreign owners, unsafe ancestors, or group/world-accessible modes on `<root>` or `<root>/diagnostics` are refused without writing. If saving fails, `canon` preserves the original command failure and error code and reports the persistence failure inline without claiming a saved copy.
-- **Retention:** Writes are serialized on `<root>/.diagnostics.lock`. Each save is recorded with its SHA-256 in `<root>/.diagnostics.manifest`. After each save, `canon` removes the oldest recorded files whose contents still match their record, in order, until the record is back to 20 files. A recorded file it cannot verify or remove stays in the record, and retention moves on to the next-oldest file, which can be among the 20 newest saves. Each removal renames the file to `<name>.log.pruning` in the same directory, checks it there, and only then deletes it; the next save finishes a removal that was interrupted. The file just saved is never removed, even after a clock rollback.
-- **Files canon keeps and reports:** A file canon did not record, even one with a diagnostic name, is never removed. Neither is a recorded file edited or replaced since it was saved, even while retention is removing it; it leaves the record. It keeps its name, unless another file took that name meanwhile: then it stays as `<name>.log.pruning`, and the report gives that path. `canon` cannot keep three things: a write by a program that still holds the file open after `canon` has deleted it; an edit made during the removal, if `canon` crashes after the delete and before it writes that edit back; and a file that another program puts at `<name>.log.pruning` during the removal ([why](../design/0-canon/4_decisions.md#pruning-an-old-diagnostic-trusts-its-private-name)). `canon` also keeps every file when the record cannot be read. A recorded file that changed since canon saved it, and any failure to verify or remove a recorded file, to read or update the record, or to list the directory, is reported after the saved path as `retention: …` (one line of at most 256 characters), beside the command's own failure. Retention checks a recorded file, and reports it if it changed, only when its oldest-first walk reaches that file. The walk goes past a recorded file it cannot verify or remove, so a file among the 20 newest saves is checked only then: removed if unchanged, or reported and dropped from the record if changed. Otherwise, a changed file among the 20 newest is neither checked nor reported. Unrecorded files are reported only as one count of the files with a diagnostic name that canon did not record and kept; an unrecorded file without a diagnostic name, such as `notes.txt` in `<root>/diagnostics/`, is kept silently and never reported. The three losses above are not reported.
+- **Retention:** `canon` keeps the 20 newest files it recorded and never removes one it did not record ([below](#retention-of-saved-diagnostics)).
+
+#### Shortened stderr
+
+The marker is added when stderr has multiple non-empty lines, has a first line longer than 256 characters, exceeds the 64 KiB capture cap, or ends before EOF. It distinguishes display shortening from 64 KiB capture overflow.
+
+- From a command that writes, the marker names the saved file path for retrieval and never implies bytes beyond the 64 KiB capture cap were saved.
+- From a command that only reads, it says `the rest was not saved because this command only reads` and names no saved path.
+
+#### Retention of saved diagnostics
+
+Writes are serialized on `<root>/.diagnostics.lock`. Each save is recorded with its SHA-256 in `<root>/.diagnostics.manifest`.
+
+After each save, `canon` removes the oldest recorded files whose contents still match their record, in order, until the record is back to 20 files. A recorded file it cannot verify or remove stays in the record, and retention moves on to the next-oldest file, which can be among the 20 newest saves. The file just saved is never removed, even after a clock rollback.
+
+Each removal renames the file to `<name>.log.pruning` in the same directory, checks it there, and only then deletes it. The next save finishes a removal that was interrupted.
+
+#### Files `canon` keeps
+
+- **A file it did not record** is never removed, even one with a diagnostic name.
+- **A recorded file edited or replaced since it was saved** is never removed either, even while retention is removing it; it leaves the record. It keeps its name, unless another file took that name meanwhile: then it stays as `<name>.log.pruning`, and the report gives that path.
+- **Every file** is kept when the record cannot be read.
+
+`canon` cannot keep three things ([why](../design/0-canon/4_decisions.md#pruning-an-old-diagnostic-trusts-its-private-name)), and it does not report these losses:
+
+- a write by a program that still holds the file open after `canon` has deleted it;
+- an edit made during the removal, if `canon` crashes after the delete and before it writes that edit back;
+- a file that another program puts at `<name>.log.pruning` during the removal.
+
+#### What retention reports
+
+A report comes after the saved path as `retention: …` (one line of at most 256 characters), beside the command's own failure. It covers a recorded file that changed since `canon` saved it, and any failure to verify or remove a recorded file, to read or update the record, or to list the directory.
+
+Retention checks a recorded file, and reports it if it changed, only when its oldest-first walk reaches that file. The walk goes past a recorded file it cannot verify or remove, so a file among the 20 newest saves is checked only then: removed if unchanged, or reported and dropped from the record if changed. Otherwise, a changed file among the 20 newest is neither checked nor reported.
+
+Unrecorded files are reported only as one count of the files with a diagnostic name that `canon` did not record and kept. An unrecorded file without a diagnostic name, such as `notes.txt` in `<root>/diagnostics/`, is kept silently and never reported.
 
 ## Storage, output and refusal codes
 
@@ -265,7 +312,8 @@ With `--json`, one item is:
 - `id` is always a string.
 - `outcome` is an end state's `STD-nn@version`, rejection reason, or `STD-nn §Rn` (`null` while open or drafted).
 - `draft` is the attached change object (`null` when none).
-- `filed` and `updated` are RFC 3339 UTC timestamps. A stored row or a command backend's item may carry any offset from UTC; `canon` reads it as the same instant in UTC. A time whose UTC year is outside 0 to 9999 (such as `9999-12-31T23:59:59-01:00`, year 10000 in UTC) is not a valid time: its row is a bad row, and the bad-row reason names the field.
+- `filed` and `updated` are RFC 3339 UTC timestamps. A stored row or a command backend's item may carry any offset from UTC; `canon` reads it as the same instant in UTC.
+- A time whose UTC year is outside 0 to 9999 (such as `9999-12-31T23:59:59-01:00`, year 10000 in UTC) is not a valid time: its row is a bad row, and the bad-row reason names the field.
 
 A listing (`inbox list --json`) is `{"canon", "items", "bad"}`.
 

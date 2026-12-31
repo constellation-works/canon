@@ -57,18 +57,27 @@ template in a temporary directory and renames it into place. Then it publishes `
 last, without replacing anything that is there: a declaration another writer placed after
 the check is kept byte-for-byte and `init` reports `canon_exists`.
 
-If a write fails, `init` removes only unchanged files it created. It prunes the staging
-or template directory, the standards directories and DIR only where it created them and they
-are still empty. Added files, edited files and replacement entries are kept. Off Unix,
-an entry replaced by an identical one may be removed on rollback. Any parents
-created above DIR are also kept. If cleanup cannot verify or remove an entry, that entry
-may remain. The identity check and removal are separate filesystem operations. Avoid
-concurrent writes during cleanup and check any remaining entries before retrying.
+If a write fails, `init` undoes what it created, after either rename as well as before.
+It removes only unchanged files it created. It prunes the staging or template directory, the
+standards directories and DIR only where it created them and they are still empty. Any parents
+created above DIR are kept.
+
+What you do next depends on what the undo left behind:
+
+| After the undo | What `init` reports | Before you retry |
+|---|---|---|
+| Nothing is in the way | The failure that stopped the write, under its own code | Fix that cause |
+| The template directory holds files another writer added, changed or replaced | The same failure and code, with the paths to review | Move or remove what the message names |
+| An entry could not be checked or removed | `rollback_failed` (exit 1), with the first failure, each rollback failure and the paths to review | Look at each path, and move or remove what `init` left there |
+
+Added files, edited files and replacement entries are kept. Off Unix, an entry replaced by an
+identical one may be removed. The identity check and the removal are separate filesystem
+operations, so avoid concurrent writes during the undo.
 
 ### Why `init` refuses
 
 An existing target found during the initial check is kept. A collision during publication
-also keeps the existing entry and triggers the cleanup described above.
+also keeps the existing entry and triggers the undo described above.
 
 | Code | Cause |
 |---|---|
@@ -76,6 +85,7 @@ also keeps the existing entry and triggers the cleanup described above.
 | `config_invalid` | The name or the path is not one the format accepts ([above](#names-and-paths-init-accepts)) |
 | `path_not_directory` | DIR is a file |
 | `path_link` | DIR, the template directory or a directory on the way to a target is a link, a dangling link included |
+| `rollback_failed` | A write failed, and `init` could not check or remove everything it had created ([above](#how-init-writes)) |
 | `audit_start_failed` | The `started` audit line could not be written ([below](#the-audit-log)) |
 
 ## The audit log

@@ -310,6 +310,41 @@ fn a_glob_matches_a_file_a_symbol_s_file_a_directory_or_a_bare_path() {
     assert_eq!(none["standards"], json!([]));
 }
 
+/// Each glob repeats a wildcard far past what trying every split could
+/// finish, over a path whose last part alone decides the answer.
+#[test]
+fn repeated_wildcards_match_and_fail_on_their_suffix_alone() {
+    let fx = Fixture::new();
+    let folders = format!("deep/{}end.rs", "**/".repeat(20));
+    let stars = format!("wide/{}*b.rs", "*a".repeat(20));
+    let dir = adopter(
+        &fx,
+        &format!("\n[adopt.binds]\n\"STD-01\" = [\"{folders}\", \"{stars}\"]\n"),
+    );
+    let deep = format!("deep/{}", "x/".repeat(40));
+    let wide = format!("wide/{}", "a".repeat(80));
+    for (path, glob) in [
+        (format!("{deep}end.rs"), Some(&folders)),
+        ("deep/end.rs".to_owned(), Some(&folders)),
+        (format!("{deep}end.py"), None),
+        (format!("dir:{deep}"), Some(&folders)),
+        (format!("{wide}b.rs"), Some(&stars)),
+        (format!("{wide}c.rs"), None),
+        (format!("wide/{}b.rs", "a".repeat(19)), None),
+        (format!("dir:{wide}"), None),
+    ] {
+        let out = resolve(&fx, &dir, &["--paths", &path]);
+        let bound: Vec<&Value> = out["standards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|standard| standard["id"] == "STD-01")
+            .map(|standard| &standard["reasons"][0]["glob"])
+            .collect();
+        assert_eq!(bound, glob.into_iter().collect::<Vec<_>>(), "{path}");
+    }
+}
+
 #[test]
 fn an_adopter_glob_adds_a_bind_and_never_removes_one() {
     let fx = Fixture::new();

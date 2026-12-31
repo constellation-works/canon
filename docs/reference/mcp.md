@@ -4,7 +4,7 @@ reader: Developers and operators connecting an MCP client to canon.
 question: How do you run canon as an MCP server, which tools does it expose, and how do they differ from the CLI?
 summary: Command reference for canon mcp, serving canon commands as Model Context Protocol tools with their access annotations.
 created_date: 2026-12-10
-updated_date: 2026-12-27
+updated_date: 2026-12-31
 ---
 
 # MCP server
@@ -21,7 +21,10 @@ Run `canon mcp` without `--root` to use the default data directory (`CANON_ROOT`
 
 Each tool is named after its command, with `_` between words (for example `lint` or `inbox_list`).
 
-Each tool carries `readOnlyHint: true` (`reads`) or `readOnlyHint: false` (`writes`). A tool that runs an external program counts as `writes`: `check` runs vendored `check.sh` and `inbox_import` runs `scribe`.
+Each tool carries `readOnlyHint: true` (`reads`) or `readOnlyHint: false` (`writes`). The hint says whether the tool may change something, not whether it starts a program:
+
+- `check` and `inbox_import` are `writes`. `check` runs the vendored `check.sh`, whose effects `canon` does not control, and `inbox_import` files items and runs `scribe`.
+- `inbox_list` and `inbox_show` are `reads`, yet they run the [command backend](inbox.md#a-command-backend) when one is configured, to read the items.
 
 The `status` tool only reads data, so it is annotated as `reads`.
 

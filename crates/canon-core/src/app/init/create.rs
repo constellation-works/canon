@@ -17,7 +17,7 @@ const TEMPLATE: [(&str, &str); 5] = [
     ("CHANGELOG.md", include_str!("template/CHANGELOG.md")),
 ];
 
-/// Roll back an uncommitted init using only entries this run created.
+/// What an init created before it committed, so a failure can undo it.
 struct Undo<'tree> {
     /// The working tree.
     worktree: &'tree Worktree,
@@ -29,48 +29,100 @@ struct Undo<'tree> {
     template: Option<CreatedDir>,
     /// The files successfully staged, relative to the template directory.
     files: Vec<(&'static str, CreatedFile<'static>)>,
-    /// The declaration was successfully published.
-    committed: bool,
 }
 
 impl Undo<'_> {
-    /// Remove unchanged files and prune empty owned directories from the
-    /// inside out. Keep entries whose ownership or contents cannot be
-    /// verified. The caller reports the failure that started the rollback.
-    fn run(&mut self) {
-        if self.worktree.root_private().ok().flatten().is_none()
-            || self
-                .root
-                .as_ref()
-                .is_some_and(|dir| !self.worktree.owns_dir(dir))
-        {
-            return;
-        }
-        if let Some(dir) = &self.template
-            && self.worktree.owns_dir(dir)
-        {
-            for (name, file) in &self.files {
-                self.worktree
-                    .remove_created(&format!("{}/{name}", dir.path), file)
-                    .ok();
+    /// Roll back after `write` failed, and return the error to report:
+    /// `write` itself when nothing is in the way of a retry, otherwise
+    /// [`Error::Rollback`] with each failure and each entry to review.
+    ///
+    /// Only unchanged files and empty directories this run created are
+    /// removed, from the inside out. An entry another writer changed or
+    /// replaced is kept, which is no failure of the rollback.
+    fn run(&self, write: Error) -> Error {
+        let mut cleanup = Vec::new();
+        let mut remaining = Vec::new();
+        match self.root_kept() {
+            Ok(true) => {
+                self.undo_template(&mut cleanup, &mut remaining);
+                for dir in self.created.iter().rev().chain(&self.root) {
+                    if let Err(err) = self.worktree.prune_created_dir(dir) {
+                        cleanup.push(err);
+                        remaining.push(shown(&dir.path));
+                    }
+                }
             }
-            self.worktree.prune_created_dir(dir);
+            Ok(false) => {}
+            Err(err) => {
+                cleanup.push(err);
+                remaining.push(shown(""));
+            }
         }
-        for dir in self.created.iter().rev() {
-            self.worktree.prune_created_dir(dir);
+        if cleanup.is_empty() && remaining.is_empty() {
+            return write;
         }
-        if let Some(dir) = &self.root {
-            self.worktree.prune_created_dir(dir);
+        Error::Rollback {
+            write: Box::new(write),
+            cleanup,
+            remaining,
+        }
+    }
+
+    /// Whether the root is still the directory this run wrote beneath.
+    fn root_kept(&self) -> Result<bool, WorktreeError> {
+        match self.worktree.root_private() {
+            Ok(None) | Err(WorktreeError::Link { .. } | WorktreeError::NotDirectory { .. }) => {
+                return Ok(false);
+            }
+            Ok(Some(_)) => {}
+            Err(err) => return Err(err),
+        }
+        match &self.root {
+            Some(dir) => self.worktree.owns_dir(dir),
+            None => Ok(true),
+        }
+    }
+
+    /// Remove the template directory, under either of its names, noting it
+    /// in `remaining` when anything is still there: a retry refuses a
+    /// `_template` it finds.
+    fn undo_template(&self, cleanup: &mut Vec<WorktreeError>, remaining: &mut Vec<String>) {
+        let Some(dir) = &self.template else {
+            return;
+        };
+        match self.worktree.owns_dir(dir) {
+            Ok(true) => {
+                for (name, file) in &self.files {
+                    match self
+                        .worktree
+                        .remove_created(&format!("{}/{name}", dir.path), file)
+                    {
+                        Ok(())
+                        | Err(
+                            WorktreeError::Changed { .. }
+                            | WorktreeError::Link { .. }
+                            | WorktreeError::NotRegular { .. },
+                        ) => {}
+                        Err(err) => cleanup.push(err),
+                    }
+                }
+                if let Err(err) = self.worktree.prune_created_dir(dir) {
+                    cleanup.push(err);
+                }
+            }
+            Ok(false) => {}
+            Err(err) => cleanup.push(err),
+        }
+        // What cannot be looked at may remain too.
+        if self.worktree.exists(&dir.path).unwrap_or(true) {
+            remaining.push(dir.path.clone());
         }
     }
 }
 
-impl Drop for Undo<'_> {
-    fn drop(&mut self) {
-        if !self.committed {
-            self.run();
-        }
-    }
+/// `path` as an error names it, `.` for the root.
+fn shown(path: &str) -> String {
+    if path.is_empty() { "." } else { path }.to_owned()
 }
 
 /// Start a canon named `name` in `root`, with its standards under `path`.
@@ -79,7 +131,8 @@ impl Drop for Undo<'_> {
 /// staged whole and renamed into place, then `canon.toml` is published
 /// without replacing anything, so a declaration another writer placed after
 /// the check is kept byte-for-byte and reported as a conflict; a failure on
-/// the way rolls back unchanged files and empty directories this run created
+/// the way, one after either rename or link included, rolls back unchanged
+/// files and empty directories this run created and reports what it could not
 /// (STD-03 R4, R5, R6).
 pub(super) fn create(
     _ctx: &Ctx<'_>,
@@ -102,33 +155,33 @@ pub(super) fn create(
         created: Vec::new(),
         template: None,
         files: Vec::new(),
-        committed: false,
     };
-    for target in std::iter::once(&template).chain(files.iter()) {
-        let exists = if target == &template {
-            worktree.exists_unlinked(target)
-        } else {
-            worktree.exists(target)
-        };
-        if exists? {
-            return Err(Error::Exists {
-                root,
-                path: target.clone(),
-            });
+    let written = vacant(&worktree, &template, &files)
+        .and_then(|()| write(&mut undo, &path, &template, &declaration));
+    match written {
+        Ok(()) => Ok(Outcome::Created { root, path, files }),
+        Err(WorktreeError::Exists { path }) => Err(undo.run(Error::Exists { root, path })),
+        Err(err) => Err(undo.run(err.into())),
+    }
+}
+
+/// Refuse with [`WorktreeError::Exists`] when anything is at `template` or
+/// at one of `files`.
+fn vacant(worktree: &Worktree, template: &str, files: &[String]) -> Result<(), WorktreeError> {
+    let taken = |path: &str| {
+        Err(WorktreeError::Exists {
+            path: path.to_owned(),
+        })
+    };
+    if worktree.exists_unlinked(template)? {
+        return taken(template);
+    }
+    for file in files {
+        if worktree.exists(file)? {
+            return taken(file);
         }
     }
-    write(&mut undo, &path, &template, &declaration).map_err(|err| {
-        if let WorktreeError::Exists { path } = err {
-            Error::Exists {
-                root: root.clone(),
-                path,
-            }
-        } else {
-            err.into()
-        }
-    })?;
-    undo.committed = true;
-    Ok(Outcome::Created { root, path, files })
+    Ok(())
 }
 
 /// Stage the template under `path`, rename it to `template`, then publish

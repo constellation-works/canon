@@ -38,7 +38,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 | [format/](../../crates/canon-core/src/format/) | Pure format 1 and 2 parsers (`canon.toml`, frontmatter, rule bullets, `rules.toml`, `date` leaf), one-line-per-block check, `lint::canon` (stable codes), and `vendor` sync bytes |
 | [worktree/](../../crates/canon-core/src/worktree/) | `Worktree`, the core's sole file-access module (STD-02 R47): reads, mode-keeping atomic writes, `tree`, `stamp`, and root locks; refuses escapes, links (but for `follow`), and `.git` |
 | [git/](../../crates/canon-core/src/git/) | `Repository` over sealed `cw_git::Git` (commits, trees, blobs, file names, history walks) plus crate-private `mirror::Mirror` (operator-profile canon clones under the data dir) and `mirror::published` (operator-profile sync provenance check); outside the crate only `Repository::{new, commit, tree}` and `Error` are public |
-| [script/](../../crates/canon-core/src/script/) | Crate-private `Script` (adopter `check.sh` with deadline, process group, capped output, `VARS`) and `Call` (no-shell programs answering JSON on stdout: inbox backends, which take JSON on stdin, and scribe, which takes arguments; redacts stderr diagnostics and, for commands that write, saves those it shortens); public are `DEADLINE`, `Ended`, and `Error`, `CallError` and `Why`, which the public app errors carry |
+| [script/](../../crates/canon-core/src/script/) | Crate-private `Script` (an adopter's `check.sh`) and `Call` (configured JSON programs), [described below](#working-tree-git-and-subprocess-boundaries); public are `DEADLINE`, `Ended`, and `Error`, `CallError` and `Why`, which the public app errors carry |
 | [redact.rs](../../crates/canon-core/src/redact.rs) | Pure single redactor (`Redactor`, `SECRET_VARS`) shared by inbox persistence and subprocess diagnostics |
 | [composition.rs](../../crates/canon-core/src/composition.rs) | `start`, `Runtime`, `State`, and data-directory resolution (`--root` > `CANON_ROOT` > `$HOME/.canon`) |
 | [environment.rs](../../crates/canon-core/src/environment.rs) | `capture_env`, the single process-environment snapshot |
@@ -49,10 +49,10 @@ Each app declares the sibling apps it may import directly. The declared graph is
 
 | App | Audited | Allowed sibling imports | What it does |
 |---|---|---|---|
-| `adopt` | mutating | `fetch`, `sync` | Edits declared standards in `canon.toml` under an exclusive advisory lock on the repository directory, after looking added ids up in the canon without it; lists what the canon offers. Reads the mirror through `sync`'s `locate` and `head`, and to add ids fills a missing one through `fetch`'s `fill`; a listing only reads, and a removal reads no canon |
+| `adopt` | mutating | `fetch`, `sync` | Edits declared standards in `canon.toml` under an exclusive advisory lock on the repository directory; lists what the canon offers ([more](#adopt-baseline-and-check-in-detail)) |
 | `amend` | yes | none | Writes one linted change to a canon's working tree under a data-dir lock; pure `text/` writers edit prose |
-| `baseline` | yes | `check`, `fetch` | Runs the scripts through `check`'s scan, then lowers each `canon.baseline` entry to the current count, removes one at zero, and, for a rule `--admit` names that has a deviation, records its current counts; the file is stamped and read without a lock and written whole under the worktree lock only while unchanged |
-| `check` | no | `fetch`, `lint`, `resolve`, `sync` | Runs `check.sh` unlocked between two shared-lock generation stamps (refusing if stamps differ), reports adopter declaration problems via `lint::adopter_problems`, and measures pin distance; with `--base`, refuses a `canon.baseline` entry new or higher than there while its standard's pinned tree is unchanged; with `--by-rule`, counts findings, files and baseline totals per rule, stamping `canon.baseline` before the scripts and refusing `concurrent_edit` when it differs from that stamp after a scan that ran to a count (a baseline the checker cannot read or parse is `check_cannot_run` first; a file absent at both points is not seen) |
+| `baseline` | yes | `check`, `fetch` | Runs the scripts through `check`'s scan, then rewrites `canon.baseline` to the current counts ([more](#adopt-baseline-and-check-in-detail)) |
+| `check` | no | `fetch`, `lint`, `resolve`, `sync` | Runs `check.sh`, reports adopter declaration problems via `lint::adopter_problems`, and measures pin distance; compares or counts the baseline with `--base` and `--by-rule` ([more](#adopt-baseline-and-check-in-detail)) |
 | `fetch` | yes | none | Clones or updates the mirror of the declared canon, or of one at a given URL when none is declared, and owns the declaration reader shared with `sync` and `adopt`, and the fill `adopt` runs when there is no mirror |
 | `inbox` | mutating | `amend` | Files, lists, shows, drafts, resolves, imports scribe `standard` entries as corrections, and runs `amend --item` via store or command backend |
 | `init` | yes | none | Initializes a new canon with `canon.toml` and the shipped standard template |
@@ -76,9 +76,23 @@ Each app declares the sibling apps it may import directly. The declared graph is
 Additional per-app details:
 
 - **`amend` operations:** Supports `create`, `add`, `change`, `retire`, `merge`, and `editorial`, plus format 2 operations `convert`, `place`, `transfer`, `split`, `subgroup`, `status`, `principle`, `retire-standard`, and the single `renumber`.
-- **`check` and `sync` concurrency:** `check` never holds its shared advisory lock while `check.sh` runs. It holds it once before, to read the pins, check that a format 2 `check.sh` is current, compare `--base` and take the generation stamp, and once after, to take the second stamp. Checks therefore overlap, and a `sync` that writes between the stamps is detected and refused. `sync` owns the canon-commit reader and generation stamp shared with `check`.
-- **`check` failure details:** `check/failure.rs` holds the one selection of the first failure line (the text after the first `FAIL: `, else the first line that is not blank) and the one description of how the script ended. An ordinary check reads them through `Outcome::failure()`: the detail is absent when nothing was printed, and a script that could not run is described without its output. `--by-rule` and `baseline` read them in `scan`, which reads a `canon check: cannot run` line before the exit, falls back to `it printed nothing`, and adds the first line that is not blank to the description.
+- **`check` and `sync` concurrency:** `check` never holds its shared advisory lock while `check.sh` runs. It holds it once before, to read the pins, check that a format 2 `check.sh` is current, compare `--base` and take the generation stamp, and once after, to take the second stamp.
+- **What that allows:** Checks overlap, and a `sync` that writes between the stamps is detected and refused. `sync` owns the canon-commit reader and generation stamp shared with `check`.
+- **The repository walk:** Every run that needs the repository's file names for the profile in effect (a format 2 lock with a declared profile) walks it before the first hold. It then reads the pins again under the lock, and refuses `concurrent_edit` when they changed.
+- **`check` failure details:** `check/failure.rs` holds the one selection of the first failure line (the text after the first `FAIL: `, else the first line that is not blank) and the one description of how the script ended.
+- **Who reads them:** An ordinary check reads them through `Outcome::failure()`: the detail is absent when nothing was printed, and a script that could not run is described without its output.
+- **In `scan`:** `--by-rule` and `baseline` read them in `scan`, which reads a `canon check: cannot run` line before the exit, falls back to `it printed nothing`, and adds the first line that is not blank to the description.
 - **`inbox` backends and isolation:** Uses either `canon-store` or the command named by `<root>/config.toml`, never both; bad rows are isolated and refused by id. `inbox` exports `unresolved()` for `status`.
+
+### `adopt`, `baseline` and `check` in detail
+
+- **`adopt`, looking ids up:** The ids to add are looked up in the canon without the lock. It reads the mirror through `sync`'s `locate` and `head`, and to add ids fills a missing one through `fetch`'s `fill`. A listing only reads, and a removal reads no canon.
+- **`baseline`, the rewrite:** It lowers each `canon.baseline` entry to the current count and removes one at zero. For a rule `--admit` names that has a deviation, it records that rule's current counts.
+- **`baseline`, the write:** The file is stamped and read without a lock. It is written whole, or removed when no entry is left, under the worktree lock and only while unchanged.
+- **`check`, the run:** `check.sh` runs unlocked between two shared-lock generation stamps, and a run whose stamps differ is refused.
+- **`check --base`:** A `canon.baseline` entry that is new or higher than at the base is refused while its standard's pinned tree is unchanged.
+- **`check --by-rule`:** It counts findings, files and baseline totals per rule. It stamps `canon.baseline` before the scripts and refuses `concurrent_edit` when the file differs from that stamp after a scan that ran to a count.
+- **`check --by-rule`, a bad baseline:** One the checker cannot read or parse is `check_cannot_run` first, and a file absent at both points is not seen.
 
 ## Dependencies
 
@@ -112,7 +126,7 @@ app/                 Defines one app per subject; imports composition, format, g
     rule.rs          pure: refuses an id the canon lacks or retired, and lists the ones it offers
   baseline/
     mod.rs           Command, Outcome, Refusal, Error, exec, as for init; BaselineApp (audited)
-    write.rs         one flow: --admit and its deviation checked, the declaration, baseline and vendored copy stamped and read, the scripts run through check's scan without a lock, then under the worktree lock the stamps compared and the file written whole, or removed when empty
+    write.rs         one flow: --admit and its deviation checked, the declaration, baseline and vendored copy stamped and read, the scripts run through check's scan without a lock, then under the worktree lock the stamps compared and the file written whole, or removed when no entry is left
     rule.rs          pure: the admitted rule, whether a deviation allows it, the counts by rule and path, the rewrite that only lowers but for the admitted rule
   check/
     mod.rs           Command, Outcome, Error, exec, as for init; CheckApp (nothing audited); the bound on listed findings; scan (shared with baseline); Outcome::failure and its ScriptFailure, for the surface
@@ -120,13 +134,13 @@ app/                 Defines one app per subject; imports composition, format, g
     failure.rs       pure: the first failure a script printed and how it ended in words, for Outcome::failure and report.rs
     report.rs        with --by-rule: canon.toml stamped before the declaration is read and refused as concurrent_edit when it differs after the scan returns (before the scan's refusal), check.sh run via execute, its finding lines (scan, shared with baseline), the baseline stamped and read before it and refused as concurrent_edit if it differs from the stamp after a scan that ran to a count, then the counts
     rule.rs          pure: the ratchet for --base, and for --by-rule the finding line's grammar, the counts per rule with the baseline's total, and the bounded list
-    run.rs           two flows: check (declaration, each pin measured against the canon when reachable, then the shared repository lock with the pins re-read (refused as concurrent_edit if changed) and the generation stamped, then check.sh unlocked and the declaration's problems read, then the stamp again under the lock (refused as concurrent_edit if changed)); execute, the run without the measuring or --base, for --by-rule and baseline
+    run.rs           two flows: check (declaration, each pin measured against the canon when reachable, then the shared repository lock with the pins re-read (refused as concurrent_edit if changed) and the generation stamped, then check.sh unlocked and the declaration's problems read, then the stamp again under the lock (refused as concurrent_edit if changed)); execute, the run without the measuring or --base, for --by-rule and baseline; both walk the repository for the profile in effect before the lock
   fetch/
     mod.rs           Command, Outcome, Error, exec, as for init; FetchApp (audited); the declaration's reading
     update.rs        one flow: the declared URL or the given one, then its mirror cloned or updated (fill, shared with adopt)
   init/
     mod.rs           Command, Outcome, Error, exec (forwards to cw_app::exec); InitApp: cw_app::App (audited)
-    create.rs        one flow: canon.toml's text built and parsed in memory, then the template staged and renamed into place and canon.toml written
+    create.rs        one flow: canon.toml's text built and parsed in memory, then the template staged and renamed into place and canon.toml written; a failure undoes what this run created and names what it could not
     template/        the five files a new standard starts from, shipped in the binary
   lint/
     mod.rs           Command, Outcome, Error, exec, as for init; LintApp: cw_app::App (nothing audited)
@@ -227,13 +241,15 @@ composition.rs       Builds the runtime from the captured environment; imports s
 
 ### App surface and command lifecycle
 
-An app's public surface is `Command`, `Outcome`, its typed `Error`, and `exec(runtime, origin, command) -> Finished<Outcome>`. `exec` is a one-line forward to `cw_app::exec`, which writes the start audit line for mutating commands (recorded as failed until settled), runs the app, translates its error once, and returns the pending record for the surface to settle after rendering.
+An app's public surface is `Command`, `Outcome`, its typed `Error`, and `exec(runtime, origin, command) -> Finished<Outcome>`. `exec` is a one-line forward to `cw_app::exec`, which writes the start audit line for mutating commands (its status is `unknown` until the outcome line settles it), runs the app, translates its error once, and returns the pending record for the surface to settle after rendering.
 
 Each app implements `cw_app::App` on a crate-private marker naming its runtime state (`State`), which commands are audited, its `run` dispatch, and the audit target id. `scripts/check-dependency-direction.sh` forbids calling `run` outside the chokepoint.
 
 A flow receives `Ctx` (`cw_app::Ctx<'_, State>`) for `State`, the clock, and the actor. Store-backed flows (`inbox` with the built-in store, and `setup`) read earlier state from `store.read()` or `read_before_write()` and commit in `store.write(|tx| …)`. `inbox` assigns ids and re-decides transitions inside the closure; `setup` instead holds the store's `setup` lock across its reads and writes.
 
-An app may call another app only through what the other app's `mod.rs` exports. Every app declares its submodules private (`mod name;`) and re-exports what other apps need with `pub(crate) use`; `scripts/check-dependency-direction.sh` rejects a `pub` or `pub(crate)` submodule in any `app/*/mod.rs`. Each app may import only the sibling apps declared in [Apps in `app/`](#apps-in-app), and each `format/` subdomain only the sibling subdomains declared in [Subdomains in `format/`](#subdomains-in-format); `scripts/check-dependency-direction.sh` rejects any undeclared import, alias, qualified path or re-export and any declared cycle (STD-02 R61). There is no `common`, `shared`, or `util` app: shared code belongs in the lower app.
+An app may call another app only through what the other app's `mod.rs` exports. Every app declares its submodules private (`mod name;`) and re-exports what other apps need with `pub(crate) use`; `scripts/check-dependency-direction.sh` rejects a `pub` or `pub(crate)` submodule in any `app/*/mod.rs`.
+
+Each app may import only the sibling apps declared in [Apps in `app/`](#apps-in-app), and each `format/` subdomain only the sibling subdomains declared in [Subdomains in `format/`](#subdomains-in-format). The same script rejects any undeclared import, alias, qualified path or re-export and any declared cycle (STD-02 R61). There is no `common`, `shared`, or `util` app: shared code belongs in the lower app.
 
 ### Error translation
 
@@ -249,7 +265,14 @@ Each unit keeps a typed error enum for internal matching (an app's `Error`, comp
 
 ### Working tree, git, and subprocess boundaries
 
-- **`worktree/`:** The core's one file-access module (STD-02 R47), because a canon's or adopter's working tree is the core's subject. It takes the root from its caller, reads no environment, never imports `app/`, and refuses paths leaving the root or crossing links (STD-05); the one exception is `follow`, which resolves a link at a path's end within the root for `sync`'s instruction file. The store's files in the data directory stay `canon-store`'s through `cw-fs`; canon mirrors under `<data dir>/canons` are reached through `worktree/` and `git`.
-- **`git/`:** Canon's adapter over `cw_git::Git::sealed` (cleared env, deadline, capped output, discovery confined to root). It takes the root and search path from its caller, skips `.DS_Store`, checks size caps before reading blobs, maps trees to `Tree`, and assigns canon error codes. Only two crate-private networked paths use `cw_git::Git::operator` with the allow-listed fetch variables (operator git config, credential helpers, ssh agent, proxies): `mirror::Mirror` (canon clones and fetches under the data dir) and `mirror::published` (sync's provenance check — `ls-remote` plus an objects-only fetch of missing tips).
-- **`script/` (`<path>/check.sh`):** The only core module that names `cw_supervise` (`scripts/check-dependency-direction.sh` enforces this). It expects the sync-generated copy but does not verify it. `check`, not `script/`, refuses a `<path>/check.sh` that leaves the root or crosses a link before launching it. `cw-supervise` bounds process group, deadline, and per-pipe 1 MiB caps (up to 2 MiB held transiently during capture), and `script/` inspects all captured stderr for cannot-run and refused-run diagnostics before trimming and enforces one combined 1 MiB output and display cap (keeping up to the first 64 KiB of stderr and trimming stdout when needed) before counting, display, or baseline writes while keeping stdout separate from stderr so only stdout lines count as findings. The child gets only `VARS`; integrity checks run inside the script, so callers must trust the checkout. `sync` runs no script.
-- **`script/` (`Call`):** Runs an operator-configured program (an inbox backend in `<root>/config.toml`, or scribe) under `cw-supervise` with no shell, an argv the caller builds, JSON on stdin for an inbox backend (scribe takes its request as arguments), an environment limited to `PATH`, `HOME`, and caller-allowed variables, and an answer size cap.
+- **`worktree/`:** The core's one file-access module (STD-02 R47), because a canon's or adopter's working tree is the core's subject. It takes the root from its caller, reads no environment, never imports `app/`, and refuses paths leaving the root or crossing links (STD-05).
+- **`follow`:** The one exception in `worktree/`: it resolves a link at a path's end within the root, for `sync`'s instruction file.
+- **Data directory files:** The store's files stay `canon-store`'s through `cw-fs`; canon mirrors under `<data dir>/canons` are reached through `worktree/` and `git`.
+- **`git/`:** Canon's adapter over `cw_git::Git::sealed` (cleared env, deadline, capped output, discovery confined to root). It takes the root and search path from its caller, skips `.DS_Store`, checks size caps before reading blobs, maps trees to `Tree`, and assigns canon error codes.
+- **Networked Git:** Only two crate-private paths use `cw_git::Git::operator` with the allow-listed fetch variables (operator git config, credential helpers, ssh agent, proxies). `mirror::Mirror` clones and fetches canons under the data dir. `mirror::published` is sync's provenance check: `ls-remote` plus an objects-only fetch of missing tips.
+- **`script/`:** The only core module that names `cw_supervise` (`scripts/check-dependency-direction.sh` enforces this).
+- **`Script` (`<path>/check.sh`):** It expects the sync-generated copy but does not verify it. `check`, not `script/`, refuses a `<path>/check.sh` that leaves the root or crosses a link before launching it. The child gets only `VARS`; integrity checks run inside the script, so callers must trust the checkout. `sync` runs no script.
+- **`Script`, bounds:** `cw-supervise` bounds process group, deadline, and per-pipe 1 MiB caps (up to 2 MiB held transiently during capture).
+- **`Script`, output:** It inspects all captured stderr for cannot-run and refused-run diagnostics before trimming. It then enforces one combined 1 MiB output and display cap before counting, display, or baseline writes, keeping up to the first 64 KiB of stderr and trimming stdout when needed. Stdout stays separate from stderr, so only stdout lines count as findings.
+- **`Call`:** Runs an operator-configured program (an inbox backend in `<root>/config.toml`, or scribe) under `cw-supervise` with no shell, an argv the caller builds, an environment limited to `PATH`, `HOME`, and caller-allowed variables, and an answer size cap. The program answers JSON on stdout; an inbox backend takes JSON on stdin, and scribe takes its request as arguments.
+- **`Call`, diagnostics:** It redacts stderr diagnostics and, for commands that write, saves those it shortens.

@@ -8,7 +8,7 @@ use super::probe::dir_removal_failure;
 #[cfg(unix)]
 use super::same_file;
 use super::write::sync_dir;
-use super::{Error, Worktree, join};
+use super::{Error, Worktree, join, metadata_if_present};
 
 /// A link's owner, its holder's owner and mode, and its target's directories.
 #[cfg(unix)]
@@ -231,7 +231,7 @@ impl Worktree {
 
     /// Track the created directory's new name even if syncing the rename fails.
     pub(crate) fn rename_created_dir(&self, dir: &mut CreatedDir, to: &str) -> Result<(), Error> {
-        if !self.owns_dir(dir) {
+        if !self.owns_dir(dir)? {
             return Err(Error::Changed {
                 path: dir.path.clone(),
             });
@@ -278,16 +278,26 @@ impl Worktree {
     }
 
     /// Whether the original directory still occupies its recorded name.
-    pub(crate) fn owns_dir(&self, dir: &CreatedDir) -> bool {
-        self.created_dir_path(dir).is_some()
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the name or the directory cannot be looked at.
+    pub(crate) fn owns_dir(&self, dir: &CreatedDir) -> Result<bool, Error> {
+        Ok(self.created_dir_path(dir)?.is_some())
     }
 
     /// Prune a created directory only if its name still identifies it and
-    /// the filesystem confirms it is empty at removal.
-    pub(crate) fn prune_created_dir(&self, dir: &CreatedDir) {
-        if let Some(full) = self.created_dir_path(dir) {
-            prune_empty(&full).ok();
+    /// the filesystem confirms it is empty at removal. A directory that is
+    /// replaced, gone or not empty is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the directory cannot be looked at or removed.
+    pub(crate) fn prune_created_dir(&self, dir: &CreatedDir) -> Result<(), Error> {
+        if let Some(full) = self.created_dir_path(dir)? {
+            prune_empty(&full).map_err(|source| self.dir_failure(dir, source))?;
         }
+        Ok(())
     }
 
     /// A trailing separator or dot would make a metadata lookup follow a
@@ -310,24 +320,46 @@ impl Worktree {
         }
     }
 
-    fn created_dir_path(&self, dir: &CreatedDir) -> Option<PathBuf> {
+    /// The path of `dir` while its name still identifies it; `None` when it
+    /// is gone or replaced, or its name now crosses a link or a file.
+    fn created_dir_path(&self, dir: &CreatedDir) -> Result<Option<PathBuf>, Error> {
         let full = if dir.path.is_empty() {
             self.normalized_root()
         } else {
-            self.contained(&dir.path).ok()?
+            match self.contained(&dir.path) {
+                Ok(full) => full,
+                Err(Error::Link { .. } | Error::NotRegular { .. }) => return Ok(None),
+                Err(err) => return Err(err),
+            }
         };
-        let named = std::fs::symlink_metadata(&full).ok()?;
+        let Some(named) = metadata_if_present(&dir.path, &full)? else {
+            return Ok(None);
+        };
         if !named.is_dir() {
-            return None;
+            return Ok(None);
         }
         #[cfg(unix)]
         {
-            let held = dir.handle.metadata().ok()?;
+            let held = dir
+                .handle
+                .metadata()
+                .map_err(|source| self.dir_failure(dir, source))?;
             if !same_file(&named, &held) {
-                return None;
+                return Ok(None);
             }
         }
-        Some(full)
+        Ok(Some(full))
+    }
+
+    /// The operating system's failure on `dir`, named by the root itself
+    /// when `dir` is the root.
+    fn dir_failure(&self, dir: &CreatedDir, source: std::io::Error) -> Error {
+        let path = if dir.path.is_empty() {
+            self.root.display().to_string()
+        } else {
+            dir.path.clone()
+        };
+        Error::Io { path, source }
     }
 
     fn rename_dir_with(&self, from: &str, to: &str, renamed: impl FnOnce()) -> Result<(), Error> {

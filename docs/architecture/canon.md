@@ -4,7 +4,7 @@ summary: "The canon binary crate as it is: the command line, each command's view
 reader: "Someone adding or changing a CLI command, output view, error remedy or MCP tool in the canon crate"
 question: "What does the canon binary crate own, how are its modules laid out, and how do CLI and MCP dispatch work?"
 created_date: 2026-11-25
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 ---
 
 # canon
@@ -12,6 +12,14 @@ updated_date: 2026-12-30
 The `canon` binary crate owns the CLI command tree, payload rendering, error remedies, and MCP server, delegating all domain rules and persistence to `canon-core`.
 
 The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](../../ARCHITECTURE.md#crates) apply here, and the crate's module tree is [below](#canon-binary). For design intent, see the [feature board](../design/FEATURES.md) or the scaffold [design](../design/_archived/scaffold/2_design.md).
+
+## Contents
+
+- [What it owns](#what-it-owns)
+- [Main modules](#main-modules)
+- [Dependencies](#dependencies)
+- [Entry points](#entry-points)
+- [`canon` (binary)](#canon-binary)
 
 ## What it owns
 
@@ -83,7 +91,49 @@ The `check` handler takes how the adopter's script failed from the `check` app's
 
 `main` asks `canon-core` to capture the process environment once (`canon_core::capture_env()`, over `cw_app::Env::capture()`), then reads process arguments once; no environment read lives in this crate (STD-02 R7). `lib.rs` probes streams once and lets `cw-cli`'s `Terminal::decide` interpret `CANON_FORMAT`, `NO_COLOR`, `CLICOLOR_FORCE`, `TERM`, and `COLUMNS` to pick colour, width, and output mode; `cw-cli`'s logging setup reads `CANON_LOG`.
 
-`canon` keeps no terminal detection, colour logic, sink, table layout, or logging setup of its own: `output/` is the CLI rendering path, writing payloads and errors through `cw-cli`'s sink, and CLI errors and usage errors reach stderr and their exit codes through `cw-cli`'s `Sink::report`, which returns the `Exit` for the error's `Kind`; `error.rs` supplies remedy text (`hint`) for ordinary errors and surface-own error codes, but `usage_error` has no `hint` entry, so a usage error's `hint` is `null` unless the parse-error path supplies one. `finish_parse_error` in `crates/canon/src/output/common/error.rs#finish_parse_error` branches on clap's rendering. Only `canon` (`crates/canon/src/cli.rs#Cli`) and `canon inbox` (`crates/canon/src/command/inbox.rs#InboxArgs`) set `arg_required_else_help`; the help-only case is either command invoked with no arguments of its own — bare `canon`, bare `canon inbox`, `canon --json inbox` (the flag belongs to the root, so `inbox` itself is empty), or `CANON_FORMAT=json canon inbox` — where clap renders full help with no `error:` prefix (`DisplayHelpOnMissingArgumentOrSubcommand`). There, `help_only_usage_message` in `crates/canon/src/output/common/error.rs#help_only_usage_message` synthesizes the `error:` message from help's `Usage:` line — for both configured commands, `'<command>' requires a subcommand; run '<command> --help' for available commands` — so the remedy is inside the message itself: in JSON mode the single `usage_error` object carries it in `error` with `hint: null`, and in text mode `Sink::report` writes that `error:` line and clap's full help follows unchanged through `Sink::notice_lines`, stdout empty, exit 2. Every other parse failure takes the normal branch, whose rendering starts with `error: `: a missing required argument such as `canon inbox show` without `<ID>` (no `arg_required_else_help` there), a missing subcommand once a flag is given to that command (`canon inbox --json`, `canon --json`, `canon --root .`), or an unknown flag or subcommand. In text mode `Sink::report` writes clap's first line as the `error:` line and the remaining lines — the named argument, usage and tips, never full help — follow through `Sink::notice_lines`. In JSON mode `json_usage` in `crates/canon/src/output/common/error.rs#json_usage` joins the lines naming the missing argument or subcommands to `error` and puts the remaining usage and tip lines in `hint` (for `canon inbox --json`, `error` is `'canon inbox' requires a subcommand but one was not provided [subcommands: …]` and `hint` holds the usage line and `--help` tip), again exit 2 with stdout empty. `tracing` diagnostics are a separate channel: they go to stderr through the subscriber `lib.rs` installs with `cw-cli` logging, never through the sink and never to stdout.
+`canon` keeps no terminal detection, colour logic, sink, table layout, or logging setup of its own. `output/` is the CLI rendering path, writing payloads and errors through `cw-cli`'s sink. CLI errors and usage errors reach stderr and their exit codes through `cw-cli`'s `Sink::report`, which returns the `Exit` for the error's `Kind`.
+
+`error.rs` supplies remedy text (`hint`) for ordinary errors and surface-own error codes. `usage_error` has no `hint` entry, so a usage error's `hint` is `null` unless the parse-error path supplies one.
+
+`tracing` diagnostics are a separate channel: they go to stderr through the subscriber `lib.rs` installs with `cw-cli` logging, never through the sink and never to stdout.
+
+### Parse failures
+
+`finish_parse_error` in `crates/canon/src/output/common/error.rs#finish_parse_error` branches on clap's rendering. Both branches leave stdout empty and exit 2.
+
+| Branch | When | clap's rendering |
+|---|---|---|
+| Help-only | `canon` or `canon inbox` invoked with no arguments of its own | Full help with no `error:` prefix (`DisplayHelpOnMissingArgumentOrSubcommand`) |
+| Normal | Every other parse failure | Starts with `error: ` |
+
+#### The help-only branch
+
+Only `canon` (`crates/canon/src/cli.rs#Cli`) and `canon inbox` (`crates/canon/src/command/inbox.rs#InboxArgs`) set `arg_required_else_help`. The invocations that reach this branch are:
+
+- bare `canon`;
+- bare `canon inbox`;
+- `canon --json inbox`, since the flag belongs to the root and `inbox` itself is empty;
+- `CANON_FORMAT=json canon inbox`.
+
+`help_only_usage_message` in `crates/canon/src/output/common/error.rs#help_only_usage_message` synthesizes the `error:` message from help's `Usage:` line. For both commands it reads `'<command>' requires a subcommand; run '<command> --help' for available commands`, so the remedy is inside the message itself.
+
+- **JSON mode:** the single `usage_error` object carries the message in `error`, with `hint: null`.
+- **Text mode:** `Sink::report` writes the `error:` line, and clap's full help follows unchanged through `Sink::notice_lines`.
+
+#### The normal branch
+
+The failures that reach it are:
+
+- a missing required argument, such as `canon inbox show` without `<ID>` (no `arg_required_else_help` there);
+- a missing subcommand once a flag is given to that command (`canon inbox --json`, `canon --json`, `canon --root .`);
+- an unknown flag or subcommand.
+
+Each mode reports them its own way:
+
+- **Text mode:** `Sink::report` writes clap's first line as the `error:` line. The remaining lines (the named argument, usage and tips, never full help) follow through `Sink::notice_lines`.
+- **JSON mode:** `json_usage` in `crates/canon/src/output/common/error.rs#json_usage` joins the lines naming the missing argument or subcommands to `error` and puts the remaining usage and tip lines in `hint`.
+
+For `canon inbox --json`, `error` is `'canon inbox' requires a subcommand but one was not provided [subcommands: …]` and `hint` holds the usage line and `--help` tip.
 
 ### MCP surface
 
@@ -91,7 +141,9 @@ The MCP surface is a second mapping onto the same commands, not a separate set; 
 
 Each tool wraps its input in `Command` and calls `command::run`, reaching `app::<app>::exec` and `cw_app::exec` with no rules, store calls, or file access of its own. It serializes `Payload` (the same value `--json` prints), attaches audit warnings under `warnings`, and reports command errors through `cw-mcp`.
 
-The server runs against the `Runtime` that `run` started from the captured `Env`, reads no environment itself, and writes nothing to stdout outside the protocol: stdout carries only `cw-mcp`'s MCP protocol stream, while `tracing` diagnostics emitted by `mcp::call` (for example its audit and store warnings) go to stderr through the subscriber `run` initializes with `cw-cli` logging before serving MCP — separately from `output/`'s CLI rendering through the sink, which does not write the MCP stream. Each call sets `Origin` to the `mcp` surface and the client's name so the audit log distinguishes CLI and MCP invocations.
+The server runs against the `Runtime` that `run` started from the captured `Env` and reads no environment itself. Each call sets `Origin` to the `mcp` surface and the client's name so the audit log distinguishes CLI and MCP invocations.
+
+It writes nothing to stdout outside the protocol: stdout carries only `cw-mcp`'s MCP protocol stream. `tracing` diagnostics emitted by `mcp::call` (for example its audit and store warnings) go to stderr through the subscriber `run` initializes with `cw-cli` logging before serving MCP. That is separate from `output/`'s CLI rendering through the sink, which does not write the MCP stream.
 
 ### Adding a command or MCP tool
 

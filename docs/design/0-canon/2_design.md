@@ -7,14 +7,15 @@ status: Accepted
 feature: 0-canon
 type: design
 doc_role: design
-summary: "Approved design, nothing built: the canon format (`canon.toml`, five prose files, a tool-owned `rules.toml`, portable `checks/`), `canon amend` with origin, check kind and merge, vendoring with the adopter's own declaration and a lock, the inbox of gaps, misses and corrections, status, the agent surface, the Orbit and scribe adapters, and the migration of the constellation canon and plugin."
+summary: "Approved design, built but for the last migration steps: the canon format (`canon.toml`, five prose files, a tool-owned `rules.toml`, portable `checks/`), `canon amend` with origin, check kind and merge, vendoring with the adopter's own declaration and a lock, the inbox of gaps, misses and corrections, status, the agent surface, the Orbit and scribe adapters, and the migration of the constellation canon and plugin."
 ---
 
 # Design: canon
 
-The owner approved this design on 2026-11-29. Nothing here is built. Where the design
-changes how the standards plugin behaves today, it says so and gives the reason. Facts about
-today's plugin were read from the umbrella's `.orbit-plugin/` directory at constellation `a433a2d`.
+The owner approved this design on 2026-11-29. The tool and its adapters are built; what
+remains of the build is in the [build order](1_overview.md#6-build-order). Where the design
+changes how the standards plugin behaves, it says so and gives the reason. "Today" in this
+document is the day of approval, and facts about that day's plugin were read from the umbrella's `.orbit-plugin/` directory at constellation `a433a2d`.
 
 ## 1. The loop
 
@@ -949,6 +950,6 @@ The build tasks prove these with tests on fixtures, and the tasks' criteria poin
 
 ## Task References
 
-No task is filed yet. The design draws on the private tasks that designed the standards plugin,
+Build commits are cited in the [build order](1_overview.md#6-build-order). The design draws on the private tasks that designed the standards plugin,
 added the vendored gate that STD-11's checks name, and approved standards on the task; none is
 cited here.

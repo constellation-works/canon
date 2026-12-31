@@ -4,12 +4,17 @@ reader: Developers installing canon's agent skill and MCP server for Claude Code
 question: How do you install or remove the canon agent plugin and connect the Orbit plugin?
 summary: Command reference for canon setup, the agent plugin for Claude Code, Codex and Antigravity, and the Orbit plugin.
 created_date: 2026-12-10
-updated_date: 2026-12-26
+updated_date: 2026-12-31
 ---
 
 # Plugins
 
 Install or remove the `canon` skill with `canon setup` (or install from a checkout's marketplace) for Claude Code, Codex, or Antigravity, or connect an Orbit workspace with the Orbit adapter in `plugin/.orbit-plugin/`. Setup writes the skill files, including Antigravity's bundled MCP entry; for Claude Code and Codex, finish MCP registration yourself with the `claude mcp add` / `codex mcp add` commands setup lists (and the matching `mcp remove` commands after `canon setup --remove`).
+
+## Contents
+
+- [Agent plugin](#agent-plugin)
+- [Orbit plugin](#orbit-plugin)
 
 ## Agent plugin
 
@@ -81,7 +86,10 @@ When removing, setup skips any provider whose directory became a link or writabl
 
 Before reading receipts or writing files, both `canon setup` and `canon setup --remove` take `<root>/setup.lock` without waiting. A concurrent run fails with `concurrent_edit`.
 
-Before changing files, setup saves the operation and original install bytes in the private store. If an install is interrupted, rerun `canon setup` with the same provider directories: replay requires each provider's current target to match the saved decision. If `canon setup --remove` is interrupted, replay uses the root recorded in the saved decision instead of resolving a current provider target. Removal can resume with a different or unset provider home, provided the recorded root passes its identity and path guards. After either command is interrupted, setup finishes the saved operation under the lock before applying your current request, even after an upgrade. Edits and links are preserved. A differing file left without a receipt by an older release stays unowned.
+Before changing files, setup saves the operation and original install bytes in the private store. After either command is interrupted, setup finishes the saved operation under the lock before applying your current request, even after an upgrade. Edits and links are preserved. A differing file left without a receipt by an older release stays unowned.
+
+- **An interrupted install:** rerun `canon setup` with the same provider directories. Replay requires each provider's current target to match the saved decision.
+- **An interrupted `canon setup --remove`:** replay uses the root recorded in the saved decision instead of resolving a current provider target. Removal can resume with a different or unset provider home, provided the recorded root passes its identity and path guards.
 
 If recovery cannot verify the decision or the directories required by that operation, setup keeps that provider pending and skips it. Restore the required install target or recorded removal root, and make the guarded directories safe before retrying. Keep the store intact, since deleting it loses ownership records for every provider.
 
@@ -94,10 +102,20 @@ A provider is skipped with its reason in these cases:
 | Named provider's directory is missing | Skipped; create or point the provider directory before rerunning. |
 | `HOME` is unset | Skipped (for Claude Code, only if `CLAUDE_CONFIG_DIR` is also unset). |
 | Guarded directory is writable by group or others | Skipped; run `chmod go-w` on it. |
-| Guarded directory, or a directory above it, is a symbolic link | Skipped; point `CLAUDE_CONFIG_DIR` or `CODEX_HOME` at the real directory, or replace the link. A link above the guarded directories is followed only when it points straight at a directory, with no further link or `..` in its target or on the way to it; the superuser owns the link, the directory holding it and every directory its target names; and none of those directories is writable by group or others unless sticky, such as `/var` on macOS. |
+| Guarded directory, or a directory above it, is a symbolic link | Skipped, unless it is a [link above them that setup follows](#links-setup-follows); point `CLAUDE_CONFIG_DIR` or `CODEX_HOME` at the real directory, or replace the link. |
 | Provider's own plugin manager holds `canon` | Skipped; uninstall the plugin in that harness first. |
 
 Guarded directories include the provider directory, the target directory, and every directory between them. For Codex this includes `HOME`, `~/.agents`, and `~/.agents/skills`; for Antigravity, `~/.gemini`, `~/.gemini/config`, and `~/.gemini/config/plugins`; for Claude Code, its config directory and `skills/`.
+
+#### Links setup follows
+
+A link above the guarded directories, such as `/var` on macOS, is followed only when all of these hold:
+
+- it points straight at a directory, with no further link or `..` in its target or on the way to it;
+- the superuser owns the link, the directory holding it and every directory its target names;
+- none of those directories is writable by group or others unless sticky.
+
+#### Refusals and output
 
 | Refusal code | When it happens |
 |---|---|

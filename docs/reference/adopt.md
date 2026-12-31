@@ -4,7 +4,7 @@ summary: Command reference for canon adopt, canon fetch and canon sync, declarin
 reader: "Someone adding, updating or removing canon standards in an adopting repository"
 question: "How do you declare adopted standards, mirror a canon, and vendor pinned copies into your repository?"
 created_date: 2026-12-10
-updated_date: 2026-12-27
+updated_date: 2026-12-31
 ---
 
 # Adopt, fetch and sync
@@ -47,7 +47,11 @@ canon adopt --remove STD-03 STD-04
 | `--canon-url <URL>` | none | Create `[adopt]` at the end of `canon.toml` with this URL when absent; with `--list`, the canon to read when there is no `[adopt]` table, or the declared one |
 | `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
 
-When `canon.toml` already has an `[adopt]` table, `--canon-url` changes nothing when ids are added, and `--list` refuses a URL other than the declared one (`canon_url_conflict`). When it starts a table, the URL must meet the rules `sync` applies to a declared URL ([URL rules](#fetch-mirroring-a-canon)): one with embedded credentials or a remote helper is refused with `canon_url_invalid`. A local path is accepted, though `fetch` refuses it later. Without an `[adopt]` table, adding ids or `--list` without `--canon-url` fails with `adopt_not_declared`, while `--remove` fails with `standard_not_adopted` because no id is declared.
+When `canon.toml` already has an `[adopt]` table, `--canon-url` changes nothing when ids are added, and `--list` refuses a URL other than the declared one (`canon_url_conflict`).
+
+When it starts a table, the URL must meet the rules `sync` applies to a declared URL ([URL rules](#fetch-mirroring-a-canon)): one with embedded credentials or a remote helper is refused with `canon_url_invalid`. A local path is accepted, though `fetch` refuses it later.
+
+Without an `[adopt]` table, adding ids or `--list` without `--canon-url` fails with `adopt_not_declared`, while `--remove` fails with `standard_not_adopted` because no id is declared.
 
 Through the [MCP server](mcp.md), the `adopt` tool also rejects an empty `ids` list (`adopt_ids_empty`) and `remove: true` with a non-null `canon_url` (`adopt_remove_canon_url_conflict`), before writing `canon.toml`. On the command line, both are usage errors (`usage_error`, exit 2). `--list` with ids or `--remove` is `usage_error` on both surfaces.
 
@@ -57,7 +61,7 @@ Adding ids and `--list` read the canon at its default commit, from its mirror in
 
 | Mirror | What `adopt` does |
 |---|---|
-| None yet | Adding ids fetches it as [`canon fetch`](#fetch-mirroring-a-canon) does, with your git credentials, and names the URL it fetched in its output. If the fetch fails, `adopt` fails with the fetch's code and leaves `canon.toml` alone. `--list` fetches nothing and refuses with `canon_not_fetched`, naming the whole `canon fetch` command to run, with `--dir` when one was given |
+| None yet | Adding ids fetches it as [`canon fetch`](#fetch-mirroring-a-canon) does ([below](#when-there-is-no-mirror-yet)). `--list` fetches nothing and refuses with `canon_not_fetched` |
 | Present | Reads it as it is and uses no network. Run `canon fetch` to bring it up to date |
 | Cannot exist: the canon is a local path, a `file://` URL or another URL `fetch` does not take | Adds the ids unchecked and warns on stderr. `--list` refuses with `canon_url_unsupported` |
 
@@ -81,17 +85,31 @@ Comments, key order and layout everywhere else stay untouched, including comment
 
 `adopt` does not run the rest of `lint`. Its other checks of a format 2 record read the files beside it against parts of the record that `adopt` does not edit in an existing table. Run `canon lint` next to see every problem; for a format 1 record, `lint` does not read the vendored copy.
 
+#### When there is no mirror yet
+
+Adding ids fetches the canon with your git credentials and names the URL it fetched in its output. If the fetch fails, `adopt` fails with the fetch's code and leaves `canon.toml` alone.
+
+The `canon_not_fetched` refusal of `--list` names the whole `canon fetch` command to run, with `--dir` when one was given.
+
 #### A new table
 
 A new table takes the format of the canon it names: a format 2 canon gives `format = 2`, and a format 1 canon gives a table with no `format` key, which means format 1. A canon that has no mirror, such as one at a local path or a `file://` URL, is not read, so its table is format 1.
 
-A new format 2 table has no `profile`, so every part of each adopted standard applies. A notice on stderr names the profile keys of the canon's `vocabulary.toml` whose `detect` globs match a file in the repository, or says that none does, and that `[adopt] profile` narrows what applies. If walking the repository fails (for example, an unreadable directory or a non-UTF-8 file name), `adopt` still writes the `format = 2` table and the notice says that matching profile keys could not be determined and why. A `profile` you write should list the matched keys: they bind with or without it, and `lint` reports each one it leaves out (`profile_undeclared`). The notice is not in the `--json` payload or the MCP tool result. If that canon's `vocabulary.toml` is missing or invalid, `adopt` refuses with `canon_invalid` and writes nothing; a mirror this run fetched on the way stays, and the refusal names its URL only when this run made that fetch; with a mirror already there, it names none.
+A new format 2 table has no `profile`, so every part of each adopted standard applies. A notice on stderr names the profile keys of the canon's `vocabulary.toml` whose `detect` globs match a file in the repository, or says that none does, and that `[adopt] profile` narrows what applies. The notice is not in the `--json` payload or the MCP tool result.
+
+A `profile` you write should list the matched keys: they bind with or without it, and `lint` reports each one it leaves out (`profile_undeclared`).
+
+If walking the repository fails (for example, an unreadable directory or a non-UTF-8 file name), `adopt` still writes the `format = 2` table. The notice then says that matching profile keys could not be determined and why.
+
+If that canon's `vocabulary.toml` is missing or invalid, `adopt` refuses with `canon_invalid` and writes nothing. A mirror this run fetched on the way stays, and the refusal names its URL only when this run made that fetch; with a mirror already there, it names none.
 
 `canon sync` resolves each id again, against the canon commit it vendors, and refuses an unknown id (`standard_unknown`) or an id that a format 1 canon retired (`standard_retired`), writing nothing. Run [canon check](check.md) to verify the vendored copy's integrity.
 
 ### Adopt locking and concurrent edits
 
-`adopt` reads the canon, and fetches it when needed, without a lock. Then it makes a nonblocking attempt to take an exclusive lock on the repository directory, reads `canon.toml` again and holds the lock through the write. If the lock is held, `adopt` fails with `concurrent_edit`. It fails the same way if `[adopt] canon` came to name another canon than the one the ids were checked against, or if the `[adopt]` table they were to join is gone. `--list` takes no lock, is not audited, and works when the data directory is read-only.
+`adopt` reads the canon, and fetches it when needed, without a lock. Then it makes a nonblocking attempt to take an exclusive lock on the repository directory, reads `canon.toml` again and holds the lock through the write.
+
+If the lock is held, `adopt` fails with `concurrent_edit`. It fails the same way if `[adopt] canon` came to name another canon than the one the ids were checked against, or if the `[adopt]` table they were to join is gone. `--list` takes no lock, is not audited, and works when the data directory is read-only.
 
 Other holders of that lock include another `adopt` on the same repository (even across different Canon [data directories](settings.md)), a `sync` while it compares and writes, and a `check` during its locked pin recheck and stamp before or after `check.sh` runs.
 
@@ -168,7 +186,9 @@ canon sync --canon . --to HEAD --json
 
 ### Fetch: mirroring a canon
 
-`fetch` clones the repository URL in `[adopt] canon` into `<data dir>/canons/` (see [data directory](settings.md)), or updates that mirror if it already exists. In a repository with no `[adopt]` table, pass the URL with `--canon-url <URL>`; it declares nothing. Beside a table, a URL other than the declared one is refused (`canon_url_conflict`, exit 2), so that `fetch` never mirrors another canon than the one you named. Each mirror is a git clone with no checkout, named after the URL and an 8-hex-digit hash of it.
+`fetch` clones the repository URL in `[adopt] canon` into `<data dir>/canons/` (see [data directory](settings.md)), or updates that mirror if it already exists. Each mirror is a git clone with no checkout, named after the URL and an 8-hex-digit hash of it.
+
+In a repository with no `[adopt]` table, pass the URL with `--canon-url <URL>`; it declares nothing. Beside a table, a URL other than the declared one is refused (`canon_url_conflict`, exit 2), so that `fetch` never mirrors another canon than the one you named.
 
 | Flag | Default | Effect |
 |---|---|---|
@@ -237,7 +257,9 @@ After reviewing the diff, run `sh docs/standards/check.sh` (or your configured `
 
 ### Previewing a sync
 
-`canon sync --dry-run` (`dry_run: true` in the MCP tool) shows which rules a sync brings and which of them need a decision, before anything is written. It takes the same `--to`, `--canon`, `--mirrors` and `--dir`, runs the same steps in the same order, the publication check included, and stops before the first write. It writes nothing in the repository, runs no script of the canon, and is not [audited](#audit-log). Like a sync, its publication check may add objects to the mirror or `--canon` clone.
+`canon sync --dry-run` (`dry_run: true` in the MCP tool) shows which rules a sync brings and which of them need a decision, before anything is written. It takes the same `--to`, `--canon`, `--mirrors` and `--dir`, runs the same steps in the same order, the publication check included, and stops before the first write.
+
+It writes nothing in the repository, runs no script of the canon, and is not [audited](#audit-log). Like a sync, its publication check may add objects to the mirror or `--canon` clone.
 
 It refuses with the code `sync` would give for the same state, with two exceptions. It takes the repository lock shared, not exclusive, so a `check` that holds the lock at that moment refuses a `sync` (`concurrent_edit`) and not a preview. As it is not audited, it never fails with `audit_start_failed`.
 
@@ -249,21 +271,43 @@ It prints text in two groups. **Needs a decision** has one line for each of thes
 | A `[[adopt.deviation]]` whose rule changed after the version it cites | Read the deviation again |
 | A declared standard that a format 2 canon retired | Its rules moved or ended; the line says where each went |
 
-A rule and a deviation from it are separate decisions, so such a rule can have two lines. A deviation from a rule of a retired standard has no line of its own; the standard's line says where the rule went. **Comes along** gives a count and the lines for the rest: each vendored standard (the version it moves from and to, or that it is newly vendored), each changelog entry between the old and new pins, new and changed rules that a script checks, those that do not apply here, editorial changes, retired rules, check scripts added, changed or removed, and the files written and removed. The files are those under `[adopt] path`; the managed block and, when a retired standard is removed, `canon.toml` are edited besides.
+A rule and a deviation from it are separate decisions, so such a rule can have two lines. A deviation from a rule of a retired standard has no line of its own; the standard's line says where the rule went.
 
-A rule *applies here* as in [`canon resolve`](resolve.md): in format 2, the standard's common part and the rule's own part are active or deprecated, match the profile in effect and are not declined. In format 1 every rule applies. A script *fully checks* a rule whose `check` in `rules.toml` is `portable` when its `script` is a `checks/<name>.sh` or `checks/<name>.py` file the canon holds. In format 1, a portable rule whose script does not meet that needs a decision, as a rule with no script does. In format 2, a live rule of a part that applies here with such a script makes the canon refused as `canon_invalid` before the preview. A `local` rule needs a decision even when it is not `partial`, because the gate is your repository's own. In format 1 a script whose name starts with a dot checks nothing, because the generated `check.sh` finds scripts by a glob that skips it; format 2 lists each script by its path.
+**Comes along** gives a count and the lines for the rest:
+
+- each vendored standard: the version it moves from and to, or that it is newly vendored;
+- each changelog entry between the old and new pins;
+- new and changed rules that a script checks, and those that do not apply here;
+- editorial changes and retired rules;
+- check scripts added, changed or removed;
+- the files written and removed.
+
+The files are those under `[adopt] path`; the managed block and, when a retired standard is removed, `canon.toml` are edited besides.
+
+A rule *applies here* as in [`canon resolve`](resolve.md): in format 2, the standard's common part and the rule's own part are active or deprecated, match the profile in effect and are not declined. In format 1 every rule applies.
+
+A script *fully checks* a rule whose `check` in `rules.toml` is `portable` when its `script` is a `checks/<name>.sh` or `checks/<name>.py` file the canon holds. When it does not:
+
+- **In format 1,** a portable rule whose script does not meet that needs a decision, as a rule with no script does. A script whose name starts with a dot checks nothing, because the generated `check.sh` finds scripts by a glob that skips it.
+- **In format 2,** a live rule of a part that applies here with such a script makes the canon refused as `canon_invalid` before the preview. Format 2 lists each script by its path.
+
+A `local` rule needs a decision even when it is not `partial`, because the gate is your repository's own.
 
 The rules come from comparing the vendored copy's `rules.toml` and rule text with the new ones, each rule once:
 
 | `change` | Meaning |
 |---|---|
 | `new` | In force now, under a number the old copy had no live rule for; every rule of a newly vendored standard |
-| `changed` | Its meaning changed: `rules.toml` dates its last normative change after the old pin. When the new copy has no facts for the rule, there is no old pin, or the sync goes back to an earlier version, any difference in its text counts |
+| `changed` | Its meaning changed: `rules.toml` dates its last normative change after the old pin. [Without that date](#when-a-change-has-no-date), any difference in its text counts |
 | `now_applies` | Its meaning is the same, but the canon made its part apply here, such as by taking a subgroup out of draft |
 | `editorial` | Its text changed and its meaning did not; it never needs a decision |
 | `retired` | It was in force in the old copy and is retired or absent in the new one |
 
 A rule added and retired between the two pins was never in force here and is not listed.
+
+#### When a change has no date
+
+A rule whose text differs counts as `changed` when the new copy has no facts for the rule, when there is no old pin, or when the sync goes back to an earlier version.
 
 ### Sync output
 
@@ -285,11 +329,26 @@ With `--json`, `sync` returns one object, the same with and without `--dry-run`.
 | `written` | Count of files written under `path` |
 | `written_files` | Those files, relative to root |
 | `changelog` | Array of `{"id", "version", "text"}` entries between old and new pins |
-| `scripts` | Array of `{"path", "change"}` (`"added"`, `"changed"` or `"removed"`), one per `.sh` or `.py` file directly under a standard's `checks/` whose bytes differ between the old pin and the new; the array is empty, and no warning prints, when no script differs |
+| `scripts` | Array of `{"path", "change"}` (`"added"`, `"changed"` or `"removed"`), one per [check script](#check-scripts-in-the-output) whose bytes differ between the old pin and the new |
 | `deviations` | Array of `{"rule", "decision", "version"}` needing re-review |
-| `rules` | Array of `{"rule", "change", "level", "check", "needs_decision", "reason"}` by standard and rule number: `rule` is `STD-nn §Rn`, `change` is a value from [Previewing a sync](#previewing-a-sync), `level` is the strongest of `MUST`, `SHOULD` and `MAY` in the rule's text outside code (`null` when it has none), `check` is `portable`, `local` or `review` (`null` when `rules.toml` does not say), and `reason` is one line on why it does or does not need a decision |
+| `rules` | Array of `{"rule", "change", "level", "check", "needs_decision", "reason"}` by standard and rule number ([its fields](#rules-in-the-output)) |
 
 `needs_decision` covers rules only: every entry of `deviations`, and every standard in `retirements`, needs a decision too.
+
+#### Check scripts in the output
+
+`scripts` covers each `.sh` or `.py` file directly under a standard's `checks/`. The array is empty, and no warning prints, when no script differs.
+
+#### Rules in the output
+
+| Field of a `rules` entry | Value |
+|---|---|
+| `rule` | `STD-nn §Rn` |
+| `change` | A value from [Previewing a sync](#previewing-a-sync) |
+| `level` | The strongest of `MUST`, `SHOULD` and `MAY` in the rule's text outside code; `null` when it has none |
+| `check` | `portable`, `local` or `review`; `null` when `rules.toml` does not say |
+| `needs_decision` | Whether the rule needs a decision |
+| `reason` | One line on why it does or does not need a decision |
 
 ## Publication check and worktree locking
 
@@ -301,7 +360,9 @@ It asks the `[adopt] canon` URL whether the commit is advertised by a branch (`r
 
 The check runs `git` with your git configuration and the same allow-listed environment as `fetch`, under a 300-second deadline per call. It runs `git ls-remote`. When the commit is not itself an advertised tip and the mirror or `--canon` clone lacks one, it fetches those refs' objects without writing any ref, tag or `FETCH_HEAD`.
 
-This check applies with `--canon` and `--to` as well, so an unpushed commit in a local canon clone is refused. With `--canon` and no `--mirrors`, a local path URL is read like any other URL, and a relative one resolves from the `--canon` directory; without `--canon`, the mirror refuses unsupported URL forms earlier as `canon_url_unsupported`. With `--mirrors`, `sync` asks no URL, so this check does not run (see [Without a network](#without-a-network)). A remote helper (`<helper>::`, where `::` appears before any `/` or `[`) is never read.
+This check applies with `--canon` and `--to` as well, so an unpushed commit in a local canon clone is refused. With `--mirrors`, `sync` asks no URL, so this check does not run (see [Without a network](#without-a-network)).
+
+With `--canon` and no `--mirrors`, a local path URL is read like any other URL, and a relative one resolves from the `--canon` directory. Without `--canon`, the mirror refuses unsupported URL forms earlier as `canon_url_unsupported`. A remote helper (`<helper>::`, where `::` appears before any `/` or `[`) is never read.
 
 | Outcome | Code | Effect on adopter and clone |
 |---|---|---|

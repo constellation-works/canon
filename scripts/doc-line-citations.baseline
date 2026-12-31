@@ -61,7 +61,6 @@ docs/design/kit/4_decisions.md	app/amend/canon.rs:388–393
 docs/design/kit/4_decisions.md	app/amend/mod.rs:199–206
 docs/design/kit/4_decisions.md	app/check/run.rs:112–141
 docs/design/kit/4_decisions.md	app/check/run.rs:112–141
-docs/design/kit/4_decisions.md	app/fetch/update.rs:24
 docs/design/kit/4_decisions.md	app/inbox/backend.rs:452
 docs/design/kit/4_decisions.md	app/inbox/host.rs:32
 docs/design/kit/4_decisions.md	app/inbox/host.rs:39
@@ -73,9 +72,7 @@ docs/design/kit/4_decisions.md	app/status/read.rs:264
 docs/design/kit/4_decisions.md	app/status/read.rs:440
 docs/design/kit/4_decisions.md	app/sync/vendor.rs:187–200
 docs/design/kit/4_decisions.md	app/sync/vendor.rs:312–316
-docs/design/kit/4_decisions.md	app/sync/vendor.rs:316
 docs/design/kit/4_decisions.md	app/sync/vendor.rs:565
-docs/design/kit/4_decisions.md	audit/itemized.rs:277
 docs/design/kit/4_decisions.md	canon-store/src/store.rs:169–177
 docs/design/kit/4_decisions.md	canon.rs:264–299
 docs/design/kit/4_decisions.md	composition.rs:30–50
@@ -95,9 +92,7 @@ docs/design/kit/4_decisions.md	git/mod.rs:459
 docs/design/kit/4_decisions.md	recovery.rs:92–94
 docs/design/kit/4_decisions.md	run/group.rs:106–113
 docs/design/kit/4_decisions.md	run/group.rs:122–131
-docs/design/kit/4_decisions.md	run/group.rs:21
 docs/design/kit/4_decisions.md	run/supervise.rs:100–101
-docs/design/kit/4_decisions.md	run/supervise.rs:57
 docs/design/kit/4_decisions.md	script/call.rs:15
 docs/design/kit/4_decisions.md	script/call.rs:82
 docs/design/kit/4_decisions.md	script/call.rs:82

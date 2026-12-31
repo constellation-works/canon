@@ -144,6 +144,51 @@ fn detects_undeclared_source_and_verifies_an_excluded_script_before_running_any_
     assert!(repos.adopter.join("ran-rust").exists());
 }
 
+/// A vocabulary's `detect` globs that repeat a wildcard decide the profile in
+/// effect for every command that reads it.
+#[test]
+fn repeated_wildcards_in_detect_globs_decide_the_profile_by_their_suffix() {
+    let repos = Repos::new(Some("[]"));
+    let folders = format!("{}end.rs", "**/".repeat(20));
+    let stars = format!("{}*b.rs", "*a".repeat(20));
+    edit(
+        &repos.canon.join("standards/vocabulary.toml"),
+        "[\"**/*.rs\"]",
+        &format!("[\"{folders}\", \"{stars}\"]"),
+    );
+    repos.commit(&repos.canon);
+    let deep = "x/".repeat(40);
+    std::fs::create_dir_all(repos.adopter.join(&deep)).unwrap();
+    let wide = "a".repeat(80);
+    std::fs::write(repos.adopter.join(format!("{deep}end.py")), "").unwrap();
+    std::fs::write(repos.adopter.join(format!("{wide}c.rs")), "").unwrap();
+    let parts = || {
+        let resolved = repos.json(&["resolve", "--paths", "src/change.rs"]);
+        let undeclared = resolved["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|error| error["code"] == "profile_undeclared");
+        (resolved["standards"][0]["parts"].clone(), undeclared)
+    };
+    repos.sync();
+    repos.check();
+    assert_eq!(parts(), (json!(["common"]), false));
+    assert!(!repos.adopter.join("ran-rust").exists());
+    for found in [format!("{deep}end.rs"), format!("{wide}b.rs")] {
+        let file = repos.adopter.join(&found);
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(parts(), (json!(["common", "rust"]), true), "{found}");
+        repos.sync();
+        repos.check();
+        let ran = repos.adopter.join("ran-rust");
+        assert!(ran.exists(), "{found}");
+        std::fs::remove_file(ran).unwrap();
+        std::fs::remove_file(file).unwrap();
+        repos.sync();
+    }
+}
+
 #[test]
 fn an_unspecified_profile_uses_subgroup_binds_and_follows_two_hops_offline() {
     let repos = Repos::new(None);

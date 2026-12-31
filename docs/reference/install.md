@@ -4,12 +4,21 @@ summary: How to install canon through npm, a release binary, or from source, wha
 reader: "Someone installing canon on a workstation or in CI, or checking which build is installed"
 question: "How do you install canon, and what does canon --version report?"
 created_date: 2026-12-10
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 ---
 
 # Install
 
 Install `canon` through the `@orbit-tools/canon` npm package or the release installer `install.sh` on macOS or glibc Linux, or build it from source with Cargo, and check your build with `canon --version`.
+
+## Contents
+
+- [Install with npm](#install-with-npm)
+- [Install from a release](#install-from-a-release)
+- [Build from source](#build-from-source)
+- [Check the installed version](#check-the-installed-version)
+- [What the installer checks and refuses](#what-the-installer-checks-and-refuses)
+- [Shell completions](#shell-completions)
 
 ## Install with npm
 
@@ -107,7 +116,7 @@ cargo install --path crates/canon --locked
 
 ## Check the installed version
 
-Run `canon --version` to print the installed package version and the 7-character git commit it was built from — for example, `canon 0.1.0 (a3f8e3f)`.
+Run `canon --version` to print the installed package version and the abbreviated git commit it was built from, for example `canon 0.1.0 (a3f8e3f)`. The hash has at least 7 characters: Git gives more when 7 would not name one commit in that checkout.
 
 When the checkout had uncommitted changes at build time, `-dirty` follows the hash (`canon 0.1.0 (a3f8e3f-dirty)`).
 
