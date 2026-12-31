@@ -10,6 +10,7 @@
   "homepage": "https://github.com/constellation-works/canon",
   "repository": "https://github.com/constellation-works/canon",
   "license": "MIT",
+  "logo": "assets/logo.svg",
   "keywords": [
     "canon",
     "standards",

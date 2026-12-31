@@ -681,6 +681,14 @@ fn a_format_two_record_is_checked_against_the_files_beside_it_in_both_modes() {
 
     assert_eq!(lint_codes(&fx, &dir, false), expected);
     assert_eq!(lint_codes(&fx, &dir, true), expected);
+    let plain = lint_in(&fx, &dir, &["."]);
+    assert_eq!(plain.status.code(), Some(1));
+    let stderr = text(&plain.stderr);
+    assert!(
+        stderr.starts_with("error: .: the adopter declaration has ")
+            && !stderr.contains("the canon"),
+        "{stderr}"
+    );
     std::fs::write(
         dir.join("docs/design/history/4_decisions.md"),
         "# Decisions\n\n## Long subjects\n",

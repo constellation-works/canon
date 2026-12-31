@@ -47,8 +47,8 @@ pub(super) fn to_table(setup: &SetupPayload) -> Table {
     let mut table = Table::new([
         Column::new("PROVIDER"),
         Column::new("STATUS"),
-        Column::new("PATH"),
-        Column::new("REASON"),
+        Column::new("PATH").truncatable(),
+        Column::new("REASON").truncatable(),
     ]);
     for provider in &setup.providers {
         if provider.files.is_empty() || provider.reason.is_some() {

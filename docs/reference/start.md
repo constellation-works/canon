@@ -37,8 +37,14 @@ it when it is missing. It writes these files and nothing else:
 
 `path` is `docs/standards` unless you pass `--path`.
 
-A new canon has no standards, and `canon lint` passes on it. To add the first standard, use
-[`canon amend`](amend.md#amend) with `op: create`.
+A new canon has no standards, and `canon lint` passes on it. `canon amend` requires a git
+checkout with a commit at `HEAD`, so initialize and commit the new canon before adding the
+first standard with [`canon amend`](amend.md#amend) (`op: create`):
+
+```sh
+cd my-canon
+git init && git add . && git commit -m "chore: init canon"
+```
 
 ### Names and paths `init` accepts
 

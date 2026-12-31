@@ -23,6 +23,10 @@ pub(super) const SKILL: [(&str, &[u8]); 6] = [
     plugin!("skills/canon/", "SKILL.md"),
 ];
 
-/// Antigravity's plugin manifest and MCP entry, written beside the skill.
-pub(super) const ANTIGRAVITY: [(&str, &[u8]); 2] =
-    [plugin!("", "plugin.json"), plugin!("", "mcp.json")];
+/// Antigravity's plugin manifest, MCP entry and logo, written beside the
+/// skill.
+pub(super) const ANTIGRAVITY: [(&str, &[u8]); 3] = [
+    plugin!("", "plugin.json"),
+    plugin!("", "mcp.json"),
+    plugin!("", "assets/logo.svg"),
+];

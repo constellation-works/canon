@@ -21,11 +21,12 @@ canon setup
 
 1. `npm install -g @orbit-tools/canon` downloads the release binary for your platform, checks its SHA-256 and puts `canon` on `PATH` ([npm package](npm/README.md)).
 2. `canon setup` installs the canon skill for Claude Code, Codex, and Antigravity. For Claude Code and Codex it prints the command to register the Model Context Protocol (MCP) server and a restart; for Antigravity it writes the plugin, including its MCP configuration, to `~/.gemini/config/plugins/canon/` and prints a restart.
-3. Open a new chat and ask an agent to adopt a standard in your repository, or create a canon of your own to get a first result:
+3. Open a new chat and ask an agent to adopt a standard in your repository, or create a canon of your own to get a first result (and commit it before the first `canon amend`):
 
 ```sh
 canon init my-rules our-canon
 canon lint our-canon
+cd our-canon && git init && git add . && git commit -m "chore: init canon"
 ```
 
 <details>

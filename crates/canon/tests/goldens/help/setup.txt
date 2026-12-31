@@ -21,5 +21,7 @@ Examples:
 It writes the canon skill for each provider whose directory exists
 (~/.claude or CLAUDE_CONFIG_DIR, CODEX_HOME or ~/.codex, ~/.gemini) and
 keeps a receipt in the data directory. A file changed since setup wrote it
-is preserved. The MCP entry is a command it prints; run it, then restart
-the harness. canon must be on PATH for the MCP server to start.
+is preserved. For Antigravity, setup writes plugin.json and mcp.json directly
+under ~/.gemini/config/plugins/canon/; for Claude Code and Codex, it prints
+the MCP command to run. Restart each harness afterwards. canon must be on
+PATH for the MCP server to start.

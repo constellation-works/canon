@@ -55,12 +55,15 @@ impl Output {
 /// A failure the payload itself reports, raised after it is printed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Failure {
-    /// A lint of the canon in `dir` found `errors` errors.
+    /// A lint of the canon or adopter declaration in `dir` found `errors`
+    /// errors.
     Lint {
-        /// The directory the canon was read from.
+        /// The directory the canon or adopter declaration was read from.
         dir: String,
         /// How many errors the lint found.
         errors: usize,
+        /// True when `canon.toml` holds `[adopt]` and no `[canon]`.
+        adopter: bool,
     },
     /// The adopter's `check.sh` under `path` found something: it exited 1.
     Check {
