@@ -6,6 +6,7 @@
 //! and a declaration the scripts' own read finds gone is refused as a
 //! concurrent edit too.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use super::{Error, Outcome, Refusal, rule};
@@ -14,6 +15,8 @@ use crate::app::fetch::{Refusal as Declaration, declared};
 use crate::composition::Ctx;
 use crate::format::baseline::{self, Entry, Fault};
 use crate::format::config;
+use crate::format::vendor::LOCK;
+use crate::format::vendor::lock::Lock;
 use crate::worktree::{Error as WorktreeError, Mode, Stamp, Worktree};
 
 /// Rewrite the `canon.baseline` of the adopter at `root` from a fresh run of
@@ -47,8 +50,9 @@ pub(super) fn baseline(
     let declared =
         declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
     let vendored = worktree.stamp(&[declared.adopt.path.as_str()])?;
+    let until = reissued_until(&worktree, &declared.adopt.path)?;
     if let Some(rule) = &admitted
-        && !rule::deviated(&declared.adopt, rule)
+        && !rule::deviated(&declared.adopt, rule, &until)
     {
         return Err(refused(Refusal::NoDeviation(rule.clone())));
     }
@@ -112,6 +116,30 @@ pub(super) fn baseline(
         changed,
         unswept: scanned.unswept,
     })
+}
+
+/// `[renumbering].until` from the vendored format 2 `canon.lock`, or empty
+/// when that lock is missing, not a regular file, not format 2, or not a
+/// lock this tool reads. A lock that cannot be read for another reason is
+/// that error.
+fn reissued_until(worktree: &Worktree, path: &str) -> Result<BTreeMap<String, u32>, Error> {
+    let lock = format!("{}/{}", path.trim_end_matches('/'), LOCK);
+    let text = match worktree.read(&lock) {
+        Ok(bytes) => String::from_utf8(bytes).ok(),
+        Err(
+            WorktreeError::NotFound { .. }
+            | WorktreeError::NotRegular { .. }
+            | WorktreeError::Link { .. }
+            | WorktreeError::OutsideRoot { .. }
+            | WorktreeError::NotDirectory { .. }
+            | WorktreeError::NameInvalid { .. },
+        ) => None,
+        Err(err) => return Err(err.into()),
+    };
+    Ok(text
+        .as_deref()
+        .map(Lock::reissued_until)
+        .unwrap_or_default())
 }
 
 /// The scan's failure as `baseline` reports it. The scan reads the declaration

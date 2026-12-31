@@ -90,7 +90,7 @@ A baseline error exits 2 even when a script prints structured findings. When a b
 
 Without a baseline error, findings that fail the run take precedence over a script that cannot run: `check.sh` exits 1 and prints the cannot-run line with them. For that same run, plain `canon check` reports `check_failed` (exit 1), and [`canon check --by-rule`](#counting-findings-with---by-rule) reports `check_cannot_run` (exit 2).
 
-`canon lint` validates `canon.baseline` for entries whose rule has no `[[adopt.deviation]]` (`baseline_no_deviation`), malformed lines (`baseline_malformed`) and repeated rule-and-path keys (`baseline_duplicate`). [`canon baseline`](#writing-canonbaseline-with-canon-baseline) writes the file, and [`canon check --base`](#refusing-a-raised-baseline-with---base) refuses an entry raised since a base commit.
+`canon lint` validates `canon.baseline` for entries whose rule has no `[[adopt.deviation]]` that covers that live rule (`baseline_no_deviation`), malformed lines (`baseline_malformed`) and repeated rule-and-path keys (`baseline_duplicate`). A deviation pinned at or below a reissued number's `until` does not cover the live rule ([format.md §7.1](../format.md#71-canonbaseline)). [`canon baseline`](#writing-canonbaseline-with-canon-baseline) writes the file, and [`canon check --base`](#refusing-a-raised-baseline-with---base) refuses an entry raised since a base commit.
 
 ## Counting findings with --by-rule
 
@@ -249,7 +249,7 @@ To record one deviated rule's current counts, pass it: `canon baseline --admit '
 
 - Each entry is lowered to the current count when that is lower, and removed when it is zero.
 - It never adds an entry and never raises one, so a new finding still fails `check.sh` until it is fixed or admitted.
-- `--admit <RULE>` (`STD-nn §Rn`, no version) also records that rule's current count for every path it has findings in, adding or raising its entries; its other entries are lowered and removed as above. The rule must have an `[[adopt.deviation]]` in `canon.toml` that names it (`deviation_missing`); a rule not spelled `STD-nn §Rn` is `rule_invalid`.
+- `--admit <RULE>` (`STD-nn §Rn`, no version) also records that rule's current count for every path it has findings in, adding or raising its entries; its other entries are lowered and removed as above. The rule must have an `[[adopt.deviation]]` in `canon.toml` that covers that live rule (`deviation_missing`); a rule not spelled `STD-nn §Rn` is `rule_invalid`. When `canon.lock` is format 2 and `[renumbering].until` lists the standard, a deviation pinned at or below that version names the retired holder and does not cover the live rule ([format.md §7.1](../format.md#71-canonbaseline)).
 
 The file is written whole, sorted by standard, rule number and path ([format.md §7.1](../format.md#71-canonbaseline)). Bytes that would not change are left alone. When no entry is left the file is removed, and so is one that was already empty; with no file and no entry, none is created. `--dir` names the repository's root. `baseline` never commits.
 

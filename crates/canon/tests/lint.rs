@@ -859,6 +859,117 @@ fn a_non_utf8_baseline_is_baseline_malformed_in_both_modes() {
     assert_eq!(lint_codes(&fx, &dir, true), expected);
 }
 
+/// A format 2 lock whose `[renumbering].until` is `until`, or a format 1 lock
+/// carrying the same table when `format` is 1.
+fn lock_with_until(format: u32, until: &str) -> String {
+    format!(
+        "format = {format}\ntool = \"canon 0.0.0\"\n\n\
+         [canon]\nurl = \"https://example.invalid/canon\"\nname = \"example\"\n\
+         commit = \"0000000000000000000000000000000000000000\"\n\n\
+         [forward]\n\n\
+         [renumbering]\ndate = \"2027-01-14\"\n\
+         map = {{ \"STD-09\" = \"STD-01\" }}\nuntil = {{ {until} }}\n\n\
+         [[standard]]\nid = \"STD-01\"\nversion = 5\ntree = \"t1\"\n"
+    )
+}
+
+/// The `(standard, code)` pairs of a lint, or none when it exits 0.
+fn problem_codes(fx: &Fixture, dir: &Path, rev: bool) -> Vec<(String, String)> {
+    let args: Vec<&str> = if rev {
+        vec!["--rev", "HEAD", "--json"]
+    } else {
+        vec!["--json"]
+    };
+    let out = lint_in(fx, dir, &args);
+    let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let codes = payload["problems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|problem| {
+            (
+                problem["standard"].as_str().unwrap_or_default().to_owned(),
+                problem["code"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    match out.status.code() {
+        Some(0) => {
+            assert_eq!(
+                codes,
+                Vec::<(String, String)>::new(),
+                "{}",
+                text(&out.stderr)
+            );
+            codes
+        }
+        Some(1) => codes,
+        other => panic!("rev={rev} exit {other:?}: {}", text(&out.stderr)),
+    }
+}
+
+#[test]
+fn a_retired_holders_deviation_does_not_cover_a_reissued_baseline_rule() {
+    let adopt = |code: &str| ("adopt".to_owned(), code.to_owned());
+    // `missing` is `baseline_no_deviation`. An unversioned deviation still
+    // covers the live rule, and is also `deviation_invalid` because a
+    // deviation must name a version.
+    let cases = [
+        ("STD-01@4 §R1", 2, "\"STD-01\" = 4", true, None),
+        ("STD-01@2 §R1", 2, "\"STD-01\" = 4", true, None),
+        ("STD-01@5 §R1", 2, "\"STD-01\" = 4", false, None),
+        (
+            "STD-01 §R1",
+            2,
+            "\"STD-01\" = 4",
+            false,
+            Some("deviation_invalid"),
+        ),
+        ("STD-01@3 §R1", 2, "\"STD-08\" = 4", false, None),
+        ("STD-01@4 §R1", 1, "\"STD-01\" = 4", false, None),
+    ];
+    for (rule, format, until, missing, extra) in cases {
+        for rev in [false, true] {
+            let fx = Fixture::new();
+            let dir = format_two_adopter(&fx);
+            std::fs::write(
+                dir.join("docs/design/history/4_decisions.md"),
+                "# Decisions\n\n## Long subjects\n",
+            )
+            .unwrap();
+            let record = std::fs::read_to_string(dir.join("canon.toml"))
+                .unwrap()
+                .replace("[\"go\"]", "[\"rust\"]")
+                .replace("STD-01@3 §R1", rule);
+            std::fs::write(dir.join("canon.toml"), record).unwrap();
+            std::fs::write(
+                dir.join("docs/standards/canon.lock"),
+                lock_with_until(format, until),
+            )
+            .unwrap();
+            std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t1\tsrc/a.rs\n").unwrap();
+            if rev {
+                fx.git(&dir, &["init", "-q"]);
+                fx.git(&dir, &["add", "-A"]);
+                fx.git(&dir, &["commit", "-q", "-m", "adopter"]);
+            }
+            let codes = problem_codes(&fx, &dir, rev);
+            let baseline = codes
+                .iter()
+                .any(|(_, code)| code == "baseline_no_deviation");
+            assert_eq!(
+                baseline, missing,
+                "{rule} format {format} rev={rev}: {codes:?}"
+            );
+            if let Some(code) = extra {
+                assert!(codes.contains(&adopt(code)), "{rule} rev={rev}: {codes:?}");
+            } else if !missing {
+                assert_eq!(codes, Vec::<(String, String)>::new(), "{rule} rev={rev}");
+            }
+        }
+    }
+}
+
 #[test]
 fn crate_permissions_are_strict_and_scoped_to_format_two() {
     use canon_core::format::config;

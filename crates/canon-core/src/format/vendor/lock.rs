@@ -112,6 +112,22 @@ impl Lock {
         toml::from_str(text).map_err(invalid)
     }
 
+    /// The `[renumbering].until` map when `text` is a format 2 lock that
+    /// records one.
+    ///
+    /// A lock this tool cannot read, a lock of another format, and a format 2
+    /// lock with no renumbering all yield an empty map, so a versioned
+    /// deviation still covers the unversioned rule (docs/format.md §7.1).
+    #[must_use]
+    pub fn reissued_until(text: &str) -> BTreeMap<String, u32> {
+        Self::parse(text)
+            .ok()
+            .filter(|lock| lock.format == 2)
+            .and_then(|lock| lock.renumbering)
+            .map(|renumbering| renumbering.until)
+            .unwrap_or_default()
+    }
+
     /// The lock's text.
     #[must_use]
     pub fn text(&self) -> String {
