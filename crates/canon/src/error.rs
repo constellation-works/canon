@@ -98,7 +98,7 @@ const HINTS: &[(&str, &str)] = &[
     ),
     (
         "check_output_cut",
-        "fix findings until the scripts print less than the 1 MiB output cap, and stop what holds their output open, then run 'canon baseline' again",
+        "reduce script stdout and stderr output below the 1 MiB combined cap, and stop what holds their output open, then run 'canon baseline' again",
     ),
     (
         "concurrent_edit",

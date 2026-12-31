@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-28
+updated_date: 2026-12-31
 status: Accepted
 feature: 0-canon
 type: design
@@ -537,7 +537,9 @@ As built, settled by formation-0-capt:
 
 - **Running the script.** The core's `script/` module runs `sh <path>/check.sh` from the
   adopter's root under the kit's supervisor (`cw-supervise`): its own process group, swept
-  when it ends, a 600-second deadline, stdout and stderr merged and capped at 1 MiB. It is
+  when it ends, a 600-second deadline, stdout and stderr captured separately at 1 MiB per
+  pipe (up to 2 MiB transiently) and bounded to a 1 MiB combined output and display cap,
+  with findings read from stdout alone. It is
   the one module of the core that runs a child other than `git`.
 - **The environment.** The script gets only `PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR`
   from the captured environment (STD-05). `TERM` is left out: the output is captured, never a

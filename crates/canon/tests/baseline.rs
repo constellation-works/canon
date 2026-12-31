@@ -176,6 +176,194 @@ fn baseline_removes_the_file_when_no_entry_is_left_and_writes_none_from_nothing(
     assert_eq!(baseline_file(&dir), None, "the file is removed");
 }
 
+/// Replace the vendored todo script with `body` and refresh its checksum
+/// in `SHA256SUMS`, so the generated `check.sh` runs it.
+fn replace_todo_script(fx: &Fixture, dir: &Path, body: &str) {
+    let standards = dir.join("docs/standards");
+    let relative = "STD-01-todo-comments/checks/todo-item.sh";
+    std::fs::write(standards.join(relative), body).unwrap();
+    let digest = ["sha256sum", "shasum"]
+        .into_iter()
+        .find_map(|program| {
+            let mut command = fx.command(program);
+            if program == "shasum" {
+                command.arg("-a").arg("256");
+            }
+            let out = command
+                .arg(relative)
+                .current_dir(&standards)
+                .output_with_deadline()
+                .ok()?;
+            out.status
+                .success()
+                .then(|| {
+                    text(&out.stdout)
+                        .split_whitespace()
+                        .next()
+                        .map(ToOwned::to_owned)
+                })
+                .flatten()
+        })
+        .expect("the host has sha256sum or shasum");
+    let sums_path = standards.join("SHA256SUMS");
+    let sums = std::fs::read_to_string(&sums_path).unwrap();
+    let mut replaced = false;
+    let updated: Vec<String> = sums
+        .lines()
+        .map(|line| {
+            let mut fields = line.split_whitespace();
+            let _old = fields.next();
+            let listed = fields.next().unwrap_or_default();
+            if listed == relative {
+                replaced = true;
+                format!("{digest}  {listed}")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    assert!(replaced, "{relative} is listed in SHA256SUMS");
+    std::fs::write(sums_path, format!("{}\n", updated.join("\n"))).unwrap();
+}
+
+/// Run the generated `docs/standards/check.sh` directly in `dir`, returning
+/// its exit code, stdout, and stderr.
+fn run_script(fx: &Fixture, dir: &Path) -> (Option<i32>, String, String) {
+    let out = fx
+        .command("sh")
+        .current_dir(dir)
+        .arg("docs/standards/check.sh")
+        .output_with_deadline()
+        .unwrap();
+    (out.status.code(), text(&out.stdout), text(&out.stderr))
+}
+
+/// Build a POSIX sh check script that emits a finding on stdout, `lines`
+/// lines of 1024 `'1'` bytes + newline on stdout, and `lines` lines of
+/// 1024 `'2'` bytes + newline on stderr, then exits 1.
+fn split_stream_overflow_script(lines_per_stream: usize) -> String {
+    format!(
+        "#!/bin/sh\n\
+         printf 'STD-01 §R1 src/a.rs:1: diagnostic\\n'\n\
+         awk 'BEGIN {{ s = \"11111111\"; for (i = 0; i < 7; i++) s = s s; for (i = 0; i < {lines_per_stream}; i++) print s }}'\n\
+         awk 'BEGIN {{ s = \"22222222\"; for (i = 0; i < 7; i++) s = s s; for (i = 0; i < {lines_per_stream}; i++) print s }}' >&2\n\
+         exit 1\n"
+    )
+}
+
+/// Only stdout findings count in `baseline`: the same finding on stdout,
+/// on stderr with exit 0, and on both. A stderr-only finding neither
+/// admits a new entry nor preserves an existing one, matching the
+/// generated `check.sh`, which captures only a script's stdout.
+#[test]
+fn baseline_counts_only_stdout_findings() {
+    let cases = [
+        (
+            "stdout",
+            "#!/bin/sh\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n'\nexit 1\n",
+            Some("STD-01 §R1\t1\tsrc/a.rs\n"),
+        ),
+        (
+            "stderr",
+            "#!/bin/sh\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n' >&2\nexit 0\n",
+            None,
+        ),
+        (
+            "both",
+            "#!/bin/sh\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n'\nprintf 'STD-01 §R1 src/a.rs:1: diagnostic\\n' >&2\nexit 1\n",
+            Some("STD-01 §R1\t1\tsrc/a.rs\n"),
+        ),
+    ];
+    for (name, script, expected) in cases {
+        let fx = Fixture::new();
+        let canon = canon(&fx);
+        let dir = adopter(&fx, &canon, true);
+        replace_todo_script(&fx, &dir, script);
+
+        // `--admit` writes an entry only for a stdout finding.
+        let (code, written, error) = json_in(&fx, &dir, &["baseline", "--admit", "STD-01 §R1"]);
+        assert_eq!(code, Some(0), "{name}: {error}");
+        assert_eq!(
+            baseline_file(&dir).as_deref(),
+            expected,
+            "{name}: {written}"
+        );
+        if expected.is_some() {
+            assert_eq!(
+                written["entries"],
+                json!([{"rule": "STD-01 §R1", "path": "src/a.rs", "count": 1, "was": null}]),
+                "{name}: {written}"
+            );
+        } else {
+            assert_eq!(written["entries"], json!([]), "{name}: {written}");
+        }
+        // Verify generated check.sh agrees with the written or absent baseline.
+        let (script_code, stdout, stderr) = run_script(&fx, &dir);
+        assert_eq!(script_code, Some(0), "{name} after admit: {stdout}{stderr}");
+
+        // A plain rewrite preserves an entry only for a stdout finding.
+        std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t1\tsrc/a.rs\n").unwrap();
+        let (code, _, error) = json_in(&fx, &dir, &["baseline"]);
+        assert_eq!(code, Some(0), "{name}: {error}");
+        assert_eq!(baseline_file(&dir).as_deref(), expected, "{name} preserved");
+        let (script_code, stdout, stderr) = run_script(&fx, &dir);
+        assert_eq!(
+            script_code,
+            Some(0),
+            "{name} after rewrite: {stdout}{stderr}"
+        );
+    }
+}
+
+/// Combined stdout + stderr past 1 MiB (615035 + 615000 bytes) refuses
+/// `baseline` and `baseline --admit` as `check_output_cut` without creating
+/// or modifying `canon.baseline`; 500 lines per stream stays under budget.
+#[test]
+fn baseline_refuses_combined_stdout_and_stderr_past_one_mib() {
+    let fx = Fixture::new();
+    let canon = canon(&fx);
+    let dir = adopter(&fx, &canon, true);
+
+    replace_todo_script(&fx, &dir, &split_stream_overflow_script(600));
+    let (code, _, error) = json_in(&fx, &dir, &["baseline", "--admit", "STD-01 §R1"]);
+    assert_eq!(code, Some(1), "absent baseline admit: {error}");
+    assert_eq!(error["code"], "check_output_cut", "{error}");
+    assert_eq!(baseline_file(&dir), None, "must not create baseline on cut");
+
+    let existing = "STD-01 §R1\t5\tsrc/a.rs\n";
+    std::fs::write(dir.join("canon.baseline"), existing).unwrap();
+    for args in [
+        &["baseline"][..],
+        &["baseline", "--admit", "STD-01 §R1"][..],
+    ] {
+        let (code, _, error) = json_in(&fx, &dir, args);
+        assert_eq!(code, Some(1), "{args:?}: {error}");
+        assert_eq!(error["code"], "check_output_cut", "{args:?}: {error}");
+        assert_eq!(
+            baseline_file(&dir).as_deref(),
+            Some(existing),
+            "{args:?}: existing baseline must be preserved"
+        );
+    }
+
+    // 500 lines per stream (512535 + 512500 = 1025035 <= 1048576) stays under budget.
+    std::fs::remove_file(dir.join("canon.baseline")).unwrap();
+    replace_todo_script(&fx, &dir, &split_stream_overflow_script(500));
+    let (code, written, error) = json_in(&fx, &dir, &["baseline", "--admit", "STD-01 §R1"]);
+    assert_eq!(code, Some(0), "under-budget admit: {error}");
+    assert_eq!(
+        baseline_file(&dir).as_deref(),
+        Some("STD-01 §R1\t1\tsrc/a.rs\n"),
+        "{written}"
+    );
+    let (script_code, stdout, stderr) = run_script(&fx, &dir);
+    assert_eq!(
+        script_code,
+        Some(0),
+        "under-budget check.sh: {stdout}{stderr}"
+    );
+}
+
 #[test]
 fn admit_records_one_deviated_rules_current_counts() {
     let fx = Fixture::new();

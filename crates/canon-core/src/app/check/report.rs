@@ -1,7 +1,7 @@
 //! `check --by-rule`: stamp `canon.toml` before reading the declaration,
 //! stamp the vendor generation before reading the rule list, stamp and read
 //! the repository's `canon.baseline`, run the generated `check.sh` as `check`
-//! runs it, read the finding lines it printed, and count them per rule, so
+//! runs it, read the finding lines it printed on stdout, and count them per rule, so
 //! rows, `--standard` selection, baseline totals and findings all describe one
 //! generation. It writes nothing. A baseline file absent at both the stamp
 //! and the comparison is not seen, even if it existed between.
@@ -28,11 +28,11 @@ use crate::format::{cite, config};
 use crate::script::Ended;
 use crate::worktree::{Error as WorktreeError, Stamp, Worktree};
 
-/// What one run of `check.sh` printed, read as findings.
+/// What one run of `check.sh` printed on stdout, read as findings.
 pub(crate) struct Scanned {
     /// The vendored directory, relative to the root.
     pub(crate) path: String,
-    /// Every finding line, by standard, rule, path, line and message.
+    /// Every finding line on stdout, by standard, rule, path, line and message.
     pub(crate) findings: Vec<Finding>,
     /// The output was cut or its tail may be missing, so the findings may
     /// be fewer than the scripts printed.
@@ -124,7 +124,9 @@ pub(super) fn by_rule(
 }
 
 /// Run the generated `check.sh` of the adopter at `root` as `check` runs it
-/// and read the finding lines it printed, sorted; `baseline` shares it.
+/// and read the finding lines it printed on stdout, sorted; `baseline` shares it.
+/// Lines on stderr are diagnostics, never findings, while still carrying the
+/// cannot-run and refused-run markers read from the combined lines.
 ///
 /// When `earlier` is a stamp the caller took before reading anything the
 /// result depends on (the rule list, the baseline, or the vendored copy),
@@ -152,7 +154,7 @@ pub(crate) fn scan(ctx: &Ctx<'_>, root: &Path, earlier: Option<&Stamp>) -> Resul
         }
     }
     let (path, ran) = (executed.path, executed.ran);
-    let found = rule::findings(&ran.lines);
+    let found = rule::findings(ran.stdout_lines());
     // check.sh exits 1 when a script found something even if another could
     // not run, so its own line is read before the exit code.
     if let Some(stuck) = rule::cannot_run(&ran.lines) {

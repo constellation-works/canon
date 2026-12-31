@@ -15,7 +15,7 @@ pub(crate) struct CheckPayload {
     pub(crate) path: String,
     /// The script's exit code; `null` when it did not exit on its own.
     pub(crate) exit: Option<i32>,
-    /// What it printed, stdout and stderr merged, one entry per line.
+    /// What it printed, stdout lines then stderr lines, one entry per line.
     pub(crate) lines: Vec<String>,
     /// The canon commit the pins were measured against; `null` when no
     /// canon is reachable.

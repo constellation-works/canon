@@ -194,7 +194,7 @@ pub enum Outcome {
         path: String,
         /// How the script ended.
         ended: Ended,
-        /// What it printed, stdout and stderr merged, one entry per line.
+        /// What it printed, stdout lines then stderr lines, one entry per line.
         lines: Vec<String>,
         /// It printed past the output cap.
         truncated: bool,

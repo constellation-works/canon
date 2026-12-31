@@ -7,7 +7,9 @@
 //! the copy a sync generated; the launcher does not verify that, it only
 //! refuses a path that leaves the root or crosses a link. The file is run as
 //! `sh ./<path>/check.sh` from the adopter's root, in its own process group,
-//! with a deadline, its stdout and stderr merged and capped, and an
+//! with a deadline, its stdout and stderr captured separately at 1 MiB per
+//! pipe (at most 2 MiB transiently) and bounded to one 1 MiB combined output
+//! and display cap, and an
 //! environment of only the variables composition hands in (STD-05).
 //! Whatever outlives the script in its group is swept. That containment
 //! bounds the child; it does not authenticate the script, whose integrity
@@ -29,8 +31,10 @@ pub use call::{CallError, Why};
 /// How long a check may run before its group is stopped.
 pub const DEADLINE: Duration = Duration::from_secs(600);
 
-/// The most bytes of a check's merged output kept; the rest is discarded
-/// and the result marked truncated.
+/// The most bytes of a check's combined stdout and stderr kept and displayed;
+/// each pipe is captured up to this cap under `cw-supervise` (at most twice
+/// this transiently during capture), and anything past this combined bound is
+/// trimmed and marked truncated before counting, display or baseline writes.
 pub(crate) const OUTPUT_CAP: usize = 1 << 20;
 
 /// The variables a check gets from the captured environment, and nothing
@@ -71,15 +75,28 @@ impl Ended {
 pub(crate) struct Ran {
     /// How it ended.
     pub ended: Ended,
-    /// Its merged stdout and stderr, one entry per line.
+    /// Its stdout lines followed by its stderr lines, within [`OUTPUT_CAP`].
+    /// Streams are captured separately, so this is not the interleaving the
+    /// child wrote.
     pub lines: Vec<String>,
-    /// It printed past [`OUTPUT_CAP`].
+    /// Leading entries of `lines` that came from stdout; the rest came from
+    /// stderr.
+    stdout_len: usize,
+    /// Total output exceeded [`OUTPUT_CAP`], or either pipe was cut at it.
     pub truncated: bool,
-    /// Its output may be missing a tail: something still held the pipe
+    /// Its output may be missing a tail: something still held a pipe
     /// when it ended.
     pub incomplete: bool,
     /// Something it started may have outlived it: its group was not swept.
     pub unswept: bool,
+}
+
+impl Ran {
+    /// The lines printed on stdout, the only stream findings are read from.
+    #[must_use]
+    pub(crate) fn stdout_lines(&self) -> &[String] {
+        self.lines.get(..self.stdout_len).unwrap_or(&self.lines)
+    }
 }
 
 /// An adopter's `check.sh`, beneath a root.
@@ -110,7 +127,8 @@ impl Script {
             .current_dir(&self.root);
         Allow::names(VARS).apply_from(&mut command, self.vars.iter().cloned());
         let outcome = Run::new(command, DEADLINE)
-            .combined(Cap::truncate(OUTPUT_CAP))
+            .stdout(Cap::truncate(OUTPUT_CAP))
+            .stderr(Cap::truncate(OUTPUT_CAP))
             .run()
             .map_err(|err| Error::Unavailable {
                 detail: detail(&err),
@@ -120,15 +138,33 @@ impl Script {
             End::TimedOut | End::OutputLimit => Ended::TimedOut,
             End::Interrupted(_) => Ended::Interrupted,
         };
-        let lines = String::from_utf8_lossy(&outcome.stdout.bytes)
+        let stdout_bytes = outcome.stdout.bytes.len();
+        let stderr_bytes = outcome.stderr.bytes.len();
+        let truncated = outcome.stdout.truncated
+            || outcome.stderr.truncated
+            || stdout_bytes.saturating_add(stderr_bytes) > OUTPUT_CAP;
+        let stderr_keep = OUTPUT_CAP.saturating_sub(stdout_bytes).min(stderr_bytes);
+        let mut lines: Vec<String> = String::from_utf8_lossy(&outcome.stdout.bytes)
             .lines()
             .map(ToOwned::to_owned)
             .collect();
+        let stdout_len = lines.len();
+        let stderr_slice = outcome
+            .stderr
+            .bytes
+            .get(..stderr_keep)
+            .unwrap_or(&outcome.stderr.bytes);
+        lines.extend(
+            String::from_utf8_lossy(stderr_slice)
+                .lines()
+                .map(ToOwned::to_owned),
+        );
         Ok(Ran {
             ended,
             lines,
-            truncated: outcome.stdout.truncated,
-            incomplete: !outcome.stdout.complete,
+            stdout_len,
+            truncated,
+            incomplete: !outcome.stdout.complete || !outcome.stderr.complete,
             unswept: !outcome.swept,
         })
     }

@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -436,7 +436,9 @@ STD-03@3:
   The bare-PID clause of §R14 for canon's own lock holder waits for the owner, see
   [Open points](#open-points).
 - **§R15: met.** Output is drained concurrently and capped under `cw-supervise`:
-  `Cap::truncate(OUTPUT_CAP)` (`script/mod.rs:112`), and `Cap::kill(ANSWER_CAP)`
+  separate stdout and stderr `Cap::truncate(OUTPUT_CAP)` (1 MiB per pipe, up to
+  2 MiB held transiently during capture) trimmed to one combined 1 MiB output
+  and display cap in `crates/canon-core/src/script/mod.rs#Script::run`, and `Cap::kill(ANSWER_CAP)`
   (16 MiB stdout) and `Cap::truncate(STDERR_CAP)` (64 KiB stderr)
   (`script/call.rs`). On non-zero exit or signal (`Why::Exited`,
   `Why::Signaled`) for configured inbox backends and local Scribe calls,
