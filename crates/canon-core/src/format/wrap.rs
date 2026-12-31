@@ -3,7 +3,7 @@
 //!
 //! Frontmatter, fenced code, HTML comments, nested list items and a
 //! deliberate hard break (two trailing spaces or an odd trailing backslash)
-//! are allowed. The rules follow today's canon lint, so a canon that passed
+//! are allowed. The rules follow the canon lint, so a canon that passed
 //! it passes this.
 
 /// The kind of block that spans more than one source line.
