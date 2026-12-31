@@ -4,7 +4,7 @@ summary: How one canon invocation flows end to end through the three crates, wit
 reader: "Someone tracing a canon CLI or MCP invocation from entry to output"
 question: "How does one canon command flow through the three crates, and where is each crate documented?"
 created_date: 2026-11-25
-updated_date: 2026-12-27
+updated_date: 2026-12-31
 ---
 
 # Architecture overview
@@ -37,6 +37,6 @@ One CLI invocation runs through seven stages, from process arguments to bytes on
 
 ### MCP server invocations
 
-`canon mcp` enters the same path at step 3: `start` builds the `Runtime`, and `cw-mcp` serves tools on stdin and stdout. Each tool's input is its command's clap `Args`, and every call runs the same handler and `exec`, returning what `--json` prints (with audit warnings carried in `warnings`).
+`canon mcp` enters the same path at step 3: `start` builds the `Runtime`, and `cw-mcp` serves tools on stdin and stdout. Each tool's input is its command's clap `Args`, and every call runs the same handler and `exec`, returning what `--json` prints (with any audit-outcome write warning carried in `audit_warnings`, leaving any payload `warnings` field untouched).
 
 All commands except `setup` (excluded so an agent cannot edit its own harness configuration, STD-05), `completions` (CLI-only: it prints a script for the owner's shell) and `mcp` itself are exposed as MCP tools.
