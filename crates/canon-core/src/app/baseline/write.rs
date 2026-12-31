@@ -50,11 +50,11 @@ pub(super) fn baseline(
     let declared =
         declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
     let vendored = worktree.stamp(&[declared.adopt.path.as_str()])?;
-    let until = reissued_until(&worktree, &declared.adopt.path)?;
-    if let Some(rule) = &admitted
-        && !rule::deviated(&declared.adopt, rule, &until)
-    {
-        return Err(refused(Refusal::NoDeviation(rule.clone())));
+    if let Some(rule) = &admitted {
+        let until = reissued_until(&worktree, &declared.adopt.path)?;
+        if !rule::deviated(&declared.adopt, rule, &until) {
+            return Err(refused(Refusal::NoDeviation(rule.clone())));
+        }
     }
     let earlier = match worktree.read(baseline::FILE) {
         Ok(bytes) => Some(bytes),
@@ -119,9 +119,9 @@ pub(super) fn baseline(
 }
 
 /// `[renumbering].until` from the vendored format 2 `canon.lock`, or empty
-/// when that lock is missing, not a regular file, not format 2, or not a
-/// lock this tool reads. A lock that cannot be read for another reason is
-/// that error.
+/// when that lock is missing, not a regular file, over the read cap, not
+/// format 2, or not a lock this tool reads. A lock that cannot be read for
+/// another reason is that error.
 fn reissued_until(worktree: &Worktree, path: &str) -> Result<BTreeMap<String, u32>, Error> {
     let lock = format!("{}/{}", path.trim_end_matches('/'), LOCK);
     let text = match worktree.read(&lock) {
@@ -132,7 +132,8 @@ fn reissued_until(worktree: &Worktree, path: &str) -> Result<BTreeMap<String, u3
             | WorktreeError::Link { .. }
             | WorktreeError::OutsideRoot { .. }
             | WorktreeError::NotDirectory { .. }
-            | WorktreeError::NameInvalid { .. },
+            | WorktreeError::NameInvalid { .. }
+            | WorktreeError::TooLarge { .. },
         ) => None,
         Err(err) => return Err(err.into()),
     };
