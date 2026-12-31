@@ -161,6 +161,7 @@ A schema change adds a named step to its table's module under [`crates/canon-sto
 - **Executable fixtures:** Publish them with `support::write_executable`; its isolated copy process creates the executable inode without a writable descriptor in the multithreaded test process. Launch errors fail the test at once, with no retry.
 - **Script subprocesses:** A gate script under `scripts/` starts Git only through `scripts/bounded_run/` (`git_run`), which holds it to a deadline and output limits, sweeps its process group before reaping it and stops it on SIGTERM, SIGHUP or SIGINT (STD-03 R11 to R15, R22). [The guard](#the-script-subprocess-guard) is below.
 - **Child waits:** `CommandDeadline::output_with_deadline`, `ChildGuard::finish` and the fixture's `run`, `ok` and `git` share one 120-second budget (`CHILD_TIMEOUT`). [What it covers](#deadlines-of-test-children) is below.
+- **Unix-only guard fallbacks:** When adding a guard that exists only on Unix, manually check that the fallback for other systems keeps clean operations working and does not weaken the ownership check, because Linux-only CI never executes that branch (PR 898).
 
 ### The unit-test reason check
 
