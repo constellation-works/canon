@@ -28,6 +28,9 @@ trait Files {
 
     /// The repository's relative file paths, for `detect` globs.
     fn file_names(&self) -> Result<Vec<String>, Self::Error>;
+
+    /// Whether `err` is the file exceeding the read cap.
+    fn is_too_large(err: &Self::Error) -> bool;
 }
 
 impl Files for Worktree {
@@ -50,6 +53,10 @@ impl Files for Worktree {
 
     fn file_names(&self) -> Result<Vec<String>, WorktreeError> {
         self.file_names()
+    }
+
+    fn is_too_large(err: &WorktreeError) -> bool {
+        matches!(err, WorktreeError::TooLarge { .. })
     }
 }
 
@@ -75,6 +82,10 @@ impl Files for Commit<'_> {
 
     fn file_names(&self) -> Result<Vec<String>, GitError> {
         self.0.file_names(self.1)
+    }
+
+    fn is_too_large(err: &GitError) -> bool {
+        matches!(err, GitError::TooLarge { .. })
     }
 }
 
@@ -318,14 +329,18 @@ fn adopter_record<Src: Files>(adopt: &Adopt, files: &Src) -> Result<Vec<Problem>
 }
 
 /// `[renumbering].until` from the vendored format 2 `canon.lock`, or empty
-/// when that lock is missing, not format 2, or not a lock this tool reads.
+/// when that lock is missing, over the read cap, not format 2, or not a
+/// lock this tool reads.
 fn reissued_until<Src: Files>(
     adopt: &Adopt,
     files: &Src,
 ) -> Result<BTreeMap<String, u32>, Src::Error> {
     let path = format!("{}/{}", adopt.path.trim_end_matches('/'), LOCK);
-    let Some(bytes) = files.read(&path)? else {
-        return Ok(BTreeMap::new());
+    let bytes = match files.read(&path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(BTreeMap::new()),
+        Err(err) if Src::is_too_large(&err) => return Ok(BTreeMap::new()),
+        Err(err) => return Err(err),
     };
     let Ok(text) = std::str::from_utf8(&bytes) else {
         return Ok(BTreeMap::new());

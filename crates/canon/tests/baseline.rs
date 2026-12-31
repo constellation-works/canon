@@ -666,6 +666,76 @@ fn admit_refuses_a_retired_holders_deviation_and_accepts_the_live_rules() {
 }
 
 #[test]
+fn an_oversized_lock_records_no_reissued_until_in_baseline() {
+    let fx = Fixture::new();
+    let dir = adopter_format_two(&fx);
+    // Start with a valid format 2 lock containing `[renumbering].until`, padded
+    // past the 4 MiB read cap with TOML comments, and refresh the digests so
+    // `check.sh` runs cleanly.
+    set_reissued_until(&fx, &dir, "\"STD-02\" = 4");
+    let standards = dir.join("docs/standards");
+    let lock_path = standards.join("canon.lock");
+    let old_digest = file_sha256(&fx, &standards, "canon.lock");
+    let mut lock = std::fs::read_to_string(&lock_path).unwrap();
+    let padding_line = format!("# {}\n", "p".repeat(126));
+    while lock.len() <= 4 * 1024 * 1024 {
+        lock.push_str(&padding_line);
+    }
+    std::fs::write(&lock_path, lock).unwrap();
+    let new_digest = file_sha256(&fx, &standards, "canon.lock");
+    let check_path = standards.join("check.sh");
+    let check = std::fs::read_to_string(&check_path).unwrap();
+    assert!(check.contains(&old_digest), "check.sh pins the lock digest");
+    std::fs::write(check_path, check.replace(&old_digest, &new_digest)).unwrap();
+    replace_listed_digest(&fx, &standards, "canon.lock");
+    replace_listed_digest(&fx, &standards, "check.sh");
+
+    // Plain `baseline` skips `reissued_until`, runs `check.sh`, and lowers the baseline.
+    std::fs::write(dir.join("canon.baseline"), "STD-02 §R1\t3\tsrc/a.py\n").unwrap();
+    let (code, written, error) = json_in(&fx, &dir, &["baseline"]);
+    assert_eq!(code, Some(0), "plain baseline: {error}");
+    assert_eq!(written["changed"], true);
+    assert_eq!(
+        baseline_file(&dir).as_deref(),
+        Some("STD-02 §R1\t1\tsrc/a.py\n")
+    );
+
+    // `--admit` with a deviation at or below `until` still admits the live rule
+    // because an oversized lock records no `until`.
+    deviate_on(&dir, "STD-02@4 §R1");
+    std::fs::remove_file(dir.join("canon.baseline")).unwrap();
+    let (code, written, error) = json_in(&fx, &dir, &["baseline", "--admit", "STD-02 §R1"]);
+    assert_eq!(code, Some(0), "admit with oversized lock: {error}");
+    assert_eq!(written["admitted"], "STD-02 §R1");
+    assert_eq!(
+        baseline_file(&dir).as_deref(),
+        Some("STD-02 §R1\t1\tsrc/a.py\n")
+    );
+
+    // `--admit` without any deviation still refuses as `deviation_missing`, not `file_too_large`.
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!("[adopt]\nformat = 2\nprofile = []\ncanon = \"{URL}\"\nstandards = [\"STD-02\"]\n"),
+    )
+    .unwrap();
+    std::fs::remove_file(dir.join("canon.baseline")).unwrap();
+    let (code, _, error) = json_in(&fx, &dir, &["baseline", "--admit", "STD-02 §R1"]);
+    assert_eq!(code, Some(1), "undeviated admit: {error}");
+    assert_eq!(error["code"], "deviation_missing", "{error}");
+    assert_eq!(baseline_file(&dir), None);
+
+    // With an unpatched oversized lock, plain `baseline` delegates to `check.sh`
+    // and reports lock integrity (`check_failed`), never `file_too_large`.
+    std::fs::write(&lock_path, vec![b'x'; 4 * 1024 * 1024 + 1]).unwrap();
+    let existing = "STD-02 §R1\t3\tsrc/a.py\n";
+    std::fs::write(dir.join("canon.baseline"), existing).unwrap();
+    let (code, _, error) = json_in(&fx, &dir, &["baseline"]);
+    assert_eq!(code, Some(1), "unpatched lock plain baseline: {error}");
+    assert_eq!(error["code"], "check_failed", "{error}");
+    assert_eq!(baseline_file(&dir).as_deref(), Some(existing));
+}
+
+#[test]
 fn admit_refuses_a_rule_with_no_deviation_or_not_a_rule_and_writes_nothing() {
     let fx = Fixture::new();
     let canon = canon(&fx);

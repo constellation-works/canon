@@ -971,6 +971,77 @@ fn a_retired_holders_deviation_does_not_cover_a_reissued_baseline_rule() {
 }
 
 #[test]
+fn an_oversized_lock_records_no_reissued_until_in_both_modes() {
+    let mut oversized_lock = lock_with_until(2, "\"STD-01\" = 4");
+    let padding_line = format!("# {}\n", "p".repeat(126));
+    while oversized_lock.len() <= 4 * 1024 * 1024 {
+        oversized_lock.push_str(&padding_line);
+    }
+    let cases = [
+        ("STD-01 §R1\t1\tsrc/a.rs\n", Vec::new()),
+        (
+            "STD-01 §R1\t1\tsrc/a.rs\nSTD-02 §R4\t1\tsrc/b.rs\n",
+            vec![("adopt".to_owned(), "baseline_no_deviation".to_owned())],
+        ),
+    ];
+    for (baseline, expected) in cases {
+        let fx = Fixture::new();
+        let dir = format_two_adopter(&fx);
+        std::fs::write(
+            dir.join("docs/design/history/4_decisions.md"),
+            "# Decisions\n\n## Long subjects\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("canon.toml"),
+            std::fs::read_to_string(dir.join("canon.toml"))
+                .unwrap()
+                .replace("[\"go\"]", "[\"rust\"]"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("docs/standards/canon.lock"), &oversized_lock).unwrap();
+        std::fs::write(dir.join("canon.baseline"), baseline).unwrap();
+        fx.git(&dir, &["init", "-q"]);
+        fx.git(&dir, &["add", "-A"]);
+        fx.git(&dir, &["commit", "-q", "-m", "adopter"]);
+        for rev in [false, true] {
+            let args: Vec<&str> = if rev {
+                vec!["--rev", "HEAD", "--json"]
+            } else {
+                vec!["--json"]
+            };
+            let out = lint_in(&fx, &dir, &args);
+            let want_exit = if expected.is_empty() { 0 } else { 1 };
+            assert_eq!(
+                out.status.code(),
+                Some(want_exit),
+                "rev={rev} baseline={baseline:?}: {}",
+                text(&out.stderr)
+            );
+            let payload: serde_json::Value =
+                serde_json::from_slice(&out.stdout).unwrap_or_else(|err| {
+                    panic!(
+                        "rev={rev} baseline={baseline:?}: invalid json ({err}); stderr={}",
+                        text(&out.stderr)
+                    )
+                });
+            let codes: Vec<(String, String)> = payload["problems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|problem| {
+                    (
+                        problem["standard"].as_str().unwrap().to_owned(),
+                        problem["code"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect();
+            assert_eq!(codes, expected, "rev={rev} baseline={baseline:?}");
+        }
+    }
+}
+
+#[test]
 fn crate_permissions_are_strict_and_scoped_to_format_two() {
     use canon_core::format::config;
 

@@ -3286,3 +3286,110 @@ fn an_oversized_decision_is_one_declaration_error_and_keeps_the_report() {
     assert_eq!(lint.0, Some(1), "{}", lint.1);
     assert_eq!(lint.1["code"], "file_too_large", "{}", lint.1);
 }
+
+/// An oversized `canon.lock` records no `[renumbering].until` in the
+/// post-script declaration check, so it never replaces other declaration
+/// problems with a `file_too_large` error entry.
+#[test]
+fn an_oversized_lock_preserves_declaration_problems_alongside_a_baseline() {
+    let fx = Fixture::new();
+    let record = "\
+[adopt]
+format = 2
+canon = \"https://example.invalid/canon\"
+standards = [\"STD-02\"]
+profile = [\"cli\"]
+
+[adopt.binds]
+\"STD-99\" = [\"src/**\"]
+
+[[adopt.deviation]]
+rule = \"STD-02@1 §R1\"
+decision = \"docs/decisions.md#missing-anchor\"
+kind = \"waiver\"
+";
+    let (canon, dir) = synced_format_two_adopter(&fx, record, |adopter| {
+        std::fs::create_dir_all(adopter.join("src")).unwrap();
+        std::fs::write(adopter.join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::create_dir_all(adopter.join("docs")).unwrap();
+        std::fs::write(
+            adopter.join("docs/decisions.md"),
+            "# Decisions\n\n## Other\n",
+        )
+        .unwrap();
+        std::fs::write(
+            adopter.join("canon.baseline"),
+            "STD-02 §R2\t1\tsrc/main.rs\n",
+        )
+        .unwrap();
+    });
+    std::fs::write(
+        dir.join("docs/standards/canon.lock"),
+        vec![b'x'; 4 * 1024 * 1024 + 1],
+    )
+    .unwrap();
+    let at = canon.display().to_string();
+
+    let lint_out = run_in_deadline(&fx, &dir, &["lint", "--json"]);
+    assert_eq!(
+        lint_out.status.code(),
+        Some(1),
+        "{}",
+        text(&lint_out.stderr)
+    );
+    let lint_json: serde_json::Value =
+        serde_json::from_slice(&lint_out.stdout).unwrap_or_else(|err| {
+            panic!(
+                "lint failed to emit JSON ({err}): {}",
+                text(&lint_out.stderr)
+            )
+        });
+    let expected: Vec<serde_json::Value> = lint_json["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|problem| {
+            serde_json::json!({
+                "severity": problem["severity"],
+                "code": problem["code"],
+                "message": problem["message"],
+            })
+        })
+        .collect();
+    assert!(
+        expected
+            .iter()
+            .any(|problem| problem["code"] == "deviation_decision_missing"),
+        "{expected:?}"
+    );
+    assert!(
+        expected
+            .iter()
+            .any(|problem| problem["code"] == "baseline_no_deviation"),
+        "{expected:?}"
+    );
+
+    let check_out = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    assert_eq!(
+        check_out.status.code(),
+        Some(1),
+        "{}",
+        text(&check_out.stderr)
+    );
+    let check_json: serde_json::Value = serde_json::from_slice(&check_out.stdout).unwrap();
+    assert_eq!(check_json["standards"], serde_json::json!([]));
+    let declaration = check_json["declaration"].as_array().unwrap();
+    assert_eq!(declaration, &expected);
+    assert!(
+        declaration
+            .iter()
+            .all(|problem| problem["code"] != "file_too_large"),
+        "{declaration:?}"
+    );
+    let stderr = text(&check_out.stderr);
+    assert!(
+        stderr.contains("pins are not measured") && stderr.contains("canon.lock"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("check_failed"), "{stderr}");
+}
