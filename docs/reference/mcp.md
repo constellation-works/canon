@@ -73,5 +73,5 @@ The `writes` annotation says a tool may change state, including through external
 A `reads` tool appends nothing. The two audit failures below apply only to audited calls:
 
 - **Audit start failure:** if an audited call's `started` line cannot be written to `audit.jsonl`, the tool runs nothing and fails with `audit_start_failed`. `check`, `sync` with `dry_run`, `adopt` with `list`, and every `reads` tool never write that line, so they cannot fail this way.
-- **Audit outcome warning:** if an audited call succeeds but its `outcome` line cannot be written, the tool result includes the warning in a `warnings` array.
+- **Audit outcome warning:** if an audited call succeeds but its `outcome` line cannot be written, the tool result includes the warning string in an `audit_warnings` array, leaving any payload `warnings` field (such as `amend`'s typed warning objects) untouched. Command and payload warnings are logged only, preserving `--json` payload parity.
 - **Tool errors:** a failed call returns an MCP tool error carrying the same `code` the CLI reports, along with `message`, `kind`, and `retryable` (`true` only for `busy` errors).

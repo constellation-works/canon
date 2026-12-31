@@ -216,9 +216,13 @@ pub(super) fn to_text(resolve: &ResolvePayload) -> String {
             }
             ResolveIndex::Headings { clusters } => {
                 for cluster in clusters {
+                    let part = cluster
+                        .subgroup
+                        .as_ref()
+                        .map_or_else(String::new, |key| format!("{key}/"));
                     let _infallible = writeln!(
                         out,
-                        "  {} ({}): {}",
+                        "  {part}{} ({}): {}",
                         cluster.name, cluster.count, cluster.ranges
                     );
                 }

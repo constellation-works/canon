@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations), i
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-28
+updated_date: 2026-12-31
 ---
 
 # Amend
@@ -734,4 +734,4 @@ starts, such as one with neither `--input` nor `--item`, writes neither.
 | The line that cannot be written | What happens |
 |---|---|
 | `started` | `amend` runs nothing and fails with `audit_start_failed` |
-| `outcome` | `amend` has already run, and succeeds or fails on its own. The CLI then prints a warning on stderr, after its output. The MCP tool adds it to a successful result's `warnings` and only logs it on a failure |
+| `outcome` | `amend` has already run, and succeeds or fails on its own. The CLI then prints a warning on stderr, after its output. The MCP tool adds it to a successful result's `audit_warnings` (leaving `warnings` strictly typed warning objects) and only logs it on a failure |

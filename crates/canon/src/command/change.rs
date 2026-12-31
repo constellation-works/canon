@@ -17,12 +17,21 @@ pub(super) fn input(file: Option<PathBuf>, change: Option<Value>) -> Result<Inpu
     match (file, change) {
         (_, Some(value)) => Ok(Input::Json(value.to_string().into_bytes())),
         (Some(path), None) if path.as_os_str() == "-" => {
+            let cap = canon_core::worktree::FILE_CAP;
             let mut bytes = Vec::new();
-            std::io::stdin().read_to_end(&mut bytes).map_err(|err| {
-                usage_error(&format!(
-                    "cannot read the change from standard input: {err}"
-                ))
-            })?;
+            std::io::stdin()
+                .take(cap + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|err| {
+                    usage_error(&format!(
+                        "cannot read the change from standard input: {err}"
+                    ))
+                })?;
+            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > cap {
+                return Err(Error::from(canon_core::worktree::Error::TooLarge {
+                    path: String::from("-"),
+                }));
+            }
             Ok(Input::Json(bytes))
         }
         (Some(path), None) => Ok(Input::File(path)),

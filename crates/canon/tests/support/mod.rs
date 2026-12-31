@@ -208,6 +208,10 @@ pub trait CommandDeadline {
     /// both pipes under [`CHILD_TIMEOUT`].
     fn output_with_deadline(&mut self) -> std::io::Result<Output>;
 
+    /// Run with the contents of `path` as stdin and piped stdout and stderr,
+    /// waiting for exit and both pipes under [`CHILD_TIMEOUT`].
+    fn output_with_stdin(&mut self, path: &Path) -> std::io::Result<Output>;
+
     /// Spawn with a null stdin and a piped stdout, owned by a guard that kills
     /// and reaps the child on every exit path.
     fn spawn_guarded(&mut self) -> std::io::Result<ChildGuard>;
@@ -217,6 +221,16 @@ impl CommandDeadline for Command {
     fn output_with_deadline(&mut self) -> std::io::Result<Output> {
         let child = self
             .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        Ok(ChildGuard::new(child).finish())
+    }
+
+    fn output_with_stdin(&mut self, path: &Path) -> std::io::Result<Output> {
+        let file = std::fs::File::open(path)?;
+        let child = self
+            .stdin(Stdio::from(file))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;

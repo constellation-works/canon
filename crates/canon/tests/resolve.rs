@@ -832,3 +832,72 @@ fn resolve_respects_until_for_reissued_standard_deviations() {
     );
     assert_eq!(rule_deviation(&out_retired, "STD-08", "R2"), Value::Null);
 }
+
+#[test]
+fn reduced_headings_text_prefixes_subgroup_clusters() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("adopter-two");
+    let base = dir.join("docs/standards");
+    std::fs::create_dir_all(&base).unwrap();
+    support::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../canon-core/tests/fixture/canon-two/standards"),
+        &base,
+    );
+    write(
+        &dir,
+        "canon.toml",
+        "[adopt]\nformat = 2\ncanon = \"https://example.invalid/canon\"\n\
+         standards = [\"STD-02\", \"STD-03\"]\nprofile = [\"rust\"]\n",
+    );
+    write(
+        &dir,
+        "docs/standards/STD-03-big/STD-03.md",
+        &standard(
+            "STD-03",
+            1,
+            "status: active\nbinds:\n  tags: [big]\n",
+            &many(60),
+        ),
+    );
+    write(
+        &dir,
+        "docs/standards/STD-03-big/rules.toml",
+        &(1..=60)
+            .map(|number| live(number, "Cluster", "review"))
+            .collect::<String>(),
+    );
+    write(
+        &dir,
+        "docs/standards/canon.lock",
+        "format = 2\ntool = \"canon 0.0.0\"\n\n\
+         [canon]\nurl = \"https://example.invalid/canon\"\nname = \"example\"\n\
+         commit = \"0000000000000000000000000000000000000000\"\n\n\
+         [[standard]]\nid = \"STD-02\"\nversion = 2\ntree = \"t2\"\n\n\
+         [[standard]]\nid = \"STD-03\"\nversion = 1\ntree = \"t3\"\n",
+    );
+
+    let json_out = resolve(&fx, &dir, &["--tags", "big,rust", "--paths", "src/lib.rs"]);
+    assert_eq!(json_out["bound"]["reduced"], true, "{json_out}");
+    let std02 = json_out["standards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == "STD-02")
+        .unwrap();
+    assert_eq!(std02["index"]["form"], "headings", "{std02}");
+    assert_eq!(
+        std02["index"]["clusters"],
+        json!([
+            {"name": "Form", "count": 2, "ranges": "R1–R2"},
+            {"subgroup": "rust", "name": "Form", "count": 1, "ranges": "R3"},
+        ]),
+        "{std02}"
+    );
+
+    let human = run_in(&fx, &dir, &["--tags", "big,rust", "--paths", "src/lib.rs"]);
+    assert_eq!(human.status.code(), Some(0), "{}", text(&human.stderr));
+    let stdout = text(&human.stdout);
+    assert!(stdout.contains("\n  Form (2): R1–R2\n"), "{stdout}");
+    assert!(stdout.contains("\n  rust/Form (1): R3\n"), "{stdout}");
+}

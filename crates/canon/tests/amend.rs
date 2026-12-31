@@ -1481,6 +1481,56 @@ fn amend_reads_its_change_from_standard_input() {
 }
 
 #[test]
+fn amend_bounds_standard_input_to_the_file_cap() {
+    let canon = Canon::new();
+    let head = canon.head_version("STD-11").unwrap();
+    let cap = usize::try_from(canon_core::worktree::FILE_CAP).unwrap();
+    let run_stdin = |bytes: &[u8]| {
+        use support::CommandDeadline as _;
+        let file_path = canon.fx.elsewhere("stdin-change.json");
+        std::fs::write(&file_path, bytes).unwrap();
+        let mut cmd = canon.fx.cmd(&["amend", "--input", "-", "--json"]);
+        cmd.current_dir(&canon.dir);
+        cmd.output_with_stdin(&file_path).unwrap()
+    };
+
+    let mut at_cap = json!({
+        "op": "change",
+        "standard": "STD-11",
+        "expect_version": head,
+        "rule": "R1",
+        "text": "At the cap.",
+        "changelog": "at the cap.",
+    })
+    .to_string()
+    .into_bytes();
+    assert!(at_cap.len() < cap);
+    at_cap.resize(cap, b' ');
+    let accepted = run_stdin(&at_cap);
+    assert_eq!(
+        accepted.status.code(),
+        Some(0),
+        "{}",
+        text(&accepted.stderr)
+    );
+    assert!(canon.read("STD-11", "main").contains("At the cap."));
+
+    canon.reset();
+    let before = (canon.files(), canon.git_state());
+    let mut over_cap = at_cap;
+    over_cap.push(b' ');
+    let refused = run_stdin(&over_cap);
+    assert_eq!(refused.status.code(), Some(1), "{}", text(&refused.stderr));
+    let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(error["code"], "file_too_large", "{error}");
+    assert!(error["error"].as_str().unwrap().contains('-'), "{error}");
+    assert!(
+        (canon.files(), canon.git_state()) == before,
+        "an oversized stdin read wrote to the tree"
+    );
+}
+
+#[test]
 fn amend_output_matches_goldens_and_is_audited() {
     let fx = Fixture::new();
     let dir = fx.canon("example");
