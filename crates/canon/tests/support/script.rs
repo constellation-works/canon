@@ -8,7 +8,7 @@ use cw_testkit::TempRoot;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{CommandDeadline, write_executable};
+use super::CommandDeadline;
 
 /// The shell gates whose embedded Python imports a package under `scripts/`.
 const SHELL_WITH_PACKAGES: [&str; 3] = [
@@ -35,10 +35,13 @@ pub(crate) fn copy_script(name: &str, dest_root: &Path) -> PathBuf {
     let destination = dest_root.join("scripts").join(name);
     fs::create_dir_all(destination.parent().expect("script has a parent directory"))
         .expect("create fixture script directory");
-    write_executable(
+    #[cfg(unix)]
+    super::write_executable(
         &destination,
         fs::read(&source).expect("read fixture script"),
     );
+    #[cfg(not(unix))]
+    fs::copy(&source, &destination).expect("copy fixture script");
     if name.ends_with(".py") || SHELL_WITH_PACKAGES.contains(&name) {
         copy_packages(&repo_root().join("scripts"), &dest_root.join("scripts"));
     }

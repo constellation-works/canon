@@ -21,6 +21,6 @@ Examples:
   canon init my-rules other-canon --path standards
   canon init my-rules third-canon --json
 
-It writes canon.toml and <path>/_template/ and nothing else, and refuses,
-writing nothing, when any of them is already there, including a canon.toml
-written while it runs: a declaration is never replaced. Run 'canon lint' next.
+It writes canon.toml and <path>/_template/ and refuses existing targets.
+If a write fails, it removes unchanged files it created and prunes empty
+directories it created. A concurrent declaration is kept. Run 'canon lint' next.

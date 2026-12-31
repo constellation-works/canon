@@ -69,6 +69,7 @@ dependencies = [
  "cw-git",
  "cw-supervise",
  "cw-testkit",
+ "libc",
  "serde",
  "serde_json",
  "sha2",

@@ -106,6 +106,25 @@ fn a_replacement_survives_failed_create_cleanup_and_the_failure_is_reported() {
     assert_eq!(leftovers, Vec::<String>::new());
 }
 
+/// An edit through the public link changes both names of the same file.
+fn edit_linked(full: &Path) {
+    std::fs::write(full, b"peer edit\n").unwrap();
+}
+
+#[test]
+fn failed_create_keeps_an_edit_but_releases_its_temporary_link() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let tree = Worktree::new(temp.path().join("repo"));
+    tree.make_root().unwrap();
+    let _clear = ClearAfterLink;
+    crate::worktree::install_after_link(Some(edit_linked));
+    crate::worktree::fail_next_create_after_link(Some(std::io::Error::other("post-link failure")));
+    let error = tree.create("file", b"original\n", Mode::Plain).unwrap_err();
+    assert_eq!(error.code(), "io_failed");
+    assert_eq!(tree.read("file").unwrap(), b"peer edit\n");
+    assert_eq!(std::fs::read_dir(tree.root()).unwrap().count(), 1);
+}
+
 #[test]
 fn a_post_link_failure_whose_undo_succeeds_reports_only_that_failure() {
     let temp = TempRoot::new("CANON").unwrap();

@@ -135,6 +135,7 @@ Production and build-time exemptions from `clippy::disallowed_methods` and `clip
 
 ### Production and build-time exemptions
 
+- **Directory open flags (`crates/canon-core/src/worktree/`):** Only `worktree/` uses `libc` on Unix for `O_DIRECTORY` and `O_NOFOLLOW` when retaining created directory handles during rollback.
 - **Working-tree I/O (`crates/canon-core/src/worktree/`):** Exempt from the `std::fs` and `Path` I/O bans, because a repository's working tree is `canon-core`'s subject (STD-02 R47).
 - **Diagnostic removal (`crates/canon-store/src/prune.rs`):** The one `canon-store` module exempt from the `std::fs` bans. Deleting an old capture without losing a concurrent edit (STD-03 R29) needs a rename, a link that replaces nothing, and a held descriptor, which `cw-fs` does not offer. Everything else in it goes through `cw-fs`.
 - **Environment and arguments:** `crates/canon-core/src/environment.rs` is the sole production exemption for `Env::capture()`, and `crates/canon/src/main.rs` is the sole production exemption for `std::env::args_os()`.

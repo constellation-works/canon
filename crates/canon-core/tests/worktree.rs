@@ -82,6 +82,14 @@ fn a_link_at_any_component_is_refused_and_nothing_is_written_through_it() {
     std::fs::create_dir_all(&elsewhere).unwrap();
     std::fs::write(elsewhere.join("secret"), "s\n").unwrap();
     symlink(&elsewhere, tree.root().join("linked")).unwrap();
+    for spelling in ["linked", "linked/", "linked/."] {
+        let linked = Worktree::new(tree.root().join(spelling));
+        assert_eq!(
+            linked.root_private().unwrap_err().code(),
+            "path_link",
+            "{spelling}"
+        );
+    }
     symlink(elsewhere.join("secret"), tree.root().join("docs/b.md")).unwrap();
     assert_eq!(tree.read("linked/secret").unwrap_err().code(), "path_link");
     assert_eq!(tree.read("docs/b.md").unwrap_err().code(), "path_link");

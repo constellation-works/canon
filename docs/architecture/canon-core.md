@@ -84,7 +84,7 @@ Additional per-app details:
 
 `canon-core` depends on `canon-store` and the kit's `cw-base` (shared error type), `cw-app` (chokepoint, environment, audit log), `cw-git` (running `git`), and `cw-supervise` (running `check.sh` and configured JSON programs).
 
-It also uses `serde`, `serde_json`, and `toml` for formats and JSON changes, `sha2` for `SHA256SUMS`, `thiserror`, `time`, and `tracing`. It parses no CLI arguments and touches no terminal; see [ARCHITECTURE.md](../../ARCHITECTURE.md#crates) for the full table.
+It also uses `serde`, `serde_json`, and `toml` for formats and JSON changes, `sha2` for `SHA256SUMS`, `thiserror`, `time`, `tracing`, `unicode-ident`, and (on Unix, inside `worktree/`) `libc` for directory open flags. It parses no CLI arguments and touches no terminal; see [ARCHITECTURE.md](../../ARCHITECTURE.md#crates) for the full table.
 
 ## Entry points
 
@@ -220,7 +220,7 @@ worktree/            Reads and writes a repository's working tree beneath a root
   tests/mod.rs       the test modules, one per source file
   tests/stamp.rs     the tests of stamp: equal until a write, changed by a same-bytes rewrite, a creation, an absent-path arrival or a removal, a link stamped not followed
   tests/worktree.rs  the tests of follow (a link at the last component is followed within the root) and of which links are protected
-  tests/write.rs     the four tests of create and replace_unchanged, with their fixtures
+  tests/write.rs     the tests of create and replace_unchanged, with their fixtures
 environment.rs       Captures the process environment once; imports no sibling modules.
 composition.rs       Builds the runtime from the captured environment; imports script.
 ```

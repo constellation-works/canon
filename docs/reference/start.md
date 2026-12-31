@@ -4,7 +4,7 @@ summary: Command reference for canon init, starting a new canon.
 reader: "Someone starting a canon"
 question: "How do I start a new canon?"
 created_date: 2026-12-10
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 ---
 
 # Init
@@ -55,22 +55,24 @@ written.
 `init` checks the name, the path and every target before it writes any file. It stages the
 template in a temporary directory and renames it into place. Then it publishes `canon.toml`,
 last, without replacing anything that is there: a declaration another writer placed after
-the check is kept byte-for-byte, `init` refuses it as `canon_exists`, and it removes the
-template it staged.
+the check is kept byte-for-byte and `init` reports `canon_exists`.
 
-If a write fails on the way, `init` removes the template it created and prunes each standards
-directory it created while empty. It also removes DIR if it created DIR and it is still empty.
-Standards directories and DIR are left in place if they contain other files, as are any missing
-parents created above DIR. Removal can also fail, leaving files or directories behind; check
-them before retrying.
+If a write fails, `init` removes only unchanged files it created. It prunes the staging
+or template directory, the standards directories and DIR only where it created them and they
+are still empty. Added files, edited files and replacement entries are kept. Off Unix,
+an entry replaced by an identical one may be removed on rollback. Any parents
+created above DIR are also kept. If cleanup cannot verify or remove an entry, that entry
+may remain. The identity check and removal are separate filesystem operations. Avoid
+concurrent writes during cleanup and check any remaining entries before retrying.
 
 ### Why `init` refuses
 
-In each case below, `init` writes nothing.
+An existing target found during the initial check is kept. A collision during publication
+also keeps the existing entry and triggers the cleanup described above.
 
 | Code | Cause |
 |---|---|
-| `canon_exists` | `canon.toml`, the `_template/` directory or one of its files is already there, or `canon.toml` appears while `init` runs |
+| `canon_exists` | A target such as `canon.toml` or `_template/` already exists when `init` checks or publishes it |
 | `config_invalid` | The name or the path is not one the format accepts ([above](#names-and-paths-init-accepts)) |
 | `path_not_directory` | DIR is a file |
 | `path_link` | DIR, the template directory or a directory on the way to a target is a link, a dangling link included |

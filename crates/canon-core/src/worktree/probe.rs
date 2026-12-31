@@ -55,6 +55,7 @@ pub(crate) fn install_after_dir_rename(probe: Option<fn(&Path, &Path)>) {
 
 /// The failure a test injected for this directory sync, if this is the one
 /// it counted down to. Always `None` in production.
+#[cfg(unix)]
 pub(super) fn injected_sync_failure() -> Option<std::io::Error> {
     #[cfg(test)]
     {
