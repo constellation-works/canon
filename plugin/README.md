@@ -4,11 +4,17 @@ This plugin brings canon's versioned engineering rules into an agent session. ca
 
 ## What you need
 
-You need the `canon` program on your PATH. The plugin starts no copy of its own: its MCP server is the command `canon` with the argument `mcp`, looked up on PATH when your host starts it. The skill likewise checks that `canon --version` runs before doing anything else, and stops to ask you to install canon when it does not. Install canon from its repository, never by downloading a binary:
+You need the `canon` program on your PATH. The plugin starts no copy of its own: its MCP server is the command `canon` with the argument `mcp`, looked up on PATH when your host starts it. The skill likewise checks that `canon --version` runs before doing anything else, and stops to ask you to install canon when it does not. Install canon with npm (Node.js 18 or newer, macOS or glibc Linux), the verified release installer (`docs/reference/install.md` in canon's repository), or from source with Cargo:
 
 ```sh
-cargo install --path crates/canon --locked
+npm install -g @orbit-tools/canon
 ```
+
+```sh
+cargo install --git https://github.com/constellation-works/canon --locked canon
+```
+
+Contributors working in a local canon checkout can run `cargo install --path crates/canon --locked`.
 
 ## What it adds
 

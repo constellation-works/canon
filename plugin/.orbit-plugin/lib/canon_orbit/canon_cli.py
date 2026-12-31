@@ -70,9 +70,13 @@ class Canon:
         if not self.program:
             raise ToolError(
                 "canon_unavailable",
-                "canon is not on the backend's PATH; install it (cargo install --path "
-                "crates/canon --locked) and run `orbit plugin enable canon` again so the "
-                "sandbox grants it",
+                "canon is not on the backend's PATH; install it with "
+                "`npm install -g @orbit-tools/canon`, the verified release installer "
+                "(docs/reference/install.md), or `cargo install --git "
+                "https://github.com/constellation-works/canon --locked canon` "
+                "(contributors inside a canon checkout can use "
+                "`cargo install --path crates/canon --locked`), "
+                "and run `orbit plugin enable canon` again so the sandbox grants it",
             )
         prepare_data_root(self.data_root)
         env = dict(os.environ)

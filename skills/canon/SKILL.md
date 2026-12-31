@@ -13,7 +13,7 @@ When ordinary engineering work reveals repeated rule failures, cross-project inc
 
 ## Applying the standards to a change
 
-1. Check that `canon --version` runs. If it does not, stop and ask the user to install canon from its repository with `cargo install --path crates/canon --locked`; never download a binary.
+1. Check that `canon --version` runs. If it does not, stop and ask the user to install canon with `npm install -g @orbit-tools/canon`, the verified release installer (`docs/reference/install.md` in canon's repository), or `cargo install --git https://github.com/constellation-works/canon --locked canon` (contributors inside a canon checkout can use `cargo install --path crates/canon --locked`).
 2. Resolve the rules that bind the change, from the adopter's root:
    `canon resolve --paths <each file the change touches> --json`. Add `--tags <tags>` for the kind of change and `--text '<STD-nn §Rn>'` for a rule someone cited. When `bound.reduced` is true, run it again with `--standard STD-nn` for each standard you need whole.
 3. Read the rules: open `STD-nn.md` of each bound standard in the vendored directory (`[adopt] path`, default `docs/standards`), not the canon's own copy, which may be at another version. An error entry (`not_synced`, `standard_not_vendored`) means the copy needs a sync: read [adopting and syncing](references/adopt.md).
