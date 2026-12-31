@@ -12,7 +12,7 @@ use crate::format::date;
 use crate::format::glob;
 use crate::format::principle::{Principles, Resolved};
 use crate::format::vocabulary::Vocabulary;
-use crate::format::{adopt, cite};
+use crate::format::{adopt, cite, frontmatter};
 
 /// The name an adopter's problems are reported under.
 const ADOPT: &str = "adopt";
@@ -340,7 +340,8 @@ pub fn against_canon(adopt: &Adopt, view: &View, profile: &BTreeSet<String>) -> 
         let Some(citation) = adopt::parse_citation(&deviation.rule) else {
             continue;
         };
-        let id = format!("{} §R{}", citation.id, citation.rule);
+        let key = format!("R{}", citation.rule);
+        let id = view.forward_key(&citation.id, citation.version, &key);
         let Some(ends) = view.forward.get(&id) else {
             continue;
         };
@@ -466,7 +467,9 @@ pub fn citations(
             cite::Kind::Rule => 'R',
             cite::Kind::Principle => 'P',
         };
-        let id = format!("{} §{letter}{}", cited.standard, cited.number);
+        let version = cited.version.as_deref().and_then(frontmatter::positive);
+        let key = format!("{letter}{}", cited.number);
+        let id = view.forward_key(&cited.standard, version, &key);
         let Some(ends) = view.forward.get(&id) else {
             continue;
         };
