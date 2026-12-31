@@ -45,7 +45,11 @@ pub(crate) fn finish<O: Write, E: Write>(
     }
     match &output.failure {
         None => ExitCode::SUCCESS,
-        Some(Failure::Lint { dir, errors }) => report(sink, &error::lint_failed(dir, *errors)),
+        Some(Failure::Lint {
+            dir,
+            errors,
+            adopter,
+        }) => report(sink, &error::lint_failed(dir, *errors, *adopter)),
         Some(Failure::Check { path, finding }) => {
             report(sink, &error::check_failed(path, finding.as_deref()))
         }

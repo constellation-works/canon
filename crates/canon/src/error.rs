@@ -117,6 +117,10 @@ const HINTS: &[(&str, &str)] = &[
         "move the mirror directory the error names out of the way, then run 'canon fetch' again",
     ),
     (
+        "no_provider",
+        "create a provider directory (~/.claude, ~/.codex or ~/.gemini), or set CLAUDE_CONFIG_DIR or CODEX_HOME to an existing directory, then run 'canon setup' again",
+    ),
+    (
         "not_synced",
         "run 'canon sync' to vendor the declared standards, then run the command again",
     ),
@@ -159,6 +163,10 @@ const HINTS: &[(&str, &str)] = &[
     (
         "vendored_link",
         "replace the link with nothing (sync writes the file), then run 'canon sync' again",
+    ),
+    (
+        "workspace_not_a_checkout",
+        "run 'git init && git add . && git commit -m \"init\"' in the canon directory so HEAD names a commit, then run the command again",
     ),
 ];
 
@@ -266,12 +274,17 @@ enum SurfaceError {
         why: String,
     },
     /// A lint found errors; its payload, already printed, lists them.
-    #[error("{dir}: the canon has {errors} lint error(s)")]
+    #[error(
+        "{dir}: {} has {errors} lint error(s)",
+        if *adopter { "the adopter declaration" } else { "the canon" }
+    )]
     LintFailed {
-        /// The directory the canon was read from.
+        /// The directory the canon or adopter declaration was read from.
         dir: String,
         /// How many errors the lint found.
         errors: usize,
+        /// True when `canon.toml` holds `[adopt]` and no `[canon]`.
+        adopter: bool,
     },
 }
 
@@ -333,13 +346,14 @@ pub(crate) fn mcp_error(source: cw_mcp::Error) -> Error {
     SurfaceError::Mcp(source).into()
 }
 
-/// A lint that found errors in the canon read from `dir`, as the workspace's
-/// error type: the command printed its payload and still exits 1 (STD-01
-/// R20).
-pub(crate) fn lint_failed(dir: &str, errors: usize) -> Error {
+/// A lint that found errors in the canon or adopter declaration read from
+/// `dir`, as the workspace's error type: the command printed its payload and
+/// still exits 1 (STD-01 R20).
+pub(crate) fn lint_failed(dir: &str, errors: usize, adopter: bool) -> Error {
     SurfaceError::LintFailed {
         dir: dir.to_owned(),
         errors,
+        adopter,
     }
     .into()
 }

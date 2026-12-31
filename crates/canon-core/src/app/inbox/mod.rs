@@ -362,8 +362,12 @@ pub enum Error {
     #[error("scribe: {0}")]
     Scribe(crate::script::CallError),
     /// The relay spool could not be read or written.
+    ///
+    /// No `#[from]` or `#[source]`: the format string already includes the
+    /// `RelayError` (and any inner `source` it formats), so attaching a
+    /// `source` chain would make `cw_cli::Sink::report` repeat segments.
     #[error("scribe relay: {0}")]
-    Relay(#[from] RelayError),
+    Relay(RelayError),
     /// The amend app refused the change, or failed writing it.
     #[error(transparent)]
     Amend(#[from] amend::Error),
@@ -431,6 +435,12 @@ impl Error {
             Self::Worktree(err) => err.kind(),
             Self::Store(err) => err.kind(),
         }
+    }
+}
+
+impl From<RelayError> for Error {
+    fn from(err: RelayError) -> Self {
+        Self::Relay(err)
     }
 }
 

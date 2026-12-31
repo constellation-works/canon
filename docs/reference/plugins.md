@@ -38,7 +38,7 @@ canon setup --remove
 |---|---|---|
 | Claude Code | `CLAUDE_CONFIG_DIR`, else `~/.claude` | `skills/canon/` there |
 | Codex | `CODEX_HOME`, else `~/.codex` | `~/.agents/skills/canon/` |
-| Antigravity | `~/.gemini` | `config/plugins/canon/`: `plugin.json`, `mcp.json`, and `skills/canon/` |
+| Antigravity | `~/.gemini` | `config/plugins/canon/`: `plugin.json`, `mcp.json`, `assets/logo.svg`, and `skills/canon/` |
 
 Setup never edits another program's configuration, so it does not add the MCP entry for Claude Code or Codex. Its output lists these commands and tells you to restart each harness:
 

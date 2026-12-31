@@ -69,6 +69,7 @@ fn output(outcome: Outcome) -> Output {
             let payload = LintPayload::new(dir.clone(), commit, &report);
             let standards = payload.standards.len();
             let errors = payload.error_count;
+            let is_adopter = adopter.is_some();
             let notice = payload.problems.is_empty().then(|| match adopter {
                 Some(adopted) if adopted.format < 2 => format!(
                     "{dir}: no problems in the declaration of {} adopted standard(s) \
@@ -83,7 +84,11 @@ fn output(outcome: Outcome) -> Output {
             });
             let mut output = Output::new(Payload::Lint(payload));
             output.notice = notice;
-            output.failure = (errors > 0).then_some(Failure::Lint { dir, errors });
+            output.failure = (errors > 0).then_some(Failure::Lint {
+                dir,
+                errors,
+                adopter: is_adopter,
+            });
             output
         }
     }

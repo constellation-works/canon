@@ -1610,6 +1610,122 @@ fn a_relay_list_older_than_the_limit_is_refused_as_stale() {
     );
 }
 
+/// Missing, stale, and malformed relay spools print each diagnostic segment
+/// once on stderr rather than repeating the inner error chain.
+#[test]
+fn relay_errors_print_each_diagnostic_segment_once() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let missing = fx.elsewhere("missing-spool");
+    let missing_root = missing.to_str().unwrap();
+
+    for use_json in [false, true] {
+        let mut args = vec![
+            "inbox",
+            "import",
+            "--from",
+            "scribe",
+            "--scribe-source",
+            "relay",
+            "--scribe-root",
+            missing_root,
+        ];
+        if use_json {
+            args.push("--json");
+        }
+        let out = fx
+            .cmd(&args)
+            .current_dir(&dir)
+            .output_with_deadline()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        let stderr = text(&out.stderr);
+        let msg = if use_json {
+            let value: Value = serde_json::from_str(&stderr).unwrap();
+            assert_eq!(value["code"], "scribe_relay_unavailable", "{value}");
+            value["error"].as_str().unwrap().to_owned()
+        } else {
+            stderr
+        };
+        assert_eq!(msg.matches("scribe relay:").count(), 1, "{msg}");
+        assert_eq!(
+            msg.matches(&format!("spool {missing_root}:")).count(),
+            1,
+            "{msg}"
+        );
+        assert_eq!(msg.matches("relay.json: no such file").count(), 1, "{msg}");
+    }
+
+    let relay = relay_spool(&fx);
+    let relay_root = relay.to_str().unwrap();
+    let list = relay.join("lists/standard.json");
+    let fresh = std::fs::read_to_string(&list).unwrap();
+    std::fs::write(
+        &list,
+        fresh.replace("2099-01-01T00:00:00Z", "2020-01-01T00:00:00Z"),
+    )
+    .unwrap();
+    for use_json in [false, true] {
+        let mut args = vec![
+            "inbox",
+            "import",
+            "--from",
+            "scribe",
+            "--scribe-source",
+            "relay",
+            "--scribe-root",
+            relay_root,
+        ];
+        if use_json {
+            args.push("--json");
+        }
+        let out = fx
+            .cmd(&args)
+            .current_dir(&dir)
+            .output_with_deadline()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        let stderr = text(&out.stderr);
+        let msg = if use_json {
+            let value: Value = serde_json::from_str(&stderr).unwrap();
+            assert_eq!(value["code"], "scribe_relay_stale", "{value}");
+            value["error"].as_str().unwrap().to_owned()
+        } else {
+            stderr
+        };
+        assert_eq!(msg.matches("scribe relay:").count(), 1, "{msg}");
+        assert_eq!(
+            msg.matches("lists/standard.json: the snapshot is ").count(),
+            1,
+            "{msg}"
+        );
+    }
+
+    std::fs::write(&list, "{").unwrap();
+    let out = fx
+        .cmd(&[
+            "inbox",
+            "import",
+            "--from",
+            "scribe",
+            "--scribe-source",
+            "relay",
+            "--scribe-root",
+            relay_root,
+        ])
+        .current_dir(&dir)
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert_eq!(stderr.matches("scribe relay:").count(), 1, "{stderr}");
+    assert_eq!(
+        stderr.matches("lists/standard.json:").count(),
+        1,
+        "{stderr}"
+    );
+}
+
 /// A relay list with a missing entry status stays malformed even when it is
 /// old enough to be stale; nothing is filed or queued.
 #[test]

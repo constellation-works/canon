@@ -120,7 +120,7 @@ fn it_installs_the_plugins_skill_file_for_file_for_each_provider_present() {
     assert_eq!(files(&fx.home().join(".agents/skills/canon")), skill);
     let antigravity = gemini.join("config/plugins/canon");
     assert_eq!(files(&antigravity.join("skills/canon")), skill);
-    for manifest in ["plugin.json", "mcp.json"] {
+    for manifest in ["plugin.json", "mcp.json", "assets/logo.svg"] {
         assert_eq!(
             std::fs::read(antigravity.join(manifest)).unwrap(),
             std::fs::read(Path::new(PLUGIN).join(manifest)).unwrap()
@@ -326,10 +326,115 @@ fn it_refuses_when_no_provider_can_install() {
     let (code, error) = setup(&fx, &[]);
     assert_eq!(code, Some(1), "{error}");
     assert_eq!(error["code"], "no_provider");
+    let hint = error["hint"].as_str().expect("no_provider carries a hint");
+    for expected in [
+        "~/.claude",
+        "~/.codex",
+        "~/.gemini",
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+    ] {
+        assert!(hint.contains(expected), "{expected} missing from {hint}");
+    }
+    let plain = fx.run(&["setup"]);
+    assert_eq!(plain.status.code(), Some(1));
+    assert!(
+        support::text(&plain.stderr).contains(&format!("hint: {hint}")),
+        "{}",
+        support::text(&plain.stderr)
+    );
     let (code, error) = setup(&fx, &["--provider", "codex"]);
     assert_eq!(code, Some(1), "{error}");
     assert_eq!(error["code"], "setup_conflict");
     assert!(!fx.home().join(".agents").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_table_keeps_path_visible_on_an_80_column_terminal() {
+    use support::CommandDeadline as _;
+    let fx = Fixture::new();
+    home(&fx, ".claude");
+    let gemini = home(&fx, ".gemini");
+    assert_eq!(setup(&fx, &[]).0, Some(0));
+    // Edit a managed file so the rerun also renders a non-empty REASON column.
+    let edited = gemini.join("config/plugins/canon/skills/canon/SKILL.md");
+    std::fs::write(&edited, "custom skill\n").unwrap();
+
+    let script = r#"
+import fcntl, json, os, pty, select, struct, subprocess, sys, termios
+bin_path, root = sys.argv[1], sys.argv[2]
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+err_r, err_w = os.pipe()
+env = dict(os.environ, NO_COLOR="1")
+proc = subprocess.Popen(
+    [bin_path, "--root", root, "setup"],
+    stdin=subprocess.DEVNULL,
+    stdout=slave,
+    stderr=err_w,
+    env=env,
+)
+os.close(slave)
+os.close(err_w)
+out = bytearray()
+err = bytearray()
+open_fds = {master: out, err_r: err}
+while open_fds:
+    ready, _, _ = select.select(list(open_fds), [], [], 30)
+    if not ready:
+        proc.kill()
+        raise SystemExit("timed out reading pty")
+    for fd in ready:
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            chunk = b""
+        if not chunk:
+            os.close(fd)
+            del open_fds[fd]
+        else:
+            open_fds[fd].extend(chunk)
+code = proc.wait(timeout=30)
+print(json.dumps({
+    "code": code,
+    "stdout": out.decode("utf-8", errors="replace"),
+    "stderr": err.decode("utf-8", errors="replace"),
+}))
+"#;
+    let out = fx
+        .command("python3")
+        .args(["-I", "-c", script, support::BIN])
+        .arg(fx.root())
+        .output_with_deadline()
+        .unwrap();
+    assert!(out.status.success(), "{}", support::text(&out.stderr));
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["code"], 0, "{result}");
+    let stdout = result["stdout"].as_str().unwrap();
+    let stderr = result["stderr"].as_str().unwrap();
+    assert!(
+        !stderr.contains("left out to fit the terminal"),
+        "expected PATH and REASON to stay visible:\n{stderr}\n{stdout}"
+    );
+    let header = stdout.lines().next().unwrap_or_default();
+    assert!(header.contains("PATH"), "header missing PATH:\n{stdout}");
+    assert!(
+        header.contains("REASON"),
+        "header missing REASON:\n{stdout}"
+    );
+    assert!(
+        stdout.lines().any(|line| line.contains("config/plugins/")),
+        "expected Antigravity path in table:\n{stdout}"
+    );
+    for line in stdout.lines() {
+        let line = line.trim_end_matches('\r');
+        assert!(
+            line.chars().count() <= 80,
+            "line exceeded 80 columns ({}): {line:?}",
+            line.chars().count()
+        );
+    }
 }
 
 #[cfg(unix)]

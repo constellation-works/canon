@@ -1458,6 +1458,13 @@ fn a_canon_amend_cannot_read_is_refused() {
     let out = canon.amend_raw(&change);
     let error: Value = serde_json::from_slice(&out.stderr).unwrap();
     assert_eq!(error["code"], "workspace_not_a_checkout", "{error}");
+    let hint = error["hint"]
+        .as_str()
+        .expect("workspace_not_a_checkout carries a hint");
+    assert!(
+        hint.contains("git init") && hint.contains("git add") && hint.contains("git commit"),
+        "{hint}"
+    );
     assert!(canon.files() == before, "a refusal wrote to the tree");
 }
 
