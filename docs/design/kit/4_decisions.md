@@ -502,7 +502,7 @@ STD-03@3:
   for.
 - **§R22: met for wall-clock deadlines; ceilings wait for the owner.** Every git call and
   the `check.sh` run carry a deadline (`git/mirror.rs:316`,
-  `script/mod.rs:111`), inbox calls take `[inbox] timeout`
+  `crates/canon-core/src/script/mod.rs#Script::run`), inbox calls take `[inbox] timeout`
   (`app/inbox/host.rs:39`), and CI jobs set `timeout-minutes`
   (`.github/workflows/ci.yml:26`, :55).
 - **§R25 (SHOULD): met.** `setup` records the digest of what it wrote, and it
@@ -544,7 +544,7 @@ STD-05@1:
   apart from the recorded identity, and no permission decision reads it.
 - **§R10, §R11: met.** The kit clears the child's environment
   (`cw-supervise` `env/mod.rs:87`) and then applies an allowlist. `check.sh`
-  gets `PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR` (`script/mod.rs:39`, :110).
+  gets `PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR` (`crates/canon-core/src/script/mod.rs#VARS`, `crates/canon-core/src/script/mod.rs#Script::run`).
   The inbox and scribe programs get `PATH`, `HOME` and the variables the
   operator names (`script/call.rs:15`, :89; `app/inbox/host.rs:32`). Git gets
   `FETCH_VARS` (`composition.rs:30–50`). No `CANON_*` variable is in any list.
