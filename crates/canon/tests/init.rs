@@ -1,7 +1,7 @@
 //! `canon init` through the built binary: it writes `canon.toml` and the
 //! template and nothing else, the canon it starts lints clean, it is audited
-//! in the data directory, and it refuses, writing nothing, when a target
-//! exists or an argument is not one the format accepts.
+//! in the data directory, and it preserves concurrent work when it refuses
+//! a collision or rolls back after a write fails.
 #![cfg_attr(
     test,
     allow(
@@ -20,11 +20,14 @@ mod support;
 
 use cw_testkit::Goldens;
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::io::Write as _;
 use std::path::Path;
 use std::process::Output;
 
-use support::{CommandDeadline as _, Fixture};
+#[cfg(target_os = "linux")]
+use support::CommandDeadline as _;
+use support::Fixture;
 
 /// The goldens folder.
 fn goldens() -> Goldens {
@@ -56,6 +59,8 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
                 .unwrap()
                 .to_string_lossy()
                 .into_owned();
+            #[cfg(windows)]
+            let rel = rel.replace('\\', "/");
             let bytes = if kind.is_symlink() {
                 std::fs::read_link(&path)
                     .unwrap()
@@ -166,99 +171,246 @@ fn init_writes_nothing_over_a_declaration_or_a_template_already_there() {
     }
 }
 
-/// Run `init` in `cwd` (naming `root_arg` as its root, or the working
-/// directory itself) while a peer writes `peer` to `root/canon.toml`
-/// between init's check and its publication. Deterministic coordination:
-/// the peer is armed before the binary starts and writes as soon as
-/// `root/docs` appears. That directory is created by init's first write
-/// step, which runs after its precheck and before the template is staged,
-/// so the declaration is introduced strictly between the check and the
-/// publication. The standards path is deep, so that first step is followed
-/// by many more directory creations before the declaration is published;
-/// the peer needs only one of them to land its write.
-fn raced_init(
-    fx: &Fixture,
-    cwd: &Path,
-    root_arg: Option<&str>,
-    root: &Path,
-    peer: &[u8],
-) -> Output {
-    let deep = std::iter::repeat_n("a", 80).collect::<Vec<_>>().join("/");
-    let path = format!("docs/{deep}/standards");
-    let mut args: Vec<&str> = vec!["init", "my-rules"];
-    if let Some(root_arg) = root_arg {
-        args.push(root_arg);
+/// Pause the real CLI immediately before publishing the declaration, or
+/// before renaming the completed staging directory. The peer finishes its
+/// writes before the syscall resumes, independent of scheduling.
+#[cfg(target_os = "linux")]
+fn publication_probe(fx: &Fixture) -> std::path::PathBuf {
+    let source = fx.elsewhere("publication.c");
+    let library = fx.elsewhere("publication.so");
+    std::fs::write(
+        &source,
+        r#"
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int pause_publication(void) {
+    int fd = open(getenv("INIT_READY"), O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) return -1;
+    close(fd);
+    for (int i = 0; i < 3000; i++) {
+        if (!access(getenv("INIT_RELEASE"), F_OK)) return 0;
+        usleep(10000);
     }
-    args.extend(["--json", "--path", &path]);
-    let (armed_send, armed_recv) = std::sync::mpsc::channel::<()>();
-    let (done_send, done_recv) = std::sync::mpsc::channel::<Result<(), String>>();
-    let peer_dir = root.to_path_buf();
-    let peer = peer.to_vec();
-    let peer_thread = std::thread::spawn(move || {
-        let _ = armed_send.send(());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while !peer_dir.join("docs").exists() {
-            if std::time::Instant::now() >= deadline {
-                let _ = done_send.send(Err("init never created docs/".to_owned()));
-                return;
-            }
-            std::thread::yield_now();
+    return -1;
+}
+
+static int fail_sync;
+
+int linkat(int from_fd, const char *from, int to_fd, const char *to, int flags) {
+    int (*real_linkat)(int, const char *, int, const char *, int) = dlsym(RTLD_NEXT, "linkat");
+    const char *name = strrchr(to, '/');
+    if (strcmp(name ? name + 1 : to, "canon.toml"))
+        return real_linkat(from_fd, from, to_fd, to, flags);
+    if (getenv("INIT_AFTER_LINK")) {
+        int result = real_linkat(from_fd, from, to_fd, to, flags);
+        if (!result) {
+            pause_publication();
+            fail_sync = 1;
         }
-        let result = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(peer_dir.join("canon.toml"))
-            .and_then(|mut file| file.write_all(&peer));
-        let _ = done_send.send(result.map_err(|error| error.to_string()));
-    });
-    armed_recv
-        .recv_timeout(std::time::Duration::from_secs(30))
+        return result;
+    }
+    if (!getenv("INIT_STAGE")) {
+        if (pause_publication() < 0 || getenv("INIT_FAIL")) {
+            errno = EIO;
+            return -1;
+        }
+    }
+    return real_linkat(from_fd, from, to_fd, to, flags);
+}
+
+int rename(const char *from, const char *to) {
+    int (*real_rename)(const char *, const char *) = dlsym(RTLD_NEXT, "rename");
+    const char *name = strrchr(to, '/');
+    int template = !strcmp(name ? name + 1 : to, "_template");
+    if (template && getenv("INIT_STAGE")) {
+        pause_publication();
+        errno = EIO;
+        return -1;
+    }
+    int result = real_rename(from, to);
+    if (!result && template && getenv("INIT_AFTER_RENAME")) {
+        pause_publication();
+        fail_sync = 1;
+    }
+    return result;
+}
+
+int fsync(int fd) {
+    int (*real_fsync)(int) = dlsym(RTLD_NEXT, "fsync");
+    if (fail_sync) {
+        fail_sync = 0;
+        errno = EIO;
+        return -1;
+    }
+    return real_fsync(fd);
+}
+"#,
+    )
+    .unwrap();
+    let built = fx
+        .command("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&library)
+        .arg(&source)
+        .arg("-ldl")
+        .output_with_deadline()
         .unwrap();
-    let mut cmd = fx.cmd(&args);
-    cmd.current_dir(cwd).stderr(std::process::Stdio::piped());
-    let child = cmd.spawn_guarded().unwrap();
-    let out = child.finish();
-    peer_thread.join().unwrap();
-    done_recv.recv().unwrap().unwrap();
-    out
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    library
 }
 
 #[test]
-fn init_keeps_a_declaration_introduced_between_its_check_and_publication() {
-    let fx = Fixture::new();
-    let dir = work(&fx).join("raced");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("notes.txt"), "unrelated\n").unwrap();
-    let peer_bytes: Vec<u8> = b"peer declaration, not init's\n".to_vec();
-    let out = raced_init(&fx, &dir, None, &dir, &peer_bytes);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
-    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
-    assert_eq!(error["code"], "canon_exists", "{error}");
-    // The peer's declaration and the unrelated file survive byte-for-byte,
-    // and everything init created for the template is undone.
-    let mut expected = BTreeMap::new();
-    expected.insert("canon.toml".to_owned(), peer_bytes);
-    expected.insert("notes.txt".to_owned(), b"unrelated\n".to_vec());
-    assert_eq!(files(&dir), expected);
-    assert!(!dir.join("docs").exists(), "init's directories are undone");
-}
+#[cfg(target_os = "linux")]
+fn init_rollback_keeps_peer_changes_and_removes_unchanged_owned_entries() {
+    use support::pause::{Release, within_wait};
 
-#[test]
-fn init_keeps_a_declaration_introduced_in_a_root_it_created() {
-    // The root itself is init's creation, so undoing the run must not
-    // remove it while the peer's declaration is inside it.
     let fx = Fixture::new();
     let parent = work(&fx);
-    let dir = parent.join("new-root");
-    let peer_bytes: Vec<u8> = b"peer declaration, not init's\n".to_vec();
-    let out = raced_init(&fx, &parent, Some("new-root"), &dir, &peer_bytes);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
-    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
-    assert_eq!(error["code"], "canon_exists", "{error}");
-    let mut expected = BTreeMap::new();
-    expected.insert("canon.toml".to_owned(), peer_bytes);
-    assert_eq!(files(&dir), expected);
-    assert!(!dir.join("docs").exists(), "init's directories are undone");
+    let library = publication_probe(&fx);
+    for (case, new_root, code) in [
+        ("existing-root-collision", false, "canon_exists"),
+        ("new-root-collision", true, "canon_exists"),
+        ("edited-template", true, "canon_exists"),
+        ("edited-stage", false, "io_failed"),
+        ("template-sync-failure", true, "io_failed"),
+        ("edited-declaration", true, "io_failed"),
+        ("replaced-template", true, "io_failed"),
+        ("replaced-docs", true, "io_failed"),
+        ("replaced-root", true, "io_failed"),
+        ("linked-root-slash", false, "io_failed"),
+        ("linked-root-dot", false, "io_failed"),
+    ] {
+        let root = parent.join(case);
+        if !new_root {
+            std::fs::create_dir(&root).unwrap();
+            std::fs::write(root.join("unrelated"), b"original bytes\n").unwrap();
+        }
+        let ready = fx.elsewhere(&format!("{case}.ready"));
+        let release = fx.elsewhere(&format!("{case}.release"));
+        let argument = match case {
+            "linked-root-slash" => format!("{case}/"),
+            "linked-root-dot" => format!("{case}/."),
+            _ => case.to_owned(),
+        };
+        let mut cmd = fx.cmd(&["init", "my-rules", &argument, "--json"]);
+        cmd.current_dir(&parent)
+            .env("LD_PRELOAD", &library)
+            .env("INIT_READY", &ready)
+            .env("INIT_RELEASE", &release)
+            .stderr(std::process::Stdio::piped());
+        match case {
+            "edited-stage" => cmd.env("INIT_STAGE", "1"),
+            "template-sync-failure" | "linked-root-slash" | "linked-root-dot" => {
+                cmd.env("INIT_AFTER_RENAME", "1")
+            }
+            "edited-declaration" => cmd.env("INIT_AFTER_LINK", "1"),
+            _ if code == "io_failed" => cmd.env("INIT_FAIL", "1"),
+            _ => &mut cmd,
+        };
+        let mut child = cmd.spawn_guarded().unwrap();
+        let mut release = Release::new(&release);
+        within_wait(&mut child, &ready).unwrap();
+        let standards = root.join("docs/standards");
+        let template = if case == "edited-stage" {
+            std::fs::read_dir(&standards)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path()
+        } else {
+            standards.join("_template")
+        };
+        assert!(template.join("why.md").is_file(), "{case}");
+
+        let retired = parent.join(format!("{case}-moved"));
+        let replaced = match case {
+            "replaced-root" | "linked-root-slash" | "linked-root-dot" => Some(root.clone()),
+            "replaced-docs" => Some(root.join("docs")),
+            "replaced-template" => Some(template.clone()),
+            _ => None,
+        };
+        let mut expected = BTreeMap::new();
+        if !new_root {
+            expected.insert("unrelated".to_owned(), b"original bytes\n".to_vec());
+        }
+        if code == "canon_exists" || case == "edited-declaration" {
+            let peer = b"peer declaration\n";
+            std::fs::write(root.join("canon.toml"), peer).unwrap();
+            expected.insert("canon.toml".to_owned(), peer.to_vec());
+        }
+        if matches!(case, "edited-template" | "edited-stage") {
+            for (at, bytes) in [
+                (root.join("peer.txt"), &b"root addition\n"[..]),
+                (root.join("docs/notes.md"), &b"intermediate addition\n"[..]),
+                (template.join("peer.md"), &b"template addition\n"[..]),
+                (template.join("why.md"), &b"in-place edit\n"[..]),
+            ] {
+                std::fs::write(&at, bytes).unwrap();
+                expected.insert(
+                    at.strip_prefix(&root).unwrap().to_str().unwrap().to_owned(),
+                    bytes.to_vec(),
+                );
+            }
+            // Even an identical-looking file can be a peer's replacement.
+            let at = template.join("checks.md");
+            let bytes = std::fs::read(&at).unwrap();
+            std::fs::remove_file(&at).unwrap();
+            std::fs::write(&at, &bytes).unwrap();
+            expected.insert(
+                at.strip_prefix(&root).unwrap().to_str().unwrap().to_owned(),
+                bytes,
+            );
+        }
+        let moved = replaced.as_ref().map(|at| {
+            let before = files(at);
+            std::fs::rename(at, &retired).unwrap();
+            if case.starts_with("linked-root-") {
+                std::os::unix::fs::symlink(&retired, at).unwrap();
+            } else {
+                std::fs::create_dir(at).unwrap();
+            }
+            before
+        });
+        release.signal();
+        let out = child.finish();
+        assert_eq!(out.status.code(), Some(1), "{case}: {}", text(&out.stderr));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], code, "{case}: {error}");
+        if case.starts_with("linked-root-") {
+            assert_eq!(std::fs::read_link(&root).unwrap(), retired, "{case}");
+        } else if case == "template-sync-failure" {
+            assert!(
+                !root.exists(),
+                "init's root survived its failed rename sync"
+            );
+        } else {
+            let actual = files(&root);
+            assert_eq!(
+                actual.keys().collect::<Vec<_>>(),
+                expected.keys().collect::<Vec<_>>(),
+                "{case}"
+            );
+            for (path, bytes) in expected {
+                assert_eq!(actual[&path], bytes, "{case}: {path}");
+            }
+        }
+        if let Some(at) = replaced {
+            assert!(at.is_dir(), "empty replacement was removed: {at:?}");
+            assert_eq!(files(&retired), moved.unwrap(), "{case}");
+        } else if matches!(case, "existing-root-collision" | "new-root-collision") {
+            assert!(!root.join("docs").exists(), "init's directories are undone");
+            std::fs::remove_file(root.join("canon.toml")).unwrap();
+            let retry = run_in(&fx, &parent, &["init", "my-rules", case]);
+            assert!(retry.status.success(), "{case}: {}", text(&retry.stderr));
+        }
+    }
 }
 
 #[test]
@@ -292,6 +444,7 @@ fn init_refuses_a_name_or_a_path_the_format_does_not_accept() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_failure_after_the_template_is_written_removes_what_init_created() {
     // The template was once left behind when canon.toml could not be
     // written, and the retry then refused it as already there.
@@ -352,9 +505,11 @@ fn a_root_that_is_not_a_directory_is_named() {
     let fx = Fixture::new();
     let work = work(&fx);
     std::fs::write(work.join("file"), "mine\n").unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink("nowhere", work.join("dangling")).unwrap();
     for (root, code, message) in [
         ("file", "path_not_directory", "file: not a directory"),
+        #[cfg(unix)]
         (
             "dangling",
             "path_link",
@@ -367,10 +522,11 @@ fn a_root_that_is_not_a_directory_is_named() {
         assert_eq!(error["code"], code, "{root}");
         assert_eq!(error["error"], message, "{root}");
     }
-    assert_eq!(files(&work).len(), 2);
+    assert_eq!(files(&work).len(), if cfg!(unix) { 2 } else { 1 });
 }
 
 #[test]
+#[cfg(unix)]
 fn a_link_on_the_way_to_any_target_is_refused_and_nothing_is_written() {
     let fx = Fixture::new();
     let work = work(&fx);
@@ -398,6 +554,7 @@ fn a_link_on_the_way_to_any_target_is_refused_and_nothing_is_written() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_dangling_template_link_is_refused_without_writes() {
     let fx = Fixture::new();
     let dir = work(&fx);
@@ -413,6 +570,7 @@ fn a_dangling_template_link_is_refused_without_writes() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_directory_link_as_init_root_is_refused_without_writes() {
     let fx = Fixture::new();
     let work = work(&fx);
