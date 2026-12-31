@@ -72,9 +72,9 @@ pub enum Error {
     /// The working tree could not be read or written.
     #[error(transparent)]
     Worktree(#[from] crate::worktree::Error),
-    /// The write failed, and undoing it left something at a path a retry
-    /// needs: an entry the rollback could not remove, or one another writer
-    /// changed, which it keeps.
+    /// The write failed, and undoing it failed (a check, removal or sync) or
+    /// left something at a path a retry needs (such as an entry another writer
+    /// changed, which it keeps).
     #[error("{write}{}", left(cleanup, remaining))]
     Rollback {
         /// The failure that started the rollback.
