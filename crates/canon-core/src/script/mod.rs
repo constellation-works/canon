@@ -155,7 +155,7 @@ impl Script {
         };
         let stdout_bytes = outcome.stdout.bytes.len();
         let stderr_bytes = outcome.stderr.bytes.len();
-        let truncated = outcome.stdout.truncated
+        let mut truncated = outcome.stdout.truncated
             || outcome.stderr.truncated
             || stdout_bytes.saturating_add(stderr_bytes) > OUTPUT_CAP;
         let stderr_budget = if stdout_bytes.saturating_add(stderr_bytes) <= OUTPUT_CAP {
@@ -170,6 +170,7 @@ impl Script {
         );
         if stdout_keep > 0
             && stderr_keep > 0
+            && stdout_keep.saturating_add(stderr_keep).saturating_add(1) > OUTPUT_CAP
             && outcome
                 .stdout
                 .bytes
@@ -178,6 +179,7 @@ impl Script {
         {
             stdout_keep = floor_utf8_cut(&outcome.stdout.bytes, stdout_keep.saturating_sub(1));
         }
+        truncated |= stdout_keep < stdout_bytes || stderr_keep < stderr_bytes;
         let stdout_slice = outcome
             .stdout
             .bytes
@@ -278,3 +280,6 @@ fn detail(err: &cw_supervise::Error) -> String {
         cw_supervise::Error::Unsupported => err.to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests;
