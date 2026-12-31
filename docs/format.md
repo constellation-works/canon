@@ -4,7 +4,7 @@ summary: "The canon format, versions 1 and 2: the files of a canon and of an ado
 reader: "Someone laying out a canon or adopting one, or writing a tool that reads either"
 question: "What does the canon format require of each file, and what does lint report when a file breaks it?"
 created_date: 2026-11-29
-updated_date: 2026-12-29
+updated_date: 2026-12-31
 ---
 
 # The canon format, versions 1 and 2
@@ -91,7 +91,15 @@ Three more tables are accepted. A live rule is one that is not retired (section 
 |---|---|
 | `[canon.budget]` | A map from a standard id to `{ rules = <n> }`: the number of live rules past which `amend` and `lint` warn (`over_budget`). It never refuses |
 | `[canon.upkeep]` | Nothing: no longer used. It is accepted and ignored with the warning `key_retired`; the release after 0.2.0 refuses it. The same holds for a `kept` key in `rules.toml` |
-| `[[canon.adopter]]` | The repositories that adopt the canon, each with `name` (required), `url` (required) and `branch` (optional). `status` reads them; nothing else depends on the list |
+| `[[canon.adopter]]` | The repositories that adopt the canon, each with `name` (required), `url` (required) and `branch` (optional). Two commands read the list ([below](#what-reads-the-adopter-list)) |
+
+#### What reads the adopter list
+
+- `status` reports on each adopter the list declares.
+- `amend` with `op: renumber` looks in each declared adopter's clone for a citation, without a
+  version, of a number about to be given out. One it finds refuses the renumbering
+  (`renumber_blocked`), and an adopter it cannot read is named in `follow_up`
+  ([amend](reference/amend.md)).
 
 ### 2.2 `[adopt]`
 
@@ -455,8 +463,11 @@ repository root. Format 2 runs the scripts selected under section 9.10.
 | Exit | Meaning |
 |---|---|
 | `0` | Intact and clean |
-| `1` | A file changed, added or removed, a lock other than the bound one, no managed block or one that differs from the generated one (these stop the run before any script runs), or a check found something that fails the run ([7.1](#71-canonbaseline)) |
-| `2` | No SHA-256 tool, or once the integrity stage passes, a `canon.baseline` that is not a regular file or cannot be read or parsed (even alongside findings), or a check that could not run and no finding that fails the run |
+| `1` | A file changed, added or removed, a lock other than the bound one, or no managed block or one that differs from the generated one. These stop the run before any script runs |
+| `1` | A check found something that fails the run ([7.1](#71-canonbaseline)) |
+| `2` | No SHA-256 tool |
+| `2` | Once the integrity stage passes: a `canon.baseline` that is not a regular file or cannot be read or parsed, even alongside findings |
+| `2` | Once the integrity stage passes: a check that could not run, and no finding that fails the run |
 
 ### Limits of the integrity check
 
@@ -599,16 +610,19 @@ the run, so the run exits 2.
 #### Writing and ratcheting the baseline
 
 `canon baseline` writes the file whole, with its lines sorted by standard (`STD-09` before
-`STD-10`), then rule number, then path bytes, and removes it when no entry is left. It lowers an
-entry to the current count, removes an entry at zero, and adds or raises only the entries of the
-rule `--admit` names, which must have a deviation. If a resulting path cannot round-trip through
-the file format, it refuses with `baseline_path_unrepresentable` and leaves the file unchanged;
-rename the path or fix the check output. `canon check --base <rev>` refuses an entry
-that is new or higher than at `<rev>` while its standard's pinned tree in `canon.lock` is the
-same as at `<rev>`; a sync that moves the pin admits the counts it brings. That comparison is
-exact for a count of any size: it compares the decimal counts digit by digit, so a count past
-18446744073709551615 can still be higher than the one at `<rev>`, and the refusal names the
-exact counts.
+`STD-10`), then rule number, then path bytes. When no entry is left it removes the file, one that
+was already empty included.
+
+It lowers an entry to the current count, removes an entry at zero, and adds or raises only the
+entries of the rule `--admit` names, which must have a deviation. If a resulting path cannot
+round-trip through the file format, it refuses with `baseline_path_unrepresentable` and leaves
+the file unchanged; rename the path or fix the check output.
+
+`canon check --base <rev>` refuses an entry that is new or higher than at `<rev>` while its
+standard's pinned tree in `canon.lock` is the same as at `<rev>`; a sync that moves the pin
+admits the counts it brings. That comparison is exact for a count of any size: it compares the
+decimal counts digit by digit, so a count past 18446744073709551615 can still be higher than the
+one at `<rev>`, and the refusal names the exact counts.
 
 #### What `lint` and `check` report for a baseline
 
@@ -883,7 +897,7 @@ standard rewrites one from an older generator.
 | `retired[].rules` | table of `"Rn"` or `"Pn"` to a list of `"STD-mm §Rk"` or `"CP-n"` | Every number the retired standard defined, each with its successors; an empty list when it has none |
 | `retired[].relocated` | table of `"Rn"` to a string | For a number in `rules`, one line naming where its text went outside the canon |
 | `retired[].until` | integer | The last version the retired standard held under its number, when the number was given out again |
-| `[canon.charter]` | `standard_min`, `subgroup_min` | The live-rule counts below which `lint` warns; `subgroup_min` warns for every discovered below-threshold subgroup except draft and retired ones. An active or deprecated status qualifies, as do a missing or unrecognized status in present `rules.md` frontmatter; those frontmatter errors are reported separately |
+| `[canon.charter]` | `standard_min`, `subgroup_min` | The live-rule counts below which `lint` warns ([which subgroups count](#subgroups-below-subgroup_min)) |
 | `[canon.renumbering]` | `date`, `map` | The one renumbering of standards: its date and a table of old id to new |
 
 ```toml
@@ -902,6 +916,12 @@ map = { "STD-11" = "STD-08" }
 
 A canon renumbers its standards once, and that one `amend` (`renumber`) writes
 `[canon.renumbering]`. A standard's old number is never given to another standard.
+
+#### Subgroups below `subgroup_min`
+
+`subgroup_min` warns for every discovered below-threshold subgroup except draft and retired ones.
+An active or deprecated status qualifies, as do a missing or unrecognized status in present
+`rules.md` frontmatter; those frontmatter errors are reported separately.
 
 #### A reissued number
 

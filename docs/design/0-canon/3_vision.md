@@ -2,7 +2,7 @@
 title: "Vision: canon"
 owner: claude
 created_date: 2026-12-06
-updated_date: 2026-12-27
+updated_date: 2026-12-31
 status: Draft
 feature: 0-canon
 type: design
@@ -82,9 +82,9 @@ Four things, all on 2026-12-06:
 8. **Does an override outlive a change to the rule it overrides?** `canon sync` already
    lists a deviation whose rule changed. Should the override lapse until it is decided
    again?
-9. **How is a rule's use measured when nobody cites it?** The design's
-   [limitations](2_design.md#16-limitations) say signals undercount. Fading depends on
-   this at both levels.
+9. **How is a rule's use measured when nobody cites it?** Nothing measures it: the signals
+   that once counted use were [removed](4_decisions.md#upkeep-health-and-foresight-are-removed)
+   with the upkeep pass. Fading depends on this at both levels.
 
 ## 4. References
 

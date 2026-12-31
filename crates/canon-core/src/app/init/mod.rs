@@ -72,6 +72,19 @@ pub enum Error {
     /// The working tree could not be read or written.
     #[error(transparent)]
     Worktree(#[from] crate::worktree::Error),
+    /// The write failed, and undoing it left something at a path a retry
+    /// needs: an entry the rollback could not remove, or one another writer
+    /// changed, which it keeps.
+    #[error("{write}{}", left(cleanup, remaining))]
+    Rollback {
+        /// The failure that started the rollback.
+        write: Box<Error>,
+        /// Each failure while undoing, in the order met; empty when only
+        /// another writer's entries were kept.
+        cleanup: Vec<crate::worktree::Error>,
+        /// The entries to review before a retry, relative to the root.
+        remaining: Vec<String>,
+    },
 }
 
 impl Error {
@@ -82,6 +95,8 @@ impl Error {
             Self::Exists { .. } => "canon_exists",
             Self::Invalid(_) => "config_invalid",
             Self::Worktree(err) => err.code(),
+            Self::Rollback { write, cleanup, .. } if cleanup.is_empty() => write.code(),
+            Self::Rollback { .. } => "rollback_failed",
         }
     }
 
@@ -91,6 +106,8 @@ impl Error {
         match self {
             Self::Exists { .. } | Self::Invalid(_) => Kind::Refused,
             Self::Worktree(err) => err.kind(),
+            Self::Rollback { write, cleanup, .. } if cleanup.is_empty() => write.kind(),
+            Self::Rollback { .. } => Kind::Io,
         }
     }
 }
@@ -101,7 +118,9 @@ impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         match err {
             Error::Worktree(write) => write.into(),
-            Error::Exists { .. } | Error::Invalid(_) => Self::new(err.kind(), err.code(), err),
+            Error::Exists { .. } | Error::Invalid(_) | Error::Rollback { .. } => {
+                Self::new(err.kind(), err.code(), err)
+            }
         }
     }
 }
@@ -133,8 +152,23 @@ impl App for InitApp {
     }
 }
 
+/// The end of [`Error::Rollback`]'s message: each rollback failure, then the
+/// entries to review.
+fn left(cleanup: &[crate::worktree::Error], remaining: &[String]) -> String {
+    let mut text = String::new();
+    if !cleanup.is_empty() {
+        let failures: Vec<String> = cleanup.iter().map(ToString::to_string).collect();
+        text = format!("; the rollback failed too: {}", failures.join("; "));
+    }
+    if !remaining.is_empty() {
+        text.push_str("; review before retrying: ");
+        text.push_str(&remaining.join(", "));
+    }
+    text
+}
+
 /// Run one `init` command through the kit's chokepoint, for the client
-/// `origin`. Its audit record starts before it runs, as a failure, and is
+/// `origin`. Its audit record starts before it runs, as `unknown`, and is
 /// settled by the caller once the outcome is shown.
 pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
     cw_app::exec::<InitApp>(runtime, origin, command)

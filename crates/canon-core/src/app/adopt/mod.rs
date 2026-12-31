@@ -282,7 +282,7 @@ impl App for AdoptApp {
 }
 
 /// Run one `adopt` command through the kit's chokepoint, for the client
-/// `origin`. Its audit record starts before it runs, as a failure, and is
+/// `origin`. Its audit record starts before it runs, as `unknown`, and is
 /// settled by the caller once the outcome is shown.
 pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
     cw_app::exec::<AdoptApp>(runtime, origin, command)

@@ -4,7 +4,7 @@ summary: Command reference for canon status, its offline audit of adopter pins, 
 reader: "Someone maintaining a canon who audits adopter pins, integrity or inbox backlog"
 question: "How does canon status audit adopter pins, offline integrity and inbox counts?"
 created_date: 2026-12-10
-updated_date: 2026-12-27
+updated_date: 2026-12-31
 ---
 
 # Status
@@ -50,7 +50,7 @@ For each adopter pin, `status` computes `current` (the canon's version), `behind
 | Distance | Meaning |
 |---|---|
 | `current` | Same version and matching tree hash (or equal version without `canon.lock`) |
-| `behind` | Later canon version with binding changes |
+| `behind` | Later canon version that `status` could not establish leaves this adopter's obligations unchanged ([when it stays `behind`](#when-a-later-version-reads-behind)) |
 | `inapplicable` | Format 2: later canon version leaving this adopter's binding rules and principles unchanged |
 | `editorial` | Same version with different bytes (lock tree id differs, or lock records none) |
 | `ahead` | Canon holds an earlier version than the pin |
@@ -58,6 +58,12 @@ For each adopter pin, `status` computes `current` (the canon's version), `behind
 | `unreadable` | Canon's version is not a positive integer without leading zeros (`03` is unreadable) |
 
 Without a `canon.lock`, pins come from each vendored standard's frontmatter, and an equal version reads `current`.
+
+### When a later version reads `behind`
+
+`behind` is a prompt to look at the new version, not proof that a binding rule changed. In format 2 a later version reads `inapplicable` only when `status` can compare the pinned canon commit with the one read and finds the rules and principles that bind this adopter the same.
+
+It stays `behind` when that comparison finds a difference or cannot be made. That is so in format 1, without a `canon.lock`, or when the canon's clone no longer holds the pinned commit.
 
 In format 2, an adopter's `findings` array reports decisions and declarations needing review — including `decline_due` for a decline needing review, `debt_due` for an expired debt, and undeclared profiles (`profile_undeclared`) or retired standards (`standard_retired`). Each finding also prints as a warning on stderr. A `citation_scan_incomplete` finding means at least one tracked blob is unavailable locally, so citation coverage may be incomplete; other adopter data remains available, and status does not fetch them.
 
@@ -85,8 +91,10 @@ Each adopter with `published: false` prints a stderr warning naming the commit a
 
 For each adopter it reads, `status` also shows the code the adopter would run and the debt it has recorded, from git objects, without running the adopter's scripts:
 
-- `scripts` lists each file under `checks/` of a standard the adopter pins that differs between its vendored copy and the canon at `--rev`, as `{"path", "change"}`: `added` (the canon has it, the copy does not), `changed` (other bytes) or `removed` (the copy has it, the canon does not). A script can change with no version change, so a pin that reads `current` can still list one. A standard the canon does not hold is not compared.
-- `baseline` lists the total its `canon.baseline` at the ref records for each rule, as `{"rule", "count"}`, sorted by standard ID (shorter IDs first, then lexicographically) and numeric rule number, summed over every path. This order is independent of line order in a valid baseline. An adopter with no `canon.baseline` has an empty list. A file that cannot be read leaves the list empty and gives `baseline_error` the reader's code; the field is absent otherwise.
+- `scripts` lists each check script of a standard the adopter pins that differs between its vendored copy and the canon at `--rev`, as `{"path", "change"}`. A check script is a `.sh` or `.py` file directly under the standard's `checks/`; no other file there is compared.
+- The `change` is `added` (the canon has it, the copy does not), `changed` (other bytes) or `removed` (the copy has it, the canon does not). A script can change with no version change, so a pin that reads `current` can still list one. A standard the canon does not hold is not compared.
+- `baseline` lists the total its `canon.baseline` at the ref records for each rule, as `{"rule", "count"}`, summed over every path. It is sorted by standard ID (shorter IDs first, then lexicographically) and numeric rule number, independent of line order in a valid baseline.
+- An adopter with no `canon.baseline` has an empty list. A file that cannot be read leaves the list empty and gives `baseline_error` the reader's code; the field is absent otherwise.
 
 Both lists are empty for an unread adopter. In table and auto modes they print as warnings on stderr, one line per adopter for each list, cut at 20 entries; `--json` has them whole.
 

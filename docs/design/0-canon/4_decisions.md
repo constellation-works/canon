@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 status: Accepted
 feature: 0-canon
 type: design
@@ -333,6 +333,9 @@ process.
 
 ## The agent plugin and its setup
 
+**Principles:** CP-3 and CP-4: one plugin directory and one skill source serve every provider, and
+setup writes only the files it ships.
+
 The skill and the MCP entry ship as one plugin for three providers (section 11).
 
 - **One `plugin/` directory, as formation's.** Claude Code reads `.claude-plugin/plugin.json`
@@ -344,10 +347,15 @@ The skill and the MCP entry ship as one plugin for three providers (section 11).
 - **One source for the skill.** `skills/canon/` is the source and `plugin/skills/canon/` its
   mirror, which `scripts/sync-plugin.py` writes and, with `--check` in `make ci-fast`,
   compares byte for byte (STD-11 R2). The vendored standards check reads both copies.
-- **`canon mcp` from `PATH`.** canon has no npm package, so the plugin cannot pin a version
-  through `npx` as Orbit's does, and it never downloads a binary. The user installs canon
-  with Cargo; the skill's first step checks it is there. The entry passes no `--root`, so a
-  server and the command line share the data directory, `CANON_ROOT` or `~/.canon`.
+- **`canon mcp` from `PATH`.** The plugin runs the `canon` the user installed and never
+  downloads a binary; the skill's first step checks it is there. When this was decided, canon
+  had no npm package, so the plugin could not pin a version through `npx` as Orbit's does, and
+  Cargo was the way to install it. Since 2026-12-11 (`3f75ccf`) the
+  `@orbit-tools/canon` package installs it too, and the entry still runs the one on `PATH`.
+  It passes no `--root`, so a server and the command line share the data directory,
+  `CANON_ROOT` or `~/.canon`.
+  Cost: nothing pins the binary to the plugin, so a plugin and a `canon` of different versions
+  can run together.
 - **One version.** Every manifest, and the Claude marketplace entry, carries the workspace
   version in `Cargo.toml`, and the check fails when one differs.
 - **A setup command.** canon gets a setup command modelled on formation's `init`, so an

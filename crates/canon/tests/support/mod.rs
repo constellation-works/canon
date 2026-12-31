@@ -27,6 +27,8 @@ pub(crate) mod mcp;
 #[cfg(unix)]
 pub(crate) mod pause;
 pub(crate) mod script;
+#[cfg(target_os = "linux")]
+pub(crate) mod walk;
 
 use cw_testkit::TempRoot;
 use std::io::{BufRead, BufReader, Read};

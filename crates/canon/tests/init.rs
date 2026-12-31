@@ -202,6 +202,11 @@ static int pause_publication(void) {
 
 static int fail_sync;
 
+static int removal(const char *to) {
+    const char *end = strrchr(to, '.');
+    return getenv("INIT_FAIL_UNDO") && end && !strcmp(end, ".del");
+}
+
 int linkat(int from_fd, const char *from, int to_fd, const char *to, int flags) {
     int (*real_linkat)(int, const char *, int, const char *, int) = dlsym(RTLD_NEXT, "linkat");
     const char *name = strrchr(to, '/');
@@ -228,6 +233,10 @@ int rename(const char *from, const char *to) {
     int (*real_rename)(const char *, const char *) = dlsym(RTLD_NEXT, "rename");
     const char *name = strrchr(to, '/');
     int template = !strcmp(name ? name + 1 : to, "_template");
+    if (removal(to)) {
+        errno = EACCES;
+        return -1;
+    }
     if (template && getenv("INIT_STAGE")) {
         pause_publication();
         errno = EIO;
@@ -383,6 +392,20 @@ fn init_rollback_keeps_peer_changes_and_removes_unchanged_owned_entries() {
         assert_eq!(out.status.code(), Some(1), "{case}: {}", text(&out.stderr));
         let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], code, "{case}: {error}");
+        // What a retry would meet is named with the original failure.
+        let left = match case {
+            "edited-template" | "replaced-template" => Some("docs/standards/_template".to_owned()),
+            "edited-stage" => Some(template.strip_prefix(&root).unwrap().display().to_string()),
+            _ => None,
+        };
+        let message = error["error"].as_str().unwrap();
+        match left {
+            Some(left) => assert!(
+                message.ends_with(&format!("; review before retrying: {left}")),
+                "{case}: {message}"
+            ),
+            None => assert!(!message.contains("review before"), "{case}: {message}"),
+        }
         if case.starts_with("linked-root-") {
             assert_eq!(std::fs::read_link(&root).unwrap(), retired, "{case}");
         } else if case == "template-sync-failure" {
@@ -408,6 +431,68 @@ fn init_rollback_keeps_peer_changes_and_removes_unchanged_owned_entries() {
             assert!(!root.join("docs").exists(), "init's directories are undone");
             std::fs::remove_file(root.join("canon.toml")).unwrap();
             let retry = run_in(&fx, &parent, &["init", "my-rules", case]);
+            assert!(retry.status.success(), "{case}: {}", text(&retry.stderr));
+        }
+    }
+}
+
+/// The template's rename and the declaration's link can each land and then
+/// fail to sync. In a repository that already has its standards directory,
+/// init undoes what landed, so the same command then succeeds. When the undo
+/// fails as well, the error keeps both failures and names what is left.
+#[test]
+#[cfg(target_os = "linux")]
+fn init_retries_cleanly_or_names_what_is_left_after_a_failure_past_publication() {
+    let fx = Fixture::new();
+    let parent = work(&fx);
+    let library = publication_probe(&fx);
+    // The probe goes on at once: no peer writes in this test.
+    let release = fx.elsewhere("released");
+    std::fs::write(&release, "").unwrap();
+    for (step, landed) in [
+        ("INIT_AFTER_RENAME", "docs/standards/_template"),
+        ("INIT_AFTER_LINK", "canon.toml"),
+    ] {
+        for undo_fails in [false, true] {
+            let case = format!("{step}-{undo_fails}");
+            let root = parent.join(&case);
+            std::fs::create_dir_all(root.join("docs/standards")).unwrap();
+            std::fs::write(root.join("docs/standards/README.md"), "mine\n").unwrap();
+            let before = files(&root);
+            let mut cmd = fx.cmd(&["init", "my-rules", &case, "--json"]);
+            cmd.current_dir(&parent)
+                .env("LD_PRELOAD", &library)
+                .env("INIT_READY", fx.elsewhere(&format!("{case}.ready")))
+                .env("INIT_RELEASE", &release)
+                .env(step, "1");
+            if undo_fails {
+                cmd.env("INIT_FAIL_UNDO", "1");
+            }
+            let out = cmd.output_with_deadline().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{case}: {}", text(&out.stderr));
+            let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+            let message = error["error"].as_str().unwrap();
+            assert!(
+                message.starts_with(&format!("{landed}: Input/output error")),
+                "{case}: {message}"
+            );
+            if undo_fails {
+                assert_eq!(error["code"], "rollback_failed", "{case}: {error}");
+                for said in [
+                    "_template/why.md: Permission denied",
+                    "review before retrying: docs/standards/_template",
+                ] {
+                    assert!(message.contains(said), "{case}: {message}");
+                }
+                let hint = error["hint"].as_str().unwrap();
+                assert!(hint.contains("canon init"), "{case}: {hint}");
+                assert!(!root.join("canon.toml").exists(), "{case}");
+                std::fs::remove_dir_all(root.join("docs/standards/_template")).unwrap();
+            } else {
+                assert_eq!(error["code"], "io_failed", "{case}: {error}");
+            }
+            assert_eq!(files(&root), before, "{case}");
+            let retry = run_in(&fx, &parent, &["init", "my-rules", &case]);
             assert!(retry.status.success(), "{case}: {}", text(&retry.stderr));
         }
     }

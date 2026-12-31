@@ -752,6 +752,44 @@ fn baselined(fx: &Fixture) -> Ready {
     ready
 }
 
+/// An adopter of a format 2 canon's STD-02 with a declared profile, synced,
+/// so a run walks the repository, with one finding in `src/a.py` and a
+/// baseline that records two there.
+fn baselined_format_two(fx: &Fixture) -> Ready {
+    let canon = fx.elsewhere("canon-two");
+    support::copy_dir(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../canon-core/tests/fixture/canon-two"),
+        &canon,
+    );
+    git(fx, &canon, &["init", "-q", "-b", "main"]);
+    git(fx, &canon, &["add", "-A"]);
+    git(fx, &canon, &["commit", "-q", "-m", "canon v2"]);
+    let dir = fx.elsewhere("adopter");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        "[adopt]\nformat = 2\nprofile = []\n\
+         canon = \"https://example.invalid/canon\"\nstandards = [\"STD-02\"]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("AGENTS.md"), "# Agents\n").unwrap();
+    std::fs::write(dir.join("src/a.py"), "# TODO one\n").unwrap();
+    std::fs::write(dir.join("canon.baseline"), "STD-02 §R1\t2\tsrc/a.py\n").unwrap();
+    fx.serve("https://example.invalid/canon", &canon);
+    let ready = Ready {
+        dir,
+        other: canon,
+        path: None,
+    };
+    let out = fx
+        .cmd(&["sync", "--canon", ready.other(), "--dir", ready.dir()])
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", support::text(&out.stderr));
+    ready
+}
+
 /// An editorial change to STD-01 §R2, as amend and inbox draft take it.
 fn change() -> Value {
     json!({
@@ -988,4 +1026,24 @@ fn check_by_rule_matches_between_mcp_and_cli() {
         )
     });
     assert_eq!(refused, Answer::Refused("standard_not_adopted".to_owned()));
+}
+
+/// The two commands that walk the repository before they take its lock
+/// answer alike through both surfaces.
+#[test]
+fn a_walk_for_the_profile_in_effect_matches_between_mcp_and_cli() {
+    let counted = parity("check", baselined_format_two, |ready| {
+        (
+            json!({"by_rule": true, "dir": ready.dir()}),
+            words(&["check", "--by-rule", "--dir", ready.dir()]),
+        )
+    });
+    assert_eq!(payload(&counted)["findings"][0]["path"], "src/a.py");
+    let lowered = parity("baseline", baselined_format_two, |ready| {
+        (
+            json!({"dir": ready.dir()}),
+            words(&["baseline", "--dir", ready.dir()]),
+        )
+    });
+    assert_eq!(payload(&lowered)["changed"], true);
 }

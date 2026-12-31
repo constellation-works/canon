@@ -400,7 +400,11 @@ STD-03@3:
   `check` takes the shared worktree lock to recheck the pins and stamp the
   vendor generation, drops it before `check.sh` runs (`Script::run` in
   `app/check/run.rs`), and takes it again after to stamp once more, refusing a
-  run whose stamps differ. `sync` reads the canon with sealed Git and runs the
+  run whose stamps differ. `check --by-rule` and `baseline` run through
+  `execute` in the same file, which takes the lock at the same two points. Where the
+  profile in effect needs the repository's file names (a format 2 lock with a
+  declared profile), each of them walks the repository before the first hold, then
+  reads the pins again under it and refuses `concurrent_edit` when they changed. `sync` reads the canon with sealed Git and runs the
   publication probe `git ls-remote` (`git/mirror.rs`) before it takes the
   exclusive worktree lock in `app/sync/vendor.rs`; under the lock it compares
   the stamp and writes. None of these worktree holds spans a subprocess, a directory scan
@@ -417,16 +421,17 @@ STD-03@3:
   `Decision::start`), `:198–202` (receipt publication in `Decision::apply`) around file I/O;
   `amend` opens no `Store` transaction).
 - **§R11: met; §R13: met except one kit path.** The kit's `Run` makes each
-  child its own process-group leader (`cw-supervise` `run/supervise.rs:57` at
-  rev 99619ff, which `Cargo.lock` pins). The call sites are `crates/canon-core/src/script/mod.rs#Script::run`
+  child its own process-group leader (`command.process_group(0)` in `cw-supervise`
+  `run/supervise.rs`, 0.1.1, which `Cargo.lock` pins). The call sites are `crates/canon-core/src/script/mod.rs#Script::run`
   (`sh` for `check.sh`) and `script/call.rs:82` (the inbox and scribe programs).
   Git calls use the kit's git runner (`cw-git`), which this pass did not trace.
   A timed-out or interrupted child maps to its own end state and is never
-  reported as a clean exit (`match outcome.end` in `script/mod.rs`). The one
-  path that returns without reaping the child is the kit's `reap`, a gap in
-  [Open points](#open-points).
-- **§R12, §R14: met, as read in the kit at rev 99619ff; the macOS build was not
-  read separately.** On a timeout or interrupt the supervisor sends SIGTERM and
+  reported as a clean exit (`match outcome.end` in `script/mod.rs`). A leader that
+  outlives the kit's bounded wait is handed to its collector rather than dropped,
+  see [Open points](#open-points).
+- **§R12, §R14: met, as read in the kit at rev 99619ff, the revision pinned at the
+  time; the macOS build was not read separately.** The line numbers here are that
+  revision's. On a timeout or interrupt the supervisor sends SIGTERM and
   SIGCONT to the group and waits the grace period for the leader
   (`run/supervise.rs:100–101`). It then sends SIGKILL to the group whether or
   not the leader exited (`run/group.rs:122–131`), so survival is not inferred
@@ -489,13 +494,18 @@ STD-03@3:
   instead of blocking. Other direct test waits remain unbounded: `check.rs` has
   17 direct `Command::output()` or `status()` calls at lines 584, 609, 633,
   727, 775, 951, 964, 1032, 1082, 1151, 1483, 1500, 1543, 1553, 1571, 1583
-  and 1835. No test polls a child through a shell loop, and no Rust source under
-  `crates/` re-execs itself (`current_exe` appears in no `.rs` file). The
+  and 1835. No test polls a child through a shell loop, and no production source under
+  `crates/` re-execs itself. One test does, on purpose, since 2026-12-24 (`245e525`):
+  `output_with_deadline_gives_the_child_an_empty_input` in
+  `crates/canon/tests/check.rs` runs its own test binary again (`current_exe`) for
+  that one case under an open stdin pipe. An environment variable marks the second run,
+  which returns before it could start a third, and the runner kills its process group
+  after 5 seconds. The
   fixtures start a child from a cleared environment with four defaults:
   `HOME`, `PATH`, `CANON_ROOT` and `GIT_CEILING_DIRECTORIES`
   (`support/mod.rs:6–10`; `cw-testkit`'s `child::isolated` clears the
-  environment and sets them, read at the pinned revision `99619ff`, not in
-  this tree). Named additions go on top of the defaults: `Fixture::git` adds
+  environment and sets them, read at revision `99619ff`, pinned at the
+  time, not in this tree). Named additions go on top of the defaults: `Fixture::git` adds
   `GIT_CONFIG_NOSYSTEM` and the Git author and committer identity
   (`support/mod.rs:161–166`). The wait polls `try_wait` in-process to the
   deadline (`support/mod.rs:287–292`), which is the liveness check §R17 asks
@@ -540,7 +550,8 @@ STD-03@3:
 STD-05@1:
 
 - **§R1, §R2: met.** The audit's actor is a claim. The kit stores the caller's
-  actor as `self_reported_actor` (`cw-app` `audit/itemized.rs:277`, rev 99619ff),
+  actor as `self_reported_actor` (`cw-app` 0.1.1, `audit/line.rs` and
+  `audit/pending.rs`),
   apart from the recorded identity, and no permission decision reads it.
 - **§R10, §R11: met.** The kit clears the child's environment
   (`cw-supervise` `env/mod.rs:87`) and then applies an allowlist. `check.sh`
@@ -585,9 +596,14 @@ STD-05@1:
   `composition.rs`. The §R12 guard keeps embedded credentials out of new
   mirrors and locks. Existing mirrors must have exactly one matching
   `remote.origin.url`. Canon refuses a mismatch without rewriting it.
-- **§R20: met as operator-initiated.** The network is reached only by
-  `canon fetch` (`app/fetch/update.rs:24`) and by the publication probe in
-  `canon sync` (`app/sync/vendor.rs:316`). `canon check` makes no network request.
+- **§R20: met as operator-initiated.** Canon itself reaches the network in three
+  places, each through Git: `canon fetch` (`app/fetch/update.rs#update`), the publication
+  probe in `canon sync` (`app/sync/vendor.rs`), and, since 2026-12-24 (`2d65415`),
+  the first fetch when `canon adopt` adds ids and there is no mirror yet
+  (`app/adopt/canon.rs#read`). `canon adopt` with a mirror, `--list` and `--remove`
+  stay offline. `canon check` makes no network request of its own; the check scripts
+  it runs, and an inbox backend or scribe program an operator configures, keep
+  whatever dependencies they have.
 
 ### Open points
 
@@ -611,12 +627,14 @@ instead, so it is not the route.
   hidden. Independent providers can proceed. This cannot recover differing
   unrecorded files from releases that had no journal. The broader question of
   the standard's scope remains with the canon.
-- **STD-03@3 §R13: gap in the kit, FR-0373.** The kit's `reap` returns
-  without reaping the leader when the leader is still alive after the 2-second
-  `REAP_WAIT` (`cw-supervise` `run/group.rs:21`, `reap` at :122, rev 99619ff).
-  The leader is SIGKILLed first, so this path is reached only when it outlives
-  SIGKILL past that wait. The fix belongs to the satellites owner, and canon does
-  not fork the kit; the item is filed for the kit and the pin moves when it lands.
+- **STD-03@3 §R13: gap in the kit, FR-0373, fixed in the pinned release.** At rev
+  99619ff the kit's `reap` returned without reaping the leader when it was still
+  alive after the 2-second `REAP_WAIT`. The leader is SIGKILLed first, so this path
+  is reached only when it outlives SIGKILL past that wait. Canon moved to the
+  registry release 0.1.0 on 2026-12-13 (`85d2e6d`) and to 0.1.1 on 2026-12-22
+  (`5ab2803`). In 0.1.1, `reap` (`cw-supervise` `run/group.rs`) transfers a child it
+  could not collect within that wait to the kit's collector, which owns the wait
+  from then on.
 
 **Awaiting an owner deviation decision.** Neither point is recorded as a
 deviation, and no FR is filed for either.
@@ -644,15 +662,20 @@ deviation, and no FR is filed for either.
 ## Supervisor channels are unbounded upstream
 
 **Recorded:** 2026-12
-**Code anchors:** `Cargo.toml` (`cw-supervise` at the satellites pin); `canon.toml` `[[adopt.deviation]]`
+
+**Principles:** CP-3 over CP-4: canon uses the kit's one supervisor and records the gap, rather
+than keeping a fork of it.
+
+**Code anchors:** `Cargo.toml` (`cw-supervise`, pinned to a registry release); `canon.toml` `[[adopt.deviation]]`
 
 ### Context
 
 STD-03@3 §R2 requires every channel between concurrent threads to be bounded,
 and its construction site to say what a full producer does. The kit's
-supervisor, `cw-supervise` at satellites rev `99619ff`, creates two unbounded
+supervisor, `cw-supervise`, creates two unbounded
 `mpsc::channel()`s: the overflow signal in `src/run/supervise.rs` and the
-reader completion in `src/run/reader.rs`. canon runs an adopter's `check.sh`
+reader completion in `src/run/reader.rs`. This was recorded at satellites rev
+`99619ff` and still holds in 0.1.1, the release `Cargo.lock` pins. canon runs an adopter's `check.sh`
 through the supervisor, so both channels are on canon's runtime path. The
 change belongs to the satellites owner, and canon does not fork the kit.
 
@@ -668,7 +691,7 @@ messages per run.
 
 ### Consequences
 
-- The deviation lasts until a satellites rev bounds both channels. The pin
+- The deviation lasts until a `cw-supervise` release bounds both channels. The pin
   then moves, and this entry and its `canon.toml` deviation are removed.
 - Cost: a third reader, or a second sender per reader, in the kit would make
   the bound false. A change of that shape must revisit this entry.

@@ -185,8 +185,9 @@ pub(super) fn check(ctx: &Ctx<'_>, root: &Path, against: &Against<'_>) -> Result
 /// Run the `check.sh` that `canon.toml` at `root` places, as `check` runs
 /// it and without measuring the pins: the same refusals (no script, a lock
 /// format this tool does not read, a script generated for another
-/// declaration), the same containment, and a run that spans a write to the
-/// vendor generation is refused rather than reported.
+/// declaration, pins that changed before the script starts), the same
+/// containment, and a run that spans a write to the vendor generation is
+/// refused rather than reported.
 pub(super) fn execute(ctx: &Ctx<'_>, root: &Path) -> Result<Executed, Error> {
     let refused = |refusal| Error::Refused {
         root: root.to_path_buf(),
@@ -201,14 +202,21 @@ pub(super) fn execute(ctx: &Ctx<'_>, root: &Path) -> Result<Executed, Error> {
             path: adopt.path.clone(),
         }));
     }
-    let hold = worktree.hold_root_shared()?;
-    let pins = match pins(&worktree, &adopt.path) {
-        Ok(Ok(pins)) => pins,
-        Ok(Err(found)) => return Err(refused(Refusal::LockFormat(found))),
-        Err(WorktreeError::TooLarge { .. }) => None,
-        Err(err) => return Err(err.into()),
+    let read_pins = || match pins(&worktree, &adopt.path) {
+        Ok(Ok(pins)) => Ok(pins),
+        Ok(Err(found)) => Err(refused(Refusal::LockFormat(found))),
+        Err(WorktreeError::TooLarge { .. }) => Ok(None),
+        Err(err) => Err(err.into()),
     };
+    // The walk covers the whole repository, so it runs before the lock is
+    // taken and never excludes a writer (STD-03 R1). The pins decide whether
+    // to walk, so they are read again under the lock.
+    let pins = read_pins()?;
     let names = file_names(&worktree, adopt, pins.as_ref())?;
+    let hold = worktree.hold_root_shared()?;
+    if read_pins()? != pins {
+        return Err(refused(Refusal::Changed));
+    }
     fresh(&worktree, root, &declared, pins.as_ref(), &names)?;
     let observed = generation(&worktree, adopt)?;
     drop(hold);
@@ -221,7 +229,8 @@ pub(super) fn execute(ctx: &Ctx<'_>, root: &Path) -> Result<Executed, Error> {
 }
 
 /// The names of the repository's files, read when the profile in effect
-/// depends on them: a format 2 lock with a declared profile.
+/// depends on them: a format 2 lock with a declared profile. This walks the
+/// whole tree, so no caller holds the worktree's lock across it.
 fn file_names(
     worktree: &Worktree,
     adopt: &Adopt,

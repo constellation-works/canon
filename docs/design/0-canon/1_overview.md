@@ -3,14 +3,14 @@ title: "Overview: canon, a public tool for the rules agents follow"
 id: DS-00
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-27
+updated_date: 2026-12-31
 status: Accepted
 feature: 0-canon
 type: design
 doc_role: overview
-stage: designing
-next: "Build step 2: canon amend, at parity with standards.amend, plus origin, check kind, merge and the budget warning."
-summary: "Turn the constellation standards system into a public, standalone tool: a git-only CLI that keeps a canon of versioned rules, vendors pinned copies into adopting repositories, changes a rule only on the owner's approval, and ships a mechanism and question lists, never a rulebook."
+stage: building
+next: "Finish build steps 8 and 9: retire the umbrella's standards tools and settle the canon's home."
+summary: "Turn the constellation standards system into a public, standalone tool: a git-only CLI that keeps a canon of versioned rules, vendors pinned copies into adopting repositories, changes a rule only on the owner's approval, and ships a mechanism, never a rulebook."
 ---
 
 # Overview: canon
@@ -103,8 +103,9 @@ Six principles shape every part of the design:
 This folder is the design for canon as a whole (`DS-00`) and holds its mechanisms. Two
 other designs stand beside it. [kit](../kit/1_overview.md) records the decisions the copy
 of the Rust CLI template keeps and each standard deviation it carries.
-[check script](../check-script/1_overview.md) is approved and not built: the canon ships the
-script that checks each mechanical rule, with an audit and a baseline.
+[check script](../check-script/1_overview.md) is approved and being built: the canon ships the
+script that checks each mechanical rule, with a count per rule and a baseline. Its mechanism is
+built, starting with `cd31031`; the checkers adopters wrote have still to move into the canon.
 Two designs are archived: the template's
 [scaffold](../_archived/scaffold/1_overview.md), and the
 [certification ledger](../_archived/certification-ledger/1_overview.md), a record of which
@@ -147,21 +148,30 @@ and the rest to follow.
 
 By dependency. Step 0 was asked for on the day of approval and is done: the public repository
 exists, created from the Rust CLI template with its basic scaffolding and onboarded by the
-umbrella's repository-onboarding runbook (RB-20). No build task is filed yet.
+umbrella's repository-onboarding runbook (RB-20). Steps 1 to 5 and 7 are built. Step 6 was
+built and later removed. The adapter of step 8 is built. What remains is the rest of step 8
+and step 9, both outside this repository, and the migration the
+[check script](../check-script/1_overview.md#5-build-order) design keeps in its own build order.
 
 1. The format specification, `canon init`, `canon lint` and the one-time migration that adds
-   `canon.toml` and `rules.toml` to the constellation canon.
+   `canon.toml` and `rules.toml` to the constellation canon. Built, from `96da2f6` (`canon lint`)
+   and `285577d` (`canon init`); the migration command was removed once every known canon had
+   used it.
 2. `canon amend`, at parity with `standards.amend`, plus origin, check kind, `merge` and the
-   budget warning.
+   budget warning. Built, completed in `c66b846`.
 3. `canon adopt`, `canon sync` and `canon check`, with the lock and the managed block. Each
-   adopter re-syncs once.
-4. `canon status` and `canon resolve`.
-5. The inbox: `canon gap`, `canon inbox`, and the import of scribe `standard` entries.
+   adopter re-syncs once. The commands are built.
+4. `canon status` and `canon resolve`. Built.
+5. The inbox: `canon gap`, `canon inbox`, and the import of scribe `standard` entries. Built.
 6. `canon health`, `canon upkeep` and the foresight questions, built and later
    [removed](4_decisions.md#upkeep-health-and-foresight-are-removed).
-7. The skill, the provider packaging and the MCP surface.
-8. The Orbit adapter replaces the umbrella's standards tools.
-9. The constellation canon moves to its own public repository, after the scrub.
+7. The skill, the provider packaging and the MCP surface. Built.
+8. The Orbit adapter replaces the umbrella's standards tools. The adapter is built, in
+   [`plugin/.orbit-plugin/`](../../../plugin/.orbit-plugin/README.md); whether the umbrella has
+   dropped its own tools is not recorded here.
+9. The constellation canon moves to its own public repository, after the scrub. This repository
+   already adopts from a repository of the canon's own, which `canon.toml` names; whether that one
+   is public and scrubbed is not recorded here.
 
 ## 7. Not in it
 
@@ -179,5 +189,5 @@ umbrella's repository-onboarding runbook (RB-20). No build task is filed yet.
 
 ## Task References
 
-No task is filed yet. The design draws on the private tasks that designed the standards plugin,
+Build steps cite commits, since the first ones landed without a task. The design draws on the private tasks that designed the standards plugin,
 approved standards on the task and set the program's headline measure; none is cited here.

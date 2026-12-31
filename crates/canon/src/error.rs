@@ -222,6 +222,11 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
         "pass --admit one rule as 'STD-nn §Rn', such as 'STD-12 §R13'",
     ),
     (
+        "init",
+        "rollback_failed",
+        "look at each entry the message names, move or remove what 'canon init' left there, then run 'canon init' again",
+    ),
+    (
         "check",
         "rev_unknown",
         "pass --base a commit or branch that exists in this repository, such as origin/main; in CI, fetch it first",

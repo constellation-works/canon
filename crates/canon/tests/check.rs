@@ -2903,6 +2903,45 @@ fn synced_format_two_adopter(
     (canon, dir)
 }
 
+/// A walk of the repository takes as long as the repository is large, so it
+/// must not exclude a writer (STD-03 R1).
+#[test]
+#[cfg(target_os = "linux")]
+fn check_walks_the_repository_without_holding_its_lock() {
+    use support::CommandDeadline as _;
+
+    let fx = Fixture::new();
+    let record = "[adopt]\nformat = 2\ncanon = \"https://example.invalid/canon\"\n\
+                  standards = [\"STD-02\"]\nprofile = []\n";
+    let (_, dir) = synced_format_two_adopter(&fx, record, |dir| {
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/a.py"), "# TODO one\n").unwrap();
+    });
+    let probe = support::walk::WalkProbe::new(&fx, &dir);
+    for (args, code) in [
+        (&["check", "--by-rule", "--json"][..], 0),
+        (&["check", "--json"], 1),
+    ] {
+        let mut cmd = fx.cmd(args);
+        let out = probe
+            .attach(cmd.current_dir(&dir))
+            .output_with_deadline()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(code),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        assert!(
+            text(&out.stdout).contains("STD-02 §R1"),
+            "{args:?}: {}",
+            text(&out.stdout)
+        );
+        probe.assert_lock_was_free();
+    }
+}
+
 #[test]
 fn check_warns_on_missing_decision_file_and_keeps_exit_status() {
     let fx = Fixture::new();

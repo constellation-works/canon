@@ -4,7 +4,7 @@ summary: "The code and test rules a change to canon follows beyond the adopted s
 reader: "A contributor or coding agent changing Rust code or tests under crates/"
 question: "Which architecture, lint, surface, store, and test rules must a change under crates/ follow?"
 created_date: 2026-11-29
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 ---
 
 # Development rules
@@ -47,7 +47,9 @@ Boundaries have one enforcement mechanism each ([`ARCHITECTURE.md`](../ARCHITECT
 
 - **Crate and module edges:** `scripts/check-dependency-direction.sh` checks crate edges from Cargo's package graph (`cargo metadata`) and module rules via grep and cycle checks.
 - **File, environment, and process bans:** Clippy denies `disallowed_methods` and `disallowed_types` configured in `clippy.toml`.
-- **Boundary exemptions:** Use a module-level `#![expect(..., reason = "...")]`, never `allow`, for `clippy::disallowed_methods` or `clippy::disallowed_types` only when that module directly uses a method or type on the corresponding ban list. The Git tests in `crates/canon-core/src/git/tests/` are the exception: they put item-level `#[expect(..., reason = "...")]` on the individual helpers and tests that call banned methods or use banned types, rather than a module-level expectation for the whole test module. Using `cw_testkit::TempRoot` or its child-process helpers alone does not require a boundary exemption at either level. These boundary expectations are separate from the crate roots' test-only allowances for `clippy::unwrap_used` and `clippy::expect_used`, described in [`ARCHITECTURE.md`](../ARCHITECTURE.md#exemptions-and-test-only-dependencies).
+- **Boundary exemptions:** Use a module-level `#![expect(..., reason = "...")]`, never `allow`, for `clippy::disallowed_methods` or `clippy::disallowed_types` only when that module directly uses a method or type on the corresponding ban list. Using `cw_testkit::TempRoot` or its child-process helpers alone does not require a boundary exemption at either level.
+- **Exemptions in the Git tests:** The tests in `crates/canon-core/src/git/tests/` are the exception. They put item-level `#[expect(..., reason = "...")]` on the individual helpers and tests that call banned methods or use banned types, rather than a module-level expectation for the whole test module.
+- **Not a boundary exemption:** The crate roots' test-only allowances for `clippy::unwrap_used` and `clippy::expect_used` are separate, and described in [`ARCHITECTURE.md`](../ARCHITECTURE.md#exemptions-and-test-only-dependencies).
 - **Visibility and dependencies:** Default to `pub(crate)`, and pull workspace dependencies via `.workspace = true` (STD-02 R8, R9).
 - **Test placement:** Unit tests live in a sibling `tests/` directory mirroring source file names and declared in its `mod.rs`; the crate-root `tests/` directory is integration only (STD-02 R19, R20).
 - **Public text:** Never put internal task, friction, or record ids in help, examples, or messages; use placeholders such as `<id>` (STD-01 R23).
@@ -73,6 +75,7 @@ The workspace has three crates — `canon -> canon-core -> canon-store` — buil
 - **Entry (`main`):** Reads arguments once and captures the environment once through `canon_core::capture_env()` (`Env::capture()` in `crates/canon-core/src/environment.rs`; STD-02 R7 keeps every environment read out of `canon`). Clippy refuses every other read of the process.
 - **Command handlers:** Map parsed arguments to the app's `Command`, call `app::<app>::exec` (one line forwarding to `cw_app::exec`), convert `Outcome` to a payload, render it, and settle the audit record; nothing else.
 - **Core (`canon-core`):** Holds the apps ([`crates/canon-core/src/app/`](../crates/canon-core/src/app/)), each implementing `cw_app::App`, plus `composition.rs`, which builds the runtime from the captured `Env`. A store-backed flow loads from one store read, decides with the app's pure `rule`, and commits in one store write.
+- **The one flow with two store writes:** `setup` changes provider files outside the store. A fresh setup or removal first commits its decision, then changes the files, then publishes the receipt and retires the decision in a second write (`crates/canon-core/src/app/setup/recovery.rs`, `Decision::start` and `Decision::apply`). A replay after an interruption finds the decision already stored and makes only the second.
 - **Working-tree I/O:** Only `canon-core`'s `worktree/` module (STD-02 R47) reads or writes a repository's working tree. No other production module calls `std::fs`, except `canon-store`'s `prune.rs`, which removes an old diagnostic without losing a concurrent edit.
 - **Store (`canon-store`):** `driver/sqlite/` configures the database (file and lock wait in `mod.rs`; `schema/` holds one module per table and the ordered step list) and returns `cw_sqlite::Db`. Each repository (one per record) holds SQL and row mapping; `contract/` holds record shapes; none holds an app's rule.
 - **Record access:** `canon-core` reaches stored records only through `snapshot.<record>()` and `tx.<record>()`.
@@ -98,9 +101,11 @@ Every command except the exemptions below and `mcp` itself is also an MCP tool i
 
 ### Output and terminal ownership
 
-Only `crates/canon/src/output/` touches stdout, stderr, TTY state, or color/format environment variables (STD-02 R15), and only through `cw-cli`.
+On the command line, only `crates/canon/src/output/` touches stdout, stderr, TTY state, or color/format environment variables (STD-02 R15), and only through `cw-cli`.
 
-- `lib.rs` probes streams once, `Terminal::decide` decides mode and color, and every byte goes through `cw_cli::Sink`.
+- `lib.rs` probes streams once, `Terminal::decide` decides mode and color, and every byte of a command's output goes through `cw_cli::Sink`.
+- `canon mcp` is the other path: `cw-mcp` speaks the protocol on stdin and stdout, and no tool result passes through the sink. A failure of the server itself is still reported through it.
+- `tracing` diagnostics go to stderr on both paths, through the subscriber `lib.rs` initializes with `cw-cli` logging before either starts.
 - `output/` holds payloads and each command's view (`cw_cli::Table` or detail text), never its own terminal check, color decision, table layout, or logging setup.
 - stdout carries payload only (STD-01 R12).
 
@@ -116,9 +121,23 @@ Read each variable only through its declaration; no other source file spells its
 
 - **Typed translation:** Each unit keeps a typed `thiserror` enum and translates it into `cw_base::Error` in one `From` impl beside the enum, stating its `Kind` and stable code (STD-02 R10 to R12).
 - **No call-site conversion:** `exec` returns that one error type; nothing converts an error at a call site.
-- **Rendering and remedies:** Errors reach stderr and the exit code through `cw_cli::Sink::report` (STD-01 R19, R20), which returns the `Exit` for the error's `Kind`. The surface supplies the remedy for ordinary errors (`crates/canon/src/error.rs#hint`, keyed on code and command) and maps no kind to a numeric code; `usage_error` has no entry there, so a parse failure's remedy comes from its own rendering, not from `hint`. `finish_parse_error` in `crates/canon/src/output/common/error.rs#finish_parse_error` branches on whether clap's rendering starts with `error: `:
-  - **Help-only (no `error:` prefix):** only `canon` (`crates/canon/src/cli.rs#Cli`) and `canon inbox` (`crates/canon/src/command/inbox.rs#InboxArgs`) set `arg_required_else_help`, and only when that command gets no arguments of its own — `canon`, `canon inbox`, `canon --json inbox` (the flag belongs to the root), `CANON_FORMAT=json canon inbox` — does clap render full help with no `error:` prefix (`DisplayHelpOnMissingArgumentOrSubcommand`). `help_only_usage_message` in `crates/canon/src/output/common/error.rs#help_only_usage_message` synthesizes the message from help's `Usage:` line (`'<command>' requires a subcommand; run '<command> --help' for available commands`), so the remedy sits inside `error` itself: in JSON mode the single `usage_error` object has that message as `error` and `hint: null`; in text mode `Sink::report` writes the `error:` line and the full help follows through `Sink::notice_lines`. Stdout stays empty; exit 2.
-  - **Normal (`error:` prefix):** every other parse failure — a missing required argument such as `canon inbox show` without `<ID>`, a missing subcommand once a flag is given to that command (`canon inbox --json`, `canon --json`, `canon --root .`), an unknown flag or subcommand. In text mode `Sink::report` writes clap's first line and the remaining named-argument, usage and tip lines (never full help) follow through `Sink::notice_lines`. In JSON mode `json_usage` in `crates/canon/src/output/common/error.rs#json_usage` joins the lines naming the missing argument or subcommands to `error` and puts the remaining usage and tip lines in `hint`. Stdout stays empty; exit 2.
+- **Rendering:** Errors reach stderr and the exit code through `cw_cli::Sink::report` (STD-01 R19, R20), which returns the `Exit` for the error's `Kind`. The surface maps no kind to a numeric code.
+- **Remedies:** The surface supplies the remedy for ordinary errors (`crates/canon/src/error.rs#hint`, keyed on code and command). `usage_error` has no entry there, so a parse failure's remedy comes from its own rendering, not from `hint`.
+
+#### Parse failures
+
+`finish_parse_error` in `crates/canon/src/output/common/error.rs#finish_parse_error` branches on whether clap's rendering starts with `error: `. Both branches leave stdout empty and exit 2.
+
+**Help-only (no `error:` prefix).** Only `canon` (`crates/canon/src/cli.rs#Cli`) and `canon inbox` (`crates/canon/src/command/inbox.rs#InboxArgs`) set `arg_required_else_help`. clap renders full help with no `error:` prefix (`DisplayHelpOnMissingArgumentOrSubcommand`) only when that command gets no arguments of its own: `canon`, `canon inbox`, `canon --json inbox` (the flag belongs to the root), `CANON_FORMAT=json canon inbox`.
+
+- `help_only_usage_message` in `crates/canon/src/output/common/error.rs#help_only_usage_message` synthesizes the message from help's `Usage:` line (`'<command>' requires a subcommand; run '<command> --help' for available commands`), so the remedy sits inside `error` itself.
+- In JSON mode the single `usage_error` object has that message as `error` and `hint: null`.
+- In text mode `Sink::report` writes the `error:` line and the full help follows through `Sink::notice_lines`.
+
+**Normal (`error:` prefix).** Every other parse failure: a missing required argument such as `canon inbox show` without `<ID>`, a missing subcommand once a flag is given to that command (`canon inbox --json`, `canon --json`, `canon --root .`), an unknown flag or subcommand.
+
+- In text mode `Sink::report` writes clap's first line and the remaining named-argument, usage and tip lines (never full help) follow through `Sink::notice_lines`.
+- In JSON mode `json_usage` in `crates/canon/src/output/common/error.rs#json_usage` joins the lines naming the missing argument or subcommands to `error` and puts the remaining usage and tip lines in `hint`.
 
 ### Contracts and schema migrations
 
@@ -135,14 +154,49 @@ A schema change adds a named step to its table's module under [`crates/canon-sto
 ## Tests
 
 - **Behavior first:** Prefer integration tests or goldens first (STD-04 R23). Every test must exercise behavior (STD-02 R21); never write text-matching tests (`include_str!` plus `contains()` over source or copy).
-- **Unit-test reason:** A unit-test file under `crates/*/src/**/tests/` (not `mod.rs`) that a change adds or modifies carries, in its leading `//!` doc, a line `//! STD-04 R23: <reason the boundary cannot prove this>` of at least six words. `scripts/check-unit-test-reasons.py` runs in `make structure` against the merge base with `origin/agent-main` (else `agent-main`; with neither it prints `skip`). Any other Git failure (missing executable, a command past `CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT` seconds, default 60, or a nonzero exit) prints an `error` line and fails. Untouched files are not checked. It cannot judge whether the reason is true or the coverage duplicated; reviewers do.
+- **Unit-test reason:** A unit-test file under `crates/*/src/**/tests/` (not `mod.rs`) that a change adds or modifies carries, in its leading `//!` doc, a line `//! STD-04 R23: <reason the boundary cannot prove this>` of at least six words. [How the reason is checked](#the-unit-test-reason-check) is below.
 - **Regression tests:** Every fix includes a regression test through the real entry point (the built binary or public API), seen failing before the fix (STD-04 R1, R2).
 - **Isolated temp roots:** Tests never touch real host state. Use `cw_testkit::TempRoot` for private roots, and run every child through `TempRoot::command` (environment cleared to `HOME`, `PATH`, `CANON_ROOT`, and `GIT_CEILING_DIRECTORIES`, with only named variables added, including the script-specific integration tests under `crates/canon/tests/`; STD-03 R20).
 - **Goldens and testkit scope:** Compare goldens through `cw_testkit::Goldens` ([test support](../crates/canon/tests/support/mod.rs)). Keep `cw-testkit` as a dev-dependency only.
-- Publish executable test fixtures with `support::write_executable`; its isolated copy process creates the executable inode without a writable descriptor in the multithreaded test process. Launch errors fail the test at once, with no retry. The copy is owned by a `ChildGuard` and polled to `CHILD_TIMEOUT` (120 seconds), which starts after its spawn; a copy still running at that deadline panics with `executable copy did not finish within`, and the guard kills it and waits at most 5 seconds to reap it.
-- **Script subprocesses:** A gate script under `scripts/` starts Git only through `scripts/bounded_run/` (`git_run`), which holds it to a deadline and output limits, sweeps its process group before reaping it and stops it on SIGTERM, SIGHUP or SIGINT (STD-03 R11 to R15, R22). `scripts/check-script-spawns.py` runs in `make structure` and rejects `subprocess` and `os` process creation, aliased imports included, in other `scripts/**/*.py` files. It resolves each module name in its lexical scope, where a parameter or local assignment hides an outer import and every import that binds the name in one scope counts. The template's `check-source-style.py` and the `scripts/test-*.py` tests are exempt. It does not follow `getattr`, a dynamic import or a module bound to another name. A script imports the package after adding its own directory to `sys.path`, which `python3 -I` leaves out, and a test that copies such a script copies the package too. `scripts/check-module-cycles.sh` runs `cargo metadata` through `command_run` in the same package: when the root has a `Cargo.toml`, a Cargo that is missing, fails or passes `CHECK_MODULE_CYCLES_CARGO_TIMEOUT` seconds (default 60) exits 2; without one it reads `crates/*/src` and starts no Cargo.
-- `scripts/check-test-children.py` runs in `make structure` and guards direct test child calls against a shrinking baseline. It scans Rust integration tests under `crates/*/tests/` and Rust unit tests under `crates/*/src/**/tests/`, and Python plugin tests. Python imports are resolved in their lexical scope, with parameters and other local assignments shadowing outer imports; the guard does not track the order of reassignments. Baseline identities use the path, method and a hash of the normalized Rust statement or Python call AST, with repeated entries for identical sites; diagnostics report current source lines for new calls. Editing a call requires resolving its stale baseline entry. Rust method matching is conservative; it cannot verify reaping, descendant cleanup, or helper correctness.
-- Child waits through `CommandDeadline::output_with_deadline`, `ChildGuard::finish` and the fixture's `run`, `ok` and `git` share one 120-second budget (`CHILD_TIMEOUT`) that starts after the spawn: the child's exit and its pipe drain must both finish within it, or the test panics. The spawn itself has no deadline. It makes one attempt and returns the error at once, `ExecutableFileBusy` included, so no helper retries a launch. A direct `Command::output()` or `status()` in a test waits with no deadline.
+- **Executable fixtures:** Publish them with `support::write_executable`; its isolated copy process creates the executable inode without a writable descriptor in the multithreaded test process. Launch errors fail the test at once, with no retry.
+- **Script subprocesses:** A gate script under `scripts/` starts Git only through `scripts/bounded_run/` (`git_run`), which holds it to a deadline and output limits, sweeps its process group before reaping it and stops it on SIGTERM, SIGHUP or SIGINT (STD-03 R11 to R15, R22). [The guard](#the-script-subprocess-guard) is below.
+- **Child waits:** `CommandDeadline::output_with_deadline`, `ChildGuard::finish` and the fixture's `run`, `ok` and `git` share one 120-second budget (`CHILD_TIMEOUT`). [What it covers](#deadlines-of-test-children) is below.
+
+### The unit-test reason check
+
+`scripts/check-unit-test-reasons.py` runs in `make structure` against the merge base with `origin/agent-main` (else `agent-main`; with neither it prints `skip`).
+
+- Any other Git failure (missing executable, a command past `CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT` seconds, default 60, or a nonzero exit) prints an `error` line and fails.
+- Untouched files are not checked.
+- It cannot judge whether the reason is true or the coverage duplicated; reviewers do.
+
+### The script subprocess guard
+
+`scripts/check-script-spawns.py` runs in `make structure` and rejects `subprocess` and `os` process creation, aliased imports included, in other `scripts/**/*.py` files.
+
+- It resolves each module name in its lexical scope, where a parameter or local assignment hides an outer import and every import that binds the name in one scope counts.
+- It does not follow `getattr`, a dynamic import or a module bound to another name.
+- The template's `check-source-style.py` and the `scripts/test-*.py` tests are exempt.
+
+A script imports the package after adding its own directory to `sys.path`, which `python3 -I` leaves out. A test that copies such a script copies the package too.
+
+`scripts/check-module-cycles.sh` runs `cargo metadata` through `command_run` in the same package. When the root has a `Cargo.toml`, a Cargo that is missing, fails or passes `CHECK_MODULE_CYCLES_CARGO_TIMEOUT` seconds (default 60) exits 2. Without one it reads `crates/*/src` and starts no Cargo.
+
+### The test-child guard
+
+`scripts/check-test-children.py` runs in `make structure` and guards direct test child calls against a shrinking baseline. It scans Rust integration tests under `crates/*/tests/` and Rust unit tests under `crates/*/src/**/tests/`, and Python plugin tests.
+
+- **Python:** Imports are resolved in their lexical scope, with parameters and other local assignments shadowing outer imports; the guard does not track the order of reassignments.
+- **Rust:** Method matching is conservative; it cannot verify reaping, descendant cleanup, or helper correctness.
+- **Baseline identities:** They use the path, method and a hash of the normalized Rust statement or Python call AST, with repeated entries for identical sites; diagnostics report current source lines for new calls. Editing a call requires resolving its stale baseline entry.
+
+### Deadlines of test children
+
+The shared `CHILD_TIMEOUT` budget starts after the spawn: the child's exit and its pipe drain must both finish within it, or the test panics.
+
+- The spawn itself has no deadline. It makes one attempt and returns the error at once, `ExecutableFileBusy` included, so no helper retries a launch.
+- A direct `Command::output()` or `status()` in a test waits with no deadline.
+- The copy `support::write_executable` makes is owned by a `ChildGuard` and polled to its own `CHILD_TIMEOUT` deadline, which starts after its spawn. A copy still running then panics with `executable copy did not finish within`, and the guard kills it and waits at most 5 seconds to reap it.
 
 ## Citing code in docs
 

@@ -174,6 +174,87 @@ fn baseline_removes_the_file_when_no_entry_is_left_and_writes_none_from_nothing(
     assert_eq!(written["entries"], json!([]));
     assert_eq!(written["changed"], true);
     assert_eq!(baseline_file(&dir), None, "the file is removed");
+
+    std::fs::write(dir.join("canon.baseline"), "").unwrap();
+    std::fs::write(dir.join("src/b.rs"), "// done\n").unwrap();
+    let (code, written, error) = json_in(&fx, &dir, &["baseline"]);
+    assert_eq!(code, Some(0), "{error}");
+    assert_eq!(written["entries"], json!([]));
+    assert_eq!(written["removed"], json!([]));
+    assert_eq!(written["changed"], true);
+    assert_eq!(baseline_file(&dir), None, "an empty file is removed too");
+}
+
+/// [`adopter`] with a format 2 record and a declared profile, so a run walks
+/// the repository for the profile in effect.
+#[cfg(target_os = "linux")]
+fn adopter_format_two(fx: &Fixture) -> PathBuf {
+    let canon = fx.elsewhere("canon-two");
+    support::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../canon-core/tests/fixture/canon-two"),
+        &canon,
+    );
+    fx.git(&canon, &["init", "-q", "-b", "main"]);
+    fx.git(&canon, &["add", "-A"]);
+    fx.git(&canon, &["commit", "-q", "-m", "canon v2"]);
+    fx.serve(URL, &canon);
+    let dir = fx.elsewhere("adopter");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!("[adopt]\nformat = 2\nprofile = []\ncanon = \"{URL}\"\nstandards = [\"STD-02\"]\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/a.py"), "# TODO one\n").unwrap();
+    let synced = run_in(fx, &dir, &["sync", "--canon", canon.to_str().unwrap()]);
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    dir
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn baseline_walks_the_repository_unlocked_and_refuses_pins_changed_meanwhile() {
+    let fx = Fixture::new();
+    let dir = adopter_format_two(&fx);
+    let probe = support::walk::WalkProbe::new(&fx, &dir);
+    let recorded = "STD-02 §R1\t2\tsrc/a.py\n";
+    std::fs::write(dir.join("canon.baseline"), recorded).unwrap();
+
+    // The pins the walk was made for are gone when it ends, so nothing runs
+    // and nothing is written.
+    let lock = dir.join("docs/standards/canon.lock");
+    let pinned = std::fs::read_to_string(&lock).unwrap();
+    let next = fx.elsewhere("next.lock");
+    let moved = pinned.replacen("version = 2", "version = 3", 1);
+    assert_ne!(moved, pinned, "the lock names no version 2: {pinned}");
+    std::fs::write(&next, moved).unwrap();
+    let mut cmd = fx.cmd(&["baseline", "--json"]);
+    let out = probe
+        .attach_replacing(cmd.current_dir(&dir), &lock, &next)
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "concurrent_edit");
+    assert!(
+        error["error"].as_str().unwrap().contains("vendored pins"),
+        "refused before the scripts ran: {error}"
+    );
+    assert_eq!(baseline_file(&dir).as_deref(), Some(recorded));
+    probe.assert_lock_was_free();
+
+    std::fs::write(&lock, pinned).unwrap();
+    let mut cmd = fx.cmd(&["baseline", "--json"]);
+    let out = probe
+        .attach(cmd.current_dir(&dir))
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        baseline_file(&dir).as_deref(),
+        Some("STD-02 §R1\t1\tsrc/a.py\n")
+    );
+    probe.assert_lock_was_free();
 }
 
 /// Replace the vendored todo script with `body` and refresh its checksum

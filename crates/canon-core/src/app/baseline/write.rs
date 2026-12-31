@@ -175,18 +175,18 @@ fn unchanged(worktree: &Worktree, seen: &Stamp) -> Result<(), Error> {
     Ok(())
 }
 
-/// Write `text` as the baseline, and say whether the file changed:
-/// unchanged bytes are left alone, an earlier file is replaced, or removed
-/// when `text` is empty, only while it still holds `earlier`, and a new one
-/// is created only where none has appeared.
+/// Write `text` as the baseline, and say whether the file changed: an
+/// earlier file, an empty one included, is removed when `text` is empty and
+/// otherwise replaced unless its bytes match, only while it still holds
+/// `earlier`, and a new one is created only where none has appeared.
 fn store(worktree: &Worktree, earlier: Option<&[u8]>, text: &[u8]) -> Result<bool, Error> {
     let file = baseline::FILE;
     match earlier {
-        Some(bytes) if bytes == text => Ok(false),
         Some(bytes) if text.is_empty() => {
             worktree.remove_unchanged(file, bytes)?;
             Ok(true)
         }
+        Some(bytes) if bytes == text => Ok(false),
         Some(bytes) => {
             worktree.replace_unchanged(file, bytes, text)?;
             Ok(true)

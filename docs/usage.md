@@ -4,14 +4,14 @@ summary: How canon is used day to day — what to ask your agents for, the few c
 reader: "Someone using canon day to day with coding agents"
 question: "What do you ask agents to do with canon, which commands do you run yourself, and where do rule decisions come back to you?"
 created_date: 2026-11-22
-updated_date: 2026-12-29
+updated_date: 2026-12-31
 ---
 
 # Using canon
 
 Ask your agents to adopt standards, sync new versions, run checks, and file rule gaps; run `status` and `inbox list` when you want a direct look, and decide rule changes and deviations when they come back to you.
 
-Canon keeps your engineering standards in one git repository (a *canon*) and copies pinned versions into each *adopting repository* (or *adopter*). For all documentation by subject, start at [canon documentation](README.md). Every command, flag, refusal code, and output field is in the [command reference](reference/README.md), and `canon <command> --help` prints the same for one command.
+Canon keeps your engineering standards in one git repository (a *canon*) and copies pinned versions into each *adopting repository* (or *adopter*). For all documentation by subject, start at [canon documentation](README.md). Every command, flag, refusal code, and output field is in the [command reference](reference/README.md). `canon <command> --help` prints one command's arguments, flags and examples; for its full refusal codes and output fields, read the reference.
 
 ## Contents
 
@@ -74,13 +74,20 @@ canon inbox list --all
 
 | Command | What it shows |
 | --- | --- |
-| `status` | Each adopter's pinned standards, versions, and drift, the check scripts that differ from the canon's, and the total its `canon.baseline` records per rule. Reads local clones offline without fetching or asking a URL; `--json` gives each adopter's `ref` and `fetched` time (`null` when unknown). |
+| `status` | Each adopter's pinned standards, versions, and drift, the check scripts that differ from the canon's, and the total its `canon.baseline` records per rule. `--json` adds each adopter's `ref` and `fetched` time (`null` when unknown). |
 | `check --by-rule` | Runs the repository's checks and counts the findings per rule: how many, in how many files, and how many `canon.baseline` tolerates. Findings never make it fail; `--json` lists them. |
 | `inbox list` | Gaps, misses, and corrections waiting to become canon changes. |
 
+`status` reads local clones offline, without fetching or asking a URL.
+
 `canon baseline` writes `canon.baseline` and is audited. It runs the checks as `check --by-rule` does, then lowers each entry to its current count and removes an entry at zero; it never adds or raises one. `--admit <RULE>` also records that rule's current counts, and only for a rule with an `[[adopt.deviation]]`. `canon check --base <rev>` refuses (`baseline_raised`) an entry that is new or higher than at `<rev>`, unless the standard's pinned tree moved since then. See [Check](reference/check.md#writing-canonbaseline-with-canon-baseline).
 
-`canon sync --dry-run` writes nothing in the repository and says what the sync would bring. It lists first what needs a decision: each rule that is new or changed, applies here and has no script that fully checks it; each deviation whose rule changed; and each declared standard the canon retired. Then it counts and names what comes along: standards and their changelog entries, rules a script checks, editorial changes, check scripts and files. It refuses where a sync would refuse, runs no script of the canon, and `--json` gives the same facts. See [Previewing a sync](reference/adopt.md#previewing-a-sync).
+`canon sync --dry-run` writes nothing in the repository and says what the sync would bring.
+
+- **What needs a decision comes first:** each rule that is new or changed, applies here and has no script that fully checks it; each deviation whose rule changed; and each declared standard the canon retired.
+- **Then what comes along, counted and named:** standards and their changelog entries, rules a script checks, editorial changes, check scripts and files.
+
+It refuses where a sync would refuse, runs no script of the canon, and `--json` gives the same facts. See [Previewing a sync](reference/adopt.md#previewing-a-sync).
 
 `canon sync` warns of each check script it adds, changes or removes, because a script's bytes can change with no version change and the adopter approves that code by merging the sync; a sync that changes no script says nothing about scripts. `status --clones` shows the same difference for each adopter as it stands, without running anything.
 
@@ -100,7 +107,11 @@ npm install -g @orbit-tools/canon
 canon setup
 ```
 
-The `@orbit-tools/canon` package needs Node.js 18 or newer. It downloads the release binary for your platform and verifies its SHA-256 checksum before installing it. Without npm, follow [Install from a release](reference/install.md#install-from-a-release), which verifies the release installer `install.sh` before running it. The installer then verifies the binary the same way (it needs `openssl`) and installs `canon` to `~/.local/bin` (or `CANON_INSTALL_DIR`). Both support macOS and Linux with glibc on arm64 or x86_64. On a musl system such as Alpine, build from source with `cargo install --git https://github.com/constellation-works/canon --locked canon`. See the [install reference](reference/install.md) for all options.
+The `@orbit-tools/canon` package needs Node.js 18 or newer. It downloads the release binary for your platform and verifies its SHA-256 checksum before installing it.
+
+Without npm, follow [Install from a release](reference/install.md#install-from-a-release), which verifies the release installer `install.sh` before running it. The installer then verifies the binary the same way (it needs `openssl`) and installs `canon` to `~/.local/bin` (or `CANON_INSTALL_DIR`).
+
+Both support macOS and Linux with glibc on arm64 or x86_64. On a musl system such as Alpine, build from source with `cargo install --git https://github.com/constellation-works/canon --locked canon`. See the [install reference](reference/install.md) for all options.
 
 `canon setup` installs the canon skill for Claude Code, Codex, and Antigravity. For Claude Code and Codex it prints the command to register the Model Context Protocol (MCP) server and a restart: run the printed command, then restart Claude Code or Codex, before opening a new chat. For Antigravity it writes the canon plugin, MCP configuration included, to `~/.gemini/config/plugins/canon/` and prints only a restart; open a new chat afterwards.
 
@@ -117,11 +128,26 @@ In an Orbit workspace, the canon Orbit adapter adds intake and the inbox bridge;
 | `canon sync` refuses with `canon_commit_unpublished` | No branch or tag at the canon's URL reaches the pinned commit. Land the change in the canon, then run `canon sync` again. |
 | `canon sync --mirrors` or `canon.sync` refuses with `canon_not_fetched` or `canon_commit_not_fetched` | The host's mirror is missing or older than the commit. Land the change in the canon if you have not, run `canon fetch` on that host, then sync again. |
 | `canon sync` refuses with `canon_source_unreadable` | Git could not read the canon's URL with your credentials (needed even with `--canon`). Restore read access to the URL, then run `canon sync` again. |
-| An Orbit standards task stopped because its run could not read a private canon | Do not edit `docs/standards/` by hand or give the task credentials, a canon clone, or wider access. Run the `canon.sync` preflight from the workspace and follow its hold's route on the host, or re-pin natively yourself; see [A task already blocked on the source](../plugin/.orbit-plugin/README.md#a-task-already-blocked-on-the-source). `canon.drift` files a sync task only after that preflight is ready, and holds an unstarted one until then. |
-| `canon sync` refuses with `shallow_clone` | The clone canon reads is shallow, so ancestry cannot be proved. The refusal names it: the canon clone, or with `--mirrors` the mirror in that directory. Run `git fetch --unshallow` in the canon clone; for a mirror, complete the source first if it is itself shallow, then remove that directory and run `canon fetch` on that host. Then run `canon sync` again. |
+| An Orbit standards task stopped because its run could not read a private canon | See [An Orbit task that cannot read a private canon](#an-orbit-task-that-cannot-read-a-private-canon). |
+| `canon sync` refuses with `shallow_clone` | The clone canon reads is shallow, so ancestry cannot be proved. See [Completing a shallow clone](#completing-a-shallow-clone). |
 | `status` says a repository is current, but it isn't | `status` fetches nothing. Check the adopter's `fetched` time in `canon status --json`, then run `git fetch` in that clone. |
 | A permission refusal on a file | Follow the remedy in the error. Canon keeps its own data directory and files owner-only. |
 | The skill or MCP tools do not show up | Run `canon setup` again and open a new chat. |
+
+### An Orbit task that cannot read a private canon
+
+Do not edit `docs/standards/` by hand or give the task credentials, a canon clone, or wider access. Run the `canon.sync` preflight from the workspace and follow its hold's route on the host, or re-pin natively yourself; see [A task already blocked on the source](../plugin/.orbit-plugin/README.md#a-task-already-blocked-on-the-source).
+
+`canon.drift` files a sync task only after that preflight is ready, and holds an unstarted one until then.
+
+### Completing a shallow clone
+
+The `shallow_clone` refusal names the clone: the canon clone, or with `--mirrors` the mirror in that directory.
+
+- **The canon clone:** run `git fetch --unshallow` in it.
+- **A mirror:** complete the source first if it is itself shallow, then remove that directory and run `canon fetch` on that host.
+
+Then run `canon sync` again.
 
 ### How sync checks publication
 
