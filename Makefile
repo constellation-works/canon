@@ -1,4 +1,4 @@
-.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync release-version-check release-key-check release-test orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean cleanup-branches
+.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync plugin-validate release-version-check release-key-check release-test orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean cleanup-branches
 
 CARGO ?= cargo
 # Every build uses the committed Cargo.lock as is; a stale lock fails instead
@@ -50,6 +50,7 @@ help:
 	@echo "  make standards-check  Run the vendored standards check (docs/standards/check.sh)"
 	@echo "  make plugin-check     Check the plugin's skill mirror, versions and MCP entries"
 	@echo "  make plugin-sync      Mirror skills/canon/ into plugin/skills/canon/"
+	@echo "  make plugin-validate  Validate plugin/ with Claude Code (needs claude; local, before a release)"
 	@echo "  make release-version-check  Check Cargo.lock, npm and plugin versions match Cargo.toml"
 	@echo "  make release-key-check    Check install.sh and the npm installer trust exactly release-signing.pub"
 	@echo "  make release-test         The release publish and promotion scripts, offline"
@@ -234,6 +235,16 @@ plugin-check:
 
 plugin-sync:
 	python3 -I scripts/sync-plugin.py
+
+# Claude Code's own check of plugin/ as a Claude Code plugin. It needs the
+# claude program, so it runs locally before a release and is no CI requirement;
+# without the program it says so plainly and fails.
+plugin-validate:
+	@if ! command -v claude >/dev/null 2>&1; then \
+		echo "error: claude is not on PATH; make plugin-validate needs Claude Code installed (it runs locally before a release, not in CI)." >&2; \
+		exit 1; \
+	fi; \
+	claude plugin validate plugin
 
 # Every shipped manifest (npm/package.json, plugin manifests, marketplace,
 # plugin/.orbit-plugin/plugin.yaml) and workspace entry in Cargo.lock carries the
