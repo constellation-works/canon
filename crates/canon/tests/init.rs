@@ -201,10 +201,26 @@ static int pause_publication(void) {
 }
 
 static int fail_sync;
+static int fail_undo_sync;
 
 static int removal(const char *to) {
     const char *end = strrchr(to, '.');
     return getenv("INIT_FAIL_UNDO") && end && !strcmp(end, ".del");
+}
+
+static int declaration_unlink(const char *path) {
+    const char *name = strrchr(path, '/');
+    return getenv("INIT_FAIL_UNLINK_DECLARATION")
+        && !strcmp(name ? name + 1 : path, "canon.toml");
+}
+
+int unlink(const char *path) {
+    int (*real_unlink)(const char *) = dlsym(RTLD_NEXT, "unlink");
+    if (declaration_unlink(path)) {
+        errno = EACCES;
+        return -1;
+    }
+    return real_unlink(path);
 }
 
 int linkat(int from_fd, const char *from, int to_fd, const char *to, int flags) {
@@ -254,6 +270,14 @@ int fsync(int fd) {
     int (*real_fsync)(int) = dlsym(RTLD_NEXT, "fsync");
     if (fail_sync) {
         fail_sync = 0;
+        if (getenv("INIT_FAIL_UNDO_SYNC")) {
+            fail_undo_sync = 1;
+        }
+        errno = EIO;
+        return -1;
+    }
+    if (fail_undo_sync) {
+        fail_undo_sync = 0;
         errno = EIO;
         return -1;
     }
@@ -396,6 +420,7 @@ fn init_rollback_keeps_peer_changes_and_removes_unchanged_owned_entries() {
         let left = match case {
             "edited-template" | "replaced-template" => Some("docs/standards/_template".to_owned()),
             "edited-stage" => Some(template.strip_prefix(&root).unwrap().display().to_string()),
+            "edited-declaration" => Some("canon.toml".to_owned()),
             _ => None,
         };
         let message = error["error"].as_str().unwrap();
@@ -495,6 +520,77 @@ fn init_retries_cleanly_or_names_what_is_left_after_a_failure_past_publication()
             let retry = run_in(&fx, &parent, &["init", "my-rules", &case]);
             assert!(retry.status.success(), "{case}: {}", text(&retry.stderr));
         }
+    }
+}
+
+/// A post-link cleanup failure inside `Worktree::create` for `canon.toml`
+/// folds into `rollback_failed` with its remedy hint, even when `_template`
+/// rolls back cleanly.
+#[test]
+#[cfg(target_os = "linux")]
+fn init_folds_declaration_undo_failures_into_rollback_failed() {
+    let fx = Fixture::new();
+    let parent = work(&fx);
+    let library = publication_probe(&fx);
+    let release = fx.elsewhere("released-decl");
+    std::fs::write(&release, "").unwrap();
+    for (case, env_var, undo_error, left_declaration) in [
+        (
+            "unlink-declaration",
+            "INIT_FAIL_UNLINK_DECLARATION",
+            "canon.toml: Permission denied",
+            true,
+        ),
+        (
+            "sync-declaration-undo",
+            "INIT_FAIL_UNDO_SYNC",
+            ".: Input/output error",
+            false,
+        ),
+    ] {
+        let root = parent.join(case);
+        std::fs::create_dir_all(root.join("docs/standards")).unwrap();
+        std::fs::write(root.join("docs/standards/README.md"), "mine\n").unwrap();
+        let before = files(&root);
+        let out = fx
+            .cmd(&["init", "my-rules", case, "--json"])
+            .current_dir(&parent)
+            .env("LD_PRELOAD", &library)
+            .env("INIT_READY", fx.elsewhere(&format!("{case}.ready")))
+            .env("INIT_RELEASE", &release)
+            .env("INIT_AFTER_LINK", "1")
+            .env(env_var, "1")
+            .output_with_deadline()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{case}: {}", text(&out.stderr));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        let message = error["error"].as_str().unwrap();
+        assert_eq!(error["code"], "rollback_failed", "{case}: {error}");
+        assert!(
+            message.starts_with("canon.toml: Input/output error"),
+            "{case}: {message}"
+        );
+        assert!(
+            message.contains(&format!("; the rollback failed too: {undo_error}")),
+            "{case}: {message}"
+        );
+        let hint = error["hint"].as_str().unwrap();
+        assert!(hint.contains("canon init"), "{case}: {hint}");
+        assert!(!root.join("docs/standards/_template").exists(), "{case}");
+        if left_declaration {
+            assert!(
+                message.ends_with("; review before retrying: canon.toml"),
+                "{case}: {message}"
+            );
+            assert!(root.join("canon.toml").is_file(), "{case}");
+            std::fs::remove_file(root.join("canon.toml")).unwrap();
+        } else {
+            assert!(!message.contains("review before"), "{case}: {message}");
+            assert!(!root.join("canon.toml").exists(), "{case}");
+        }
+        assert_eq!(files(&root), before, "{case}");
+        let retry = run_in(&fx, &parent, &["init", "my-rules", case]);
+        assert!(retry.status.success(), "{case}: {}", text(&retry.stderr));
     }
 }
 

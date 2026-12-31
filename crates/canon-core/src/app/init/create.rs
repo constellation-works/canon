@@ -29,12 +29,19 @@ struct Undo<'tree> {
     template: Option<CreatedDir>,
     /// The files successfully staged, relative to the template directory.
     files: Vec<(&'static str, CreatedFile<'static>)>,
+    /// Whether this run attempted to publish `canon.toml`.
+    declaration_attempted: bool,
 }
 
 impl Undo<'_> {
     /// Roll back after `write` failed, and return the error to report:
-    /// `write` itself when nothing is in the way of a retry, otherwise
-    /// [`Error::Rollback`] with each failure and each entry to review.
+    /// `write` itself when nothing failed to undo and nothing is in the way
+    /// of a retry, otherwise [`Error::Rollback`] with each failure and each
+    /// entry to review.
+    ///
+    /// A [`WorktreeError::Undo`] from creating a file is folded into
+    /// [`Error::Rollback`] so its cause, cleanup failures, and remaining paths
+    /// use `init`'s single rollback contract.
     ///
     /// Only unchanged files and empty directories this run created are
     /// removed, from the inside out. An entry another writer changed or
@@ -42,20 +49,35 @@ impl Undo<'_> {
     fn run(&self, write: Error) -> Error {
         let mut cleanup = Vec::new();
         let mut remaining = Vec::new();
+        let write = if let Error::Worktree(WorktreeError::Undo {
+            cause,
+            cleanup: undo_cleanup,
+            remaining: undo_remaining,
+        }) = write
+        {
+            cleanup.extend(undo_cleanup);
+            for path in undo_remaining {
+                push_unique(&mut remaining, path);
+            }
+            Error::Worktree(*cause)
+        } else {
+            write
+        };
         match self.root_kept() {
             Ok(true) => {
                 self.undo_template(&mut cleanup, &mut remaining);
+                self.check_declaration(&write, &mut cleanup, &mut remaining);
                 for dir in self.created.iter().rev().chain(&self.root) {
                     if let Err(err) = self.worktree.prune_created_dir(dir) {
                         cleanup.push(err);
-                        remaining.push(shown(&dir.path));
+                        push_unique(&mut remaining, shown(&dir.path));
                     }
                 }
             }
             Ok(false) => {}
             Err(err) => {
                 cleanup.push(err);
-                remaining.push(shown(""));
+                push_unique(&mut remaining, shown(""));
             }
         }
         if cleanup.is_empty() && remaining.is_empty() {
@@ -115,8 +137,41 @@ impl Undo<'_> {
         }
         // What cannot be looked at may remain too.
         if self.worktree.exists(&dir.path).unwrap_or(true) {
-            remaining.push(dir.path.clone());
+            push_unique(remaining, dir.path.clone());
         }
+    }
+
+    /// Note `canon.toml` in `remaining` when an attempt to publish it did not
+    /// return [`Error::Exists`] and it is still present (for instance, a peer
+    /// edited or replaced it after the link and before a post-link failure).
+    /// What cannot be checked is recorded as a rollback failure too.
+    fn check_declaration(
+        &self,
+        write: &Error,
+        cleanup: &mut Vec<WorktreeError>,
+        remaining: &mut Vec<String>,
+    ) {
+        if !self.declaration_attempted
+            || matches!(write, Error::Exists { path, .. } if path == config::FILE)
+            || remaining.iter().any(|entry| entry == config::FILE)
+        {
+            return;
+        }
+        match self.worktree.exists(config::FILE) {
+            Ok(true) => push_unique(remaining, config::FILE.to_owned()),
+            Ok(false) => {}
+            Err(err) => {
+                cleanup.push(err);
+                push_unique(remaining, config::FILE.to_owned());
+            }
+        }
+    }
+}
+
+/// Append `path` to `remaining` if it is not already listed.
+fn push_unique(remaining: &mut Vec<String>, path: String) {
+    if !remaining.contains(&path) {
+        remaining.push(path);
     }
 }
 
@@ -155,6 +210,7 @@ pub(super) fn create(
         created: Vec::new(),
         template: None,
         files: Vec::new(),
+        declaration_attempted: false,
     };
     let written = vacant(&worktree, &template, &files)
         .and_then(|()| write(&mut undo, &path, &template, &declaration));
@@ -208,5 +264,6 @@ fn write(
         undo.files.push((file, created));
     }
     worktree.rename_created_dir(dir, template)?;
+    undo.declaration_attempted = true;
     worktree.create(config::FILE, declaration.as_bytes(), Mode::Plain)
 }

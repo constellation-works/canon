@@ -67,8 +67,8 @@ What you do next depends on what the undo left behind:
 | After the undo | What `init` reports | Before you retry |
 |---|---|---|
 | Nothing is in the way | The failure that stopped the write, under its own code | Fix that cause |
-| The template directory holds files another writer added, changed or replaced | The same failure and code, with the paths to review | Move or remove what the message names |
-| An entry could not be checked or removed | `rollback_failed` (exit 1), with the first failure, each rollback failure and the paths to review | Look at each path, and move or remove what `init` left there |
+| The template directory holds entries another writer added, changed or replaced, or `canon.toml` was edited or replaced after it was linked | The same failure and code, with the paths to review | Move or remove what the message names |
+| An entry could not be checked, removed or synced | `rollback_failed` (exit 1), with the first failure, each rollback failure and any paths to review | Look at each path, and move or remove what `init` left there |
 
 Added files, edited files and replacement entries are kept. Off Unix, an entry replaced by an
 identical one may be removed. The identity check and the removal are separate filesystem
@@ -85,7 +85,7 @@ also keeps the existing entry and triggers the undo described above.
 | `config_invalid` | The name or the path is not one the format accepts ([above](#names-and-paths-init-accepts)) |
 | `path_not_directory` | DIR is a file |
 | `path_link` | DIR, the template directory or a directory on the way to a target is a link, a dangling link included |
-| `rollback_failed` | A write failed, and `init` could not check or remove everything it had created ([above](#how-init-writes)) |
+| `rollback_failed` | A write failed, and `init` could not check, remove or sync everything it had created ([above](#how-init-writes)) |
 | `audit_start_failed` | The `started` audit line could not be written ([below](#the-audit-log)) |
 
 ## The audit log
