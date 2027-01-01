@@ -183,7 +183,8 @@ class Adapter(support.Sandbox):
         self.assertTrue(os.path.isfile(lock))
         self.assertEqual(os.listdir(os.path.join(self.state, "sync")), [])
 
-    def test_sync_refuses_format_two_retirement_without_writing_the_workspace(self):
+    def format_two(self, profile):
+        """A format 2 canon and an adopter with `profile` and a Rust source, synced natively."""
         source = os.path.join(support.REPO, "crates", "canon-core", "tests", "fixture",
                               "canon-two")
         canon = os.path.join(self.tmp, "canon-two")
@@ -195,12 +196,40 @@ class Adapter(support.Sandbox):
             handle.write('[url "%s"]\n\tinsteadOf = https://example.invalid/canon-two\n' % canon)
         app = self.mkdir("format-two-app")
         git(app, "init", "-q")
-        self.write(app, "canon.toml", '[adopt]\nformat = 2\nprofile = ["rust"]\n'
-                   'canon = "https://example.invalid/canon-two"\nstandards = ["STD-02"]\n')
+        self.write(app, "canon.toml", '[adopt]\nformat = 2\nprofile = %s\n'
+                   'canon = "https://example.invalid/canon-two"\nstandards = ["STD-02"]\n'
+                   % json.dumps(profile))
         self.write(app, "AGENTS.md", "# Agents\n")
+        self.write(app, "src/main.rs", "fn main() {}\n")
         self.canon("sync", "--dir=" + app, "--canon=" + canon, "--to=agent-main")
         git(app, "add", "-A")
         git(app, "commit", "-qm", "adopt")
+        self.config["canon_root"] = canon
+        return canon, app
+
+    def test_sync_keeps_a_profile_key_detected_but_not_declared(self):
+        canon, app = self.format_two(profile=[])
+        line = '# canon effective profile: [rust]'
+        self.assertIn(line, self.read(app, "docs/standards/check.sh").splitlines())
+        self.write(canon, "README.md", "# A later commit\n")
+        git(canon, "commit", "-qam", "a later commit")
+        out = self.ok(app, "sync")
+        self.assertTrue(out["check"]["ok"], out["check"])
+        self.assertIn("docs/standards/canon.lock", out["changed"])
+        self.assertIn(line, self.read(app, "docs/standards/check.sh").splitlines())
+        self.assertTrue(any(warning.startswith(app + ": ") for warning in out["warnings"]),
+                        out["warnings"])
+        self.assertNotIn("stage-", "\n".join(out["warnings"]))
+        # A native sync at the same commit finds nothing left to change, and no name leaked.
+        git(app, "add", "-A")
+        git(app, "commit", "-qm", "sync")
+        self.canon("sync", "--dir=" + app, "--canon=" + canon, "--to=agent-main")
+        self.assertEqual(git(app, "status", "--porcelain", "--untracked-files=all"), "")
+        self.assertEqual(self.read(app, "src/main.rs"), "fn main() {}\n")
+        self.assertEqual(os.listdir(os.path.join(self.state, "sync")), [])
+
+    def test_sync_refuses_format_two_retirement_without_writing_the_workspace(self):
+        canon, app = self.format_two(profile=["rust"])
         self.canon("amend", canon, "--input=-", stdin=json.dumps({
             "op": "retire-standard", "standard": "STD-02", "expect_version": 2,
             "successors": {"R1": ["STD-01 §R3"], "R2": [], "R3": ["CP-4"]},
@@ -209,7 +238,6 @@ class Adapter(support.Sandbox):
         }))
         git(canon, "add", "-A")
         git(canon, "commit", "-qm", "retire STD-02")
-        self.config["canon_root"] = canon
         self.assertEqual(self.refused(app, "sync")["code"], "declaration_not_granted")
         self.assertEqual(git(app, "status", "--porcelain", "--untracked-files=all"), "")
         self.assertIn('standards = ["STD-02"]', self.read(app, "canon.toml"))

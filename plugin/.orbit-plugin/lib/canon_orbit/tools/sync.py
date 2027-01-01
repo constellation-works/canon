@@ -2,7 +2,9 @@
 
 canon writes each file by staging a sibling and renaming it, and Orbit cannot grant a workspace's
 root, so `canon sync` runs in a staging copy under plugin state: the workspace's `canon.toml`, its
-instruction file and its vendored directory. The adapter then writes back only what changed: the
+instruction file and its vendored directory. When `canon.toml` may declare a profile, the copy
+also holds an empty file for each other file name in the workspace, because canon detects profile
+keys from names; no contents are read. The adapter then writes back only what changed: the
 vendored directory (a write root) and the instruction file in place (a write-files grant, through
 an in-workspace link when it is one). Nothing else in the workspace is written, and nothing is
 written when canon refuses. A second call with no canon change writes nothing.
@@ -26,7 +28,9 @@ import datetime
 import os
 import re
 import shutil
+import stat
 import tempfile
+import unicodedata
 
 from .. import durable
 from ..errors import ToolError
@@ -151,6 +155,7 @@ def staged_sync(ctx, root, canon_root, to, apply, timeout=None):
                     "sync needs to update canon.toml; run `canon sync` as the workspace owner",
                 )
         changed, removed = write_back(staging, root, apply=apply)
+        warnings = [warning.replace(staging, root) for warning in warnings]
     finally:
         shutil.rmtree(os.path.dirname(staging), ignore_errors=True)
     return payload, warnings, changed, removed
@@ -253,6 +258,8 @@ def _stage(ctx, root):
     if os.path.islink(config) or not os.path.isfile(config):
         raise ToolError("adopt_not_declared", "%s has no canon.toml regular file" % root)
     instruction = instruction_target(root)
+    with open(config, "rb") as handle:
+        names = file_names(root) if b"profile" in handle.read() else []
     parent = os.path.join(ctx.state, "sync")
     os.makedirs(parent, mode=0o700, exist_ok=True)
     staging = os.path.join(tempfile.mkdtemp(prefix="stage-", dir=parent), "repo")
@@ -260,7 +267,40 @@ def _stage(ctx, root):
     shutil.copyfile(config, os.path.join(staging, "canon.toml"))
     shutil.copyfile(instruction, os.path.join(staging, INSTRUCTION))
     shutil.copytree(vendored, os.path.join(staging, VENDORED), symlinks=True)
+    for name in names:
+        path = os.path.join(staging, name)
+        # The vendored directory is written back, so it holds only what was copied.
+        if not name.startswith(VENDORED + os.sep) and not os.path.lexists(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "xb"):
+                pass
     return staging
+
+
+def file_names(root):
+    """The regular files canon's own profile detection lists in `root`, relative to it.
+
+    As there, `.git` in any case and `.DS_Store` are skipped, and so is a name with a backslash or
+    a control character. A link is never followed and nothing is opened but directories.
+    """
+    def failed(error):
+        raise ToolError("io_failed", "cannot list the workspace's files: %s" % error)
+
+    def listed(name):
+        return (name.lower() != ".git" and name != ".DS_Store" and "\\" not in name
+                and not any(unicodedata.category(char) == "Cc" for char in name))
+
+    found = []
+    for directory, dirs, names, handle in os.fwalk(root, onerror=failed, follow_symlinks=False):
+        dirs[:] = [name for name in dirs if listed(name)]
+        for name in filter(listed, names):
+            try:
+                mode = os.stat(name, dir_fd=handle, follow_symlinks=False).st_mode
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(mode):
+                found.append(os.path.relpath(os.path.join(directory, name), root))
+    return found
 
 
 def instruction_target(root):
