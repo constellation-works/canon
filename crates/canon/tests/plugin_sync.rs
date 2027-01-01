@@ -14,6 +14,8 @@
 
 mod support;
 
+#[cfg(unix)]
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -135,5 +137,104 @@ fn sync_plugin_names_the_file_and_place_of_each_malformed_document() {
             "{relative} {text}: {stderr}"
         );
         write(&root, relative, &valid);
+    }
+}
+
+/// Every entry under `dir` by relative path: a file's text, a link's target, a directory's `/`.
+#[cfg(unix)]
+fn tree(dir: &Path) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in fs::read_dir(&next).unwrap() {
+            let path = entry.unwrap().path();
+            let kind = fs::symlink_metadata(&path).unwrap().file_type();
+            let held = if kind.is_symlink() {
+                format!("-> {}", fs::read_link(&path).unwrap().display())
+            } else if kind.is_dir() {
+                pending.push(path.clone());
+                "/".to_owned()
+            } else {
+                fs::read_to_string(&path).unwrap()
+            };
+            found.insert(path.strip_prefix(dir).unwrap().display().to_string(), held);
+        }
+    }
+    found
+}
+
+/// A link anywhere on or in either tree once let a sync write, remove or read outside it.
+#[test]
+#[cfg(unix)]
+fn sync_plugin_acts_only_on_two_plain_trees() {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let run = |script: &Path, args: &[&str]| {
+        let out = temp
+            .command("python3")
+            .arg("-I")
+            .arg(script)
+            .args(args)
+            .output_with_deadline()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    for (case, link) in [
+        "skills",
+        "skills/canon",
+        "skills/canon/references",
+        "skills/canon/SKILL.md",
+        "plugin/skills",
+        "plugin/skills/canon",
+        "plugin/skills/canon/references",
+        "plugin/skills/canon/SKILL.md",
+        "plugin/skills/canon/stale.md",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fixture = temp.path().join(format!("case-{case}"));
+        let root = fixture.join("repo");
+        let script = copy_script("sync-plugin.py", &root);
+        for (relative, text) in FILES {
+            write(&root, relative, text);
+        }
+        write(&root, "skills/canon/references/amend.md", "# Amend\n");
+        for (relative, text) in [
+            ("SKILL.md", "# Old\n"),
+            ("references/amend.md", "# Old\n"),
+            ("stale.md", "stale\n"),
+        ] {
+            write(&root.join("plugin/skills/canon"), relative, text);
+        }
+        // Move the entry outside the repository and leave a link to it in its place.
+        let outside = fixture.join("outside");
+        fs::rename(root.join(link), &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join(link)).unwrap();
+
+        let before = tree(&fixture);
+        for args in [&[][..], &["--check"]] {
+            let (code, stderr) = run(&script, args);
+            assert_eq!(code, Some(1), "{link} {args:?}: {stderr}");
+            assert_eq!(
+                stderr,
+                format!("{link}: a link; the skill holds plain files only\nplugin: 1 problem(s)\n"),
+                "{link} {args:?}"
+            );
+            assert_eq!(tree(&fixture), before, "{link} {args:?}");
+        }
+
+        // With the plain entry back, the same trees sync and the stale file goes.
+        fs::remove_file(root.join(link)).unwrap();
+        fs::rename(&outside, root.join(link)).unwrap();
+        let (code, stderr) = run(&script, &[]);
+        assert_eq!(code, Some(0), "{link}: {stderr}");
+        assert_eq!(
+            tree(&root.join("plugin/skills/canon")),
+            tree(&root.join("skills/canon")),
+            "{link}"
+        );
     }
 }
