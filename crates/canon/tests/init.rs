@@ -218,6 +218,71 @@ exec "$0" init my-rules --json
     }
 }
 
+/// A link at the staging name is refused as a link, not as taken: init never
+/// follows it, so the link keeps its target and a live target keeps its
+/// files. The shell takes the name its own process stages under, then execs
+/// `canon`, which keeps that process id.
+#[test]
+#[cfg(unix)]
+fn init_refuses_a_staging_link_without_following_it() {
+    const LINK: &str = r#"
+staging="docs/standards/.canon-init-$$.tmp"
+ln -s "$TARGET" "$staging"
+exec "$0" init my-rules --json
+"#;
+    let fx = Fixture::new();
+    let parent = work(&fx);
+    for (case, live) in [("live", true), ("dangling", false)] {
+        let dir = parent.join(case);
+        std::fs::create_dir_all(dir.join("docs/standards")).unwrap();
+        let target = parent.join(format!("{case}-target"));
+        let held = if live {
+            std::fs::create_dir(&target).unwrap();
+            std::fs::write(target.join("keep"), "keep\n").unwrap();
+            files(&target)
+        } else {
+            BTreeMap::new()
+        };
+        let out = fx
+            .command("sh")
+            .args(["-c", LINK, env!("CARGO_BIN_EXE_canon")])
+            .env("TARGET", &target)
+            .current_dir(&dir)
+            .output_with_deadline()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{case}: {}", text(&out.stderr));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "path_link", "{case}: {error}");
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.starts_with("docs/standards/.canon-init-")
+                && message.ends_with("is a symbolic link, which is never followed"),
+            "{case}: {message}"
+        );
+        // The link is the only entry: nothing else was written under the root.
+        let left: Vec<String> = files(&dir).into_keys().collect();
+        assert_eq!(left.len(), 1, "{case}: {left:?}");
+        let name = left.first().unwrap();
+        assert!(
+            name.starts_with("docs/standards/.canon-init-") && name.ends_with(".tmp"),
+            "{case}: {name}"
+        );
+        assert_eq!(
+            std::fs::read_link(dir.join(name)).unwrap(),
+            target,
+            "{case}"
+        );
+        if live {
+            assert_eq!(files(&target), held, "{case}");
+        } else {
+            assert!(
+                std::fs::symlink_metadata(&target).is_err(),
+                "{case}: the dangling target was created"
+            );
+        }
+    }
+}
+
 /// Pause the real CLI immediately before publishing the declaration, or
 /// before renaming the completed staging directory. The peer finishes its
 /// writes before the syscall resumes, independent of scheduling.

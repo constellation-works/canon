@@ -196,8 +196,10 @@ impl Worktree {
     ///
     /// # Errors
     ///
-    /// [`Error::Exists`] when anything is at `path`; otherwise [`Error`]
-    /// when the path leaves the root, crosses a link, or the creation fails.
+    /// [`Error::Exists`] when a file or directory that is not a link is at
+    /// `path`; otherwise [`Error`] when the path leaves the root, crosses a
+    /// link or is one itself (a dangling link included), or the creation
+    /// fails.
     pub(crate) fn create_new_dir(&self, path: &str) -> Result<(), Error> {
         let full = self.contained(path)?;
         match std::fs::create_dir(&full) {
