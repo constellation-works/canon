@@ -79,7 +79,10 @@ or relay spool, and the single file `AGENTS.md`. It calls `orbit.task.list`, `.s
 canon writes a file by renaming a temporary sibling over it, and Orbit cannot grant the workspace
 root, which holds `.git`, so canon cannot write `AGENTS.md` in place under the sandbox.
 `canon.sync` copies `canon.toml`, `AGENTS.md` and `docs/standards/` into a staging directory under
-plugin state and runs `canon sync` there. It then copies back only the files that changed: each
+plugin state and runs `canon sync` there. When `canon.toml` may declare a `profile`, the staging
+directory also gets an empty file for each other file name in the workspace, so canon detects the
+same profile keys as in the workspace. No contents are copied and no link is followed. It then
+copies back only the files that changed: each
 file under `docs/standards/` is replaced atomically with its mode kept, and `AGENTS.md` is
 rewritten in place through its single-file grant. It refuses `layout_not_granted` when
 `canon.toml` names a vendoring path other than `docs/standards` or an instruction file other than

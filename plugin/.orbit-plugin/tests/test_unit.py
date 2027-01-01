@@ -858,6 +858,17 @@ class SyncTargets(unittest.TestCase):
             self.link(target)
             self.assertEqual(sync.instruction_target(self.root), os.path.join(self.root, target))
 
+    def test_the_names_staged_for_detection_follow_no_link(self):
+        with tempfile.TemporaryDirectory() as outside:
+            with open(os.path.join(outside, "secret.rs"), "w", encoding="utf-8"):
+                pass
+            for name in ("src/main.rs", "a b.py", ".git/config", "sub/.GIT/x.rs", ".DS_Store",
+                         "back\\slash.rs", "line\nbreak/x.rs"):
+                self.write(name)
+            os.symlink(outside, os.path.join(self.root, "linked"))
+            os.symlink(os.path.join(outside, "secret.rs"), os.path.join(self.root, "link.rs"))
+            self.assertEqual(sorted(sync.file_names(self.root)), ["a b.py", "src/main.rs"])
+
     def test_a_vendored_directory_behind_a_link_is_refused(self):
         self.write("elsewhere/standards/README.md")
         os.symlink("elsewhere", os.path.join(self.root, "docs"))
