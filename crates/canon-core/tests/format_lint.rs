@@ -892,6 +892,16 @@ fn huge_and_backwards_rule_ranges_are_bounded_in_rule_numbers_and_lint() {
     assert!(rule::numbers("R1-R1000000000").is_empty());
     assert!(rule::numbers("R5–R2").is_empty());
     assert_eq!(rule::numbers("R1–R2, R3–R1000000000, R4"), vec![1, 2, 4]);
+    assert!(rule::numbers("R4294967296–R1").is_empty());
+    assert_eq!(rule::numbers("R4294967296–R1, R4"), vec![4]);
+    assert_eq!(rule::numbers("R4294967296-R1, R4"), vec![4]);
+    assert_eq!(rule::numbers("R4294967296—R1, R4"), vec![4]);
+    assert_eq!(rule::numbers("R4294967296 to R1, R4"), vec![4]);
+    assert_eq!(rule::numbers("R04294967296–R1, R4"), vec![4]);
+    assert!(rule::numbers("R4294967296").is_empty());
+    assert_eq!(rule::numbers("R4294967296, R4"), vec![4]);
+    assert_eq!(rule::numbers("R1–R2"), vec![1, 2]);
+    assert_eq!(rule::numbers("R3"), vec![3]);
 
     let (config, mut tree) = example();
     edit(
@@ -914,6 +924,29 @@ fn huge_and_backwards_rule_ranges_are_bounded_in_rule_numbers_and_lint() {
     assert!(
         codes.contains(&"check_missing"),
         "expected check_missing after ignoring oversized checks.md range, got {codes:?}"
+    );
+
+    let (config, mut tree) = example();
+    edit(
+        &mut tree,
+        &format!("{STD01}/why.md"),
+        "- **R1.**",
+        "- **R4294967296–R1.**",
+    );
+    edit(
+        &mut tree,
+        &format!("{STD01}/checks.md"),
+        "| R1 |",
+        "| R4294967296–R1 |",
+    );
+    let codes = error_codes(&config, &tree);
+    assert!(
+        codes.contains(&"why_missing"),
+        "expected why_missing after ignoring range with oversized first endpoint, got {codes:?}"
+    );
+    assert!(
+        codes.contains(&"check_missing"),
+        "expected check_missing after ignoring range with oversized first endpoint, got {codes:?}"
     );
 }
 
