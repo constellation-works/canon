@@ -239,6 +239,105 @@ fn sync_plugin_acts_only_on_two_plain_trees() {
     }
 }
 
+/// A plain file where the skill or a directory above it belongs is named as a place that needs a
+/// directory, and the sync and the check both change nothing.
+#[test]
+#[cfg(unix)]
+fn sync_plugin_says_a_directory_is_needed_where_a_plain_file_stands() {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let run = |script: &Path, args: &[&str]| {
+        let out = temp
+            .command("python3")
+            .arg("-I")
+            .arg(script)
+            .args(args)
+            .output_with_deadline()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    for (case, place) in ["skills", "plugin", "plugin/skills", "plugin/skills/canon"]
+        .into_iter()
+        .enumerate()
+    {
+        let fixture = temp.path().join(format!("file-{case}"));
+        let root = fixture.join("repo");
+        let script = copy_script("sync-plugin.py", &root);
+        for (relative, text) in FILES {
+            write(&root, relative, text);
+        }
+        // A whole mirror first, so the refusal below is the only difference from a clean run.
+        let (code, stderr) = run(&script, &[]);
+        assert_eq!(code, Some(0), "{place}: {stderr}");
+        let (code, stderr) = run(&script, &["--check"]);
+        assert_eq!(code, Some(0), "{place}: {stderr}");
+
+        fs::remove_dir_all(root.join(place)).unwrap();
+        fs::write(root.join(place), "a file\n").unwrap();
+        let line = format!("{place}: a plain file; a directory is needed here");
+        let before = tree(&fixture);
+        for args in [&[][..], &["--check"]] {
+            let (code, stderr) = run(&script, args);
+            assert_eq!(code, Some(1), "{place} {args:?}: {stderr}");
+            assert!(
+                stderr.lines().any(|found| found == line),
+                "{place} {args:?}: {stderr}"
+            );
+            assert_eq!(tree(&fixture), before, "{place} {args:?}");
+        }
+    }
+}
+
+/// A special file where the mirror belongs keeps the message for the entry found, which is not a
+/// place that a directory would fix.
+#[test]
+#[cfg(unix)]
+fn sync_plugin_names_a_special_file_where_the_mirror_belongs() {
+    use std::os::unix::fs::FileTypeExt as _;
+
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let root = temp.path().join("repo");
+    let script = copy_script("sync-plugin.py", &root);
+    for (relative, text) in FILES {
+        write(&root, relative, text);
+    }
+    let fifo = root.join("plugin/skills/canon");
+    fs::create_dir_all(fifo.parent().unwrap()).unwrap();
+    let made = temp
+        .command("mkfifo")
+        .arg(&fifo)
+        .output_with_deadline()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    for args in [&[][..], &["--check"]] {
+        let out = temp
+            .command("python3")
+            .arg("-I")
+            .arg(&script)
+            .args(args)
+            .output_with_deadline()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {stderr}");
+        assert_eq!(
+            stderr,
+            "plugin/skills/canon: not a plain file or directory; the skill holds plain files only\n\
+             plugin: 1 problem(s)\n",
+            "{args:?}"
+        );
+        assert!(
+            fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo(),
+            "{args:?}: the special file was changed"
+        );
+    }
+}
+
 /// A directory or file renamed away while a sync runs, and the one that takes its name, both keep
 /// what they held: the sync stops at its next change. The driver renames at the script's own
 /// seams, so the order is fixed.

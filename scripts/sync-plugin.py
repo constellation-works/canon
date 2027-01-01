@@ -4,7 +4,8 @@
 skills/canon/ is the skill's one source (STD-11 R2). Run without arguments,
 this copies it to plugin/skills/canon/ byte for byte and removes any file the
 source no longer has. Both copies must be plain trees: a link or special file
-in either, or a link on the way to one, is reported and nothing is mirrored.
+in either, or a link or plain file where a directory belongs, is reported and
+nothing is mirrored.
 Each directory is opened once, without following a link, and stays open to the
 last write. Before each change, every name from the repository root down must
 still lead to the directory or file that was checked, or the sync stops there
@@ -103,13 +104,16 @@ class Tree:
         return handle
 
     def enter(self, path):
-        """Hold the directory `path`; False when it is missing or is no directory."""
+        """Hold the directory `path`; False if it is missing, or after reporting a non-directory."""
         try:
             status = self.status(path)
         except FileNotFoundError:
             return False
         if not stat.S_ISDIR(status.st_mode):
-            self.reject(path, status)
+            if stat.S_ISREG(status.st_mode):
+                self.report(f"{path}: a plain file; a directory is needed here")
+            else:
+                self.reject(path, status)
             return False
         self.handles[path] = self.open(path, os.O_DIRECTORY, identity(status))
         return True
