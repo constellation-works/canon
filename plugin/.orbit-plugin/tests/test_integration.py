@@ -15,6 +15,7 @@ from unittest import mock
 
 import support
 from canon_orbit import canon_cli, inbox_backend, schema
+from canon_orbit.orbit_cli import STDERR_LIMIT
 from support import git
 
 CANON = support.canon_program()
@@ -780,6 +781,49 @@ exec '%s' "$@"
         for request in ({"task_id": task_id}, {}):
             out = self.ok(self.app, "misses", request)
             self.assertEqual((out["reports"], out["filed"], out["failed"]), (0, [], []))
+
+    def long_artifact_warning(self):
+        """A tracing line longer than the stderr excerpt `Orbit.call` keeps."""
+        return ("2026-12-09T04:18:03.163449Z  WARN orbit.core.actor: "
+                + ("x" * STDERR_LIMIT) + "\n")
+
+    def test_misses_skips_an_absent_report_behind_a_long_warning(self):
+        # The excerpt is the warning's head, so absence has to come from the message.
+        task_id = self.add_task(status="review", context_files=["file:src/main.rs"])
+        warning = self.long_artifact_warning()
+        messages = (
+            None,
+            "not_found: artifact review-report.json of %s" % task_id,
+        )
+        for message in messages:
+            self.load_db()
+            self.db["artifact_preamble"] = warning
+            if message is None:
+                self.db.pop("artifact_message", None)
+            else:
+                self.db["artifact_message"] = message
+            self.save_db()
+            for request in ({"task_id": task_id}, {}):
+                out = self.ok(self.app, "misses", request)
+                self.assertEqual((out["reports"], out["filed"], out["failed"]), (0, [], []),
+                                 message)
+
+    def test_an_unrelated_callback_failure_stays_bounded_and_fails(self):
+        task_id = self.add_task(status="review", context_files=["file:src/main.rs"])
+        self.load_db()
+        self.db["artifact_preamble"] = self.long_artifact_warning()
+        self.db["artifact_message"] = "permission denied: artifact get"
+        self.save_db()
+        error = self.refused(self.app, "misses", {"task_id": task_id})
+        self.assertEqual(error["code"], "orbit_callback_failed")
+        self.assertIn("permission denied: artifact get", error["message"])
+        diagnostic = error["detail"]["stderr"]
+        self.assertEqual(len(diagnostic), STDERR_LIMIT)
+        self.assertNotIn("permission denied", diagnostic)
+        sweep = self.refused(self.app, "misses", {})
+        self.assertEqual(sweep["code"], "misses_incomplete")
+        [failed] = sweep["detail"]["failed"]
+        self.assertEqual((failed["task_id"], failed["code"]), (task_id, "orbit_callback_failed"))
 
     # intake, amend
 

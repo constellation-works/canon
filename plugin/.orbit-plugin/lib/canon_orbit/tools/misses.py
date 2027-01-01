@@ -91,14 +91,12 @@ def _sweep(ctx, pins, ids, single, limit):
 
 
 def _report(ctx, task_id):
-    """The task's review report, or None when it has none."""
+    """The task's review report, or None when the callback says it has none."""
     try:
         got = ctx.orbit.call("orbit.task.artifact", {"action": "get", "id": task_id,
                                                      "path": REPORT})
     except ToolError as error:
-        stderr = str((error.detail or {}).get("stderr", ""))
-        if ("not_found: artifact %s of %s" % (REPORT, task_id) in stderr
-                or "task artifact not found: %s/%s" % (task_id, REPORT) in stderr):
+        if _report_absent(error, task_id):
             return None
         raise
     try:
@@ -107,6 +105,19 @@ def _report(ctx, task_id):
         raise ToolError("review_report_unreadable",
                         "%s of %s is not JSON" % (REPORT, task_id)) from None
     return report if isinstance(report, dict) else None
+
+
+def _report_absent(error, task_id):
+    """True when `error` names a missing review report, not another callback failure.
+
+    The display message is parsed from the whole callback. The stderr excerpt is only its
+    first 2,000 characters, so a longer warning hides the marker there while the message
+    still carries it.
+    """
+    text = "%s\n%s" % (error.message, str((error.detail or {}).get("stderr", "")))
+    markers = ("not_found: artifact %s of %s" % (REPORT, task_id),
+               "task artifact not found: %s/%s" % (task_id, REPORT))
+    return any(marker in text for marker in markers)
 
 
 def not_cited(report):

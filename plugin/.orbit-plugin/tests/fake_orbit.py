@@ -13,6 +13,10 @@ there.
 
 `db["lose_friction_replies"]`, a count, makes that many friction adds store their friction and
 then fail with no answer, as a call whose reply is lost after Orbit wrote does.
+
+`db["artifact_preamble"]`, when set, is written to stderr ahead of a missing artifact's refusal,
+the way Orbit prints a tracing line before the error object. `db["artifact_message"]` replaces
+that refusal's message; unset, the message is the broker's missing-artifact text.
 """
 
 import json
@@ -166,9 +170,13 @@ def artifact(db, request):
         fail("the fake serves artifact get only")
     content = db["artifacts"].get("%s/%s" % (request["id"], request["path"]))
     if content is None:
-        print(json.dumps({"code": "plugin_broker_call_failed",
-                          "message": "task artifact not found: %s/%s; absent"
-                                     % (request["id"], request["path"]),
+        preamble = db.get("artifact_preamble") or ""
+        if preamble:
+            sys.stderr.write(preamble)
+        message = db.get("artifact_message")
+        if not isinstance(message, str):
+            message = "task artifact not found: %s/%s; absent" % (request["id"], request["path"])
+        print(json.dumps({"code": "plugin_broker_call_failed", "message": message,
                           "retryable": False}), file=sys.stderr)
         sys.exit(1)
     return {"content": content}
