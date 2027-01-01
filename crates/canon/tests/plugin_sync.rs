@@ -238,3 +238,81 @@ fn sync_plugin_acts_only_on_two_plain_trees() {
         );
     }
 }
+
+/// An entry that takes a checked one's name before the sync writes is left alone. The driver
+/// swaps it at the script's own seam, between its check and its first change.
+#[test]
+#[cfg(unix)]
+fn sync_plugin_changes_only_the_entries_it_checked() {
+    const SWAP: &str = r#"
+import importlib.util, os, sys
+script, entry, peer, aside = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("sync_plugin", script)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+original = module.sync
+def sync(*args):
+    os.rename(entry, aside)
+    os.rename(peer, entry)
+    original(*args)
+module.sync = sync
+sys.argv = [script]
+sys.exit(module.main())
+"#;
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    for (case, entry) in ["", "references", "old", "SKILL.md", "stale.md"]
+        .into_iter()
+        .enumerate()
+    {
+        let fixture = temp.path().join(format!("swap-{case}"));
+        let root = fixture.join("repo");
+        let script = copy_script("sync-plugin.py", &root);
+        for (relative, text) in FILES {
+            write(&root, relative, text);
+        }
+        write(&root, "skills/canon/references/amend.md", "# Amend\n");
+        let mirror = root.join("plugin/skills/canon");
+        for relative in ["SKILL.md", "references/amend.md", "old/gone.md", "stale.md"] {
+            write(&mirror, relative, "# Old\n");
+        }
+        let entry_path = if entry.is_empty() {
+            mirror.clone()
+        } else {
+            mirror.join(entry)
+        };
+        let peer = fixture.join("peer");
+        if entry_path.is_dir() {
+            for relative in ["SKILL.md", "amend.md", "gone.md", "stale.md"] {
+                write(&peer, relative, "peer\n");
+            }
+        } else {
+            fs::write(&peer, "peer\n").unwrap();
+        }
+        let held = |path: &Path| {
+            if path.is_dir() {
+                tree(path)
+            } else {
+                BTreeMap::from([(String::new(), fs::read_to_string(path).unwrap())])
+            }
+        };
+        let before = held(&peer);
+        let out = temp
+            .command("python3")
+            .args(["-I", "-B", "-c", SWAP])
+            .arg(&script)
+            .arg(&entry_path)
+            .arg(&peer)
+            .arg(fixture.join("aside"))
+            .output_with_deadline()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{entry}: {stderr}");
+        assert!(
+            stderr.starts_with("plugin/skills/canon/")
+                || stderr.starts_with("the skill could not be mirrored: "),
+            "{entry}: {stderr}"
+        );
+        // What took the name still holds exactly what it held before.
+        assert_eq!(held(&entry_path), before, "{entry}");
+    }
+}

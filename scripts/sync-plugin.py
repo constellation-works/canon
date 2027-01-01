@@ -5,8 +5,9 @@ skills/canon/ is the skill's one source (STD-11 R2). Run without arguments,
 this copies it to plugin/skills/canon/ byte for byte and removes any file the
 source no longer has. Both copies must be plain trees: a link or special file
 in either, or a link on the way to one, is reported and nothing is mirrored.
-Every read and write opens each directory below the repository root without
-following a link (STD-05 R6, R7). With --check it writes nothing and fails on:
+Each directory is opened once, without following a link, and stays open from
+the check to the last write, so a sync changes only what it checked (STD-05 R6,
+R7). With --check it writes nothing and fails on:
 
 - a mirrored file that differs, is missing or is extra, or a copy that is not a
   plain tree;
@@ -22,7 +23,6 @@ Each failure is one line on stderr, and any failure exits 1.
 """
 
 import argparse
-import contextlib
 import json
 import os
 import pathlib
@@ -51,64 +51,123 @@ SERVERS = (
 MARKETPLACES = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
 
 
-@contextlib.contextmanager
-def directory(path, create=False):
-    """A descriptor for the directory `path` below ROOT, reached without following a link."""
-    handle = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        for part in path.parts:
-            if create:
-                with contextlib.suppress(FileExistsError):
-                    os.mkdir(part, dir_fd=handle)
-            inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=handle)
-            os.close(handle)
-            handle = inner
-        yield handle
-    finally:
-        os.close(handle)
+def identity(status):
+    """What tells one entry from another that takes its name."""
+    return status.st_dev, status.st_ino, stat.S_IFMT(status.st_mode)
 
 
-def mode_of(name, handle):
-    """The mode of the entry `name` itself, never of what it links to."""
-    return os.stat(name, dir_fd=handle, follow_symlinks=False).st_mode
+class Tree:
+    """One copy of the skill, read whole, with each of its directories held open.
 
-
-def read_tree(top, report):
-    """The bytes of each file under `top`, by relative path; empty when `top` is missing.
-
-    Each entry that is neither a directory nor a plain file is reported, and so
-    is a component of `top` that is not a directory.
+    `handles` maps each directory from ROOT down, by path below ROOT, to its
+    descriptor. `files` maps each file, by path below `top`, to its identity and
+    bytes. A missing `top` is an empty tree. Each entry that is neither a
+    directory nor a plain file is reported, as is a component of `top` that is
+    not a directory.
     """
-    found = {}
 
-    def reject(path, mode):
-        kind = "a link" if stat.S_ISLNK(mode) else "not a plain file or directory"
-        report(f"{path}: {kind}; the skill holds plain files only")
+    def __init__(self, top, report):
+        self.top = top
+        self.report = report
+        self.handles = {}
+        self.files = {}
 
-    def visit(path):
-        with directory(path) as handle:
-            for name in sorted(os.listdir(handle)):
-                mode = mode_of(name, handle)
-                if stat.S_ISDIR(mode):
-                    visit(path / name)
-                elif stat.S_ISREG(mode):
-                    entry = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=handle)
-                    with open(entry, "rb") as file:
-                        found[(path / name).relative_to(top)] = file.read()
-                else:
-                    reject(path / name, mode)
-
-    for path in (*reversed(top.parents[:-1]), top):
+    def __enter__(self):
         try:
-            with directory(path.parent) as handle:
-                mode = mode_of(path.name, handle)
+            self.handles[pathlib.PurePosixPath()] = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
+            if all(self.enter(path) for path in (*reversed(self.top.parents[:-1]), self.top)):
+                self.visit(self.top)
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        while self.handles:
+            os.close(self.handles.popitem()[1])
+
+    def status(self, path):
+        """The entry at `path` itself, never what it links to, in its held directory."""
+        return os.stat(path.name, dir_fd=self.handles[path.parent], follow_symlinks=False)
+
+    def open(self, path, flags, expected):
+        """Open `path` in its held directory, and refuse any entry but the `expected` one."""
+        handle = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | flags,
+                         dir_fd=self.handles[path.parent])
+        if identity(os.fstat(handle)) != expected:
+            os.close(handle)
+            raise OSError(f"{path} changed while it was read")
+        return handle
+
+    def enter(self, path):
+        """Hold the directory `path`; False when it is missing or is no directory."""
+        try:
+            status = self.status(path)
         except FileNotFoundError:
-            return found
-        if not stat.S_ISDIR(mode):
-            reject(path, mode)
-            return found
-    visit(top)
-    return found
+            return False
+        if not stat.S_ISDIR(status.st_mode):
+            self.reject(path, status)
+            return False
+        self.handles[path] = self.open(path, os.O_DIRECTORY, identity(status))
+        return True
+
+    def visit(self, directory):
+        for name in sorted(os.listdir(self.handles[directory])):
+            path = directory / name
+            status = self.status(path)
+            if stat.S_ISDIR(status.st_mode):
+                if self.enter(path):
+                    self.visit(path)
+            elif stat.S_ISREG(status.st_mode):
+                with open(self.open(path, 0, identity(status)), "rb") as file:
+                    self.files[path.relative_to(self.top)] = identity(status), file.read()
+            else:
+                self.reject(path, status)
+
+    def reject(self, path, status):
+        link = stat.S_ISLNK(status.st_mode)
+        kind = "a link" if link else "not a plain file or directory"
+        self.report(f"{path}: {kind}; the skill holds plain files only")
+
+    def contents(self):
+        return {relative: data for relative, (_, data) in self.files.items()}
+
+    def require(self, path, expected):
+        if identity(self.status(path)) != expected:
+            raise OSError(f"{path} changed after it was checked")
+
+    def remove(self, relative):
+        """Remove a file this tree read."""
+        path = self.top / relative
+        self.require(path, self.files[relative][0])
+        os.unlink(path.name, dir_fd=self.handles[path.parent])
+        del self.files[relative]
+
+    def remove_directory(self, path):
+        """Remove a directory this tree holds, which must be empty by now."""
+        self.require(path, identity(os.fstat(self.handles[path])))
+        os.rmdir(path.name, dir_fd=self.handles[path.parent])
+        os.close(self.handles.pop(path))
+
+    def make_directory(self, path):
+        """Create and hold `path`, and each missing directory above it."""
+        if path in self.handles:
+            return
+        self.make_directory(path.parent)
+        os.mkdir(path.name, dir_fd=self.handles[path.parent])
+        if not self.enter(path):
+            raise OSError(f"{path} changed after it was created")
+
+    def write(self, relative, data):
+        """Write a new file, never through an old one: its inode may have another name."""
+        path = self.top / relative
+        if relative in self.files:
+            self.remove(relative)
+        self.make_directory(path.parent)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        handle = os.open(path.name, flags, 0o666, dir_fd=self.handles[path.parent])
+        with open(handle, "wb") as file:
+            file.write(data)
 
 
 def workspace_version():
@@ -195,46 +254,34 @@ def check_servers(report):
             report(f"{relative}: the {NAME!r} server is not `canon mcp` over stdio")
 
 
-def prune(relative, kept):
-    """Remove each directory of the mirror, below `relative`, that is not in `kept`."""
-    with directory(MIRROR / relative) as handle:
-        for name in os.listdir(handle):
-            if stat.S_ISDIR(mode_of(name, handle)):
-                prune(relative / name, kept)
-                if relative / name not in kept:
-                    os.rmdir(name, dir_fd=handle)
-
-
 def sync(source, mirror):
-    """Make the mirror on disk, read as `mirror`, hold exactly the files of `source`."""
-    for relative in sorted(mirror.keys() - source.keys()):
-        with directory(MIRROR / relative.parent) as handle:
-            os.unlink(relative.name, dir_fd=handle)
-    with directory(MIRROR, create=True):
-        pass
-    prune(pathlib.PurePosixPath(), {parent for relative in source for parent in relative.parents})
+    """Make the `mirror` tree hold exactly the files of `source`."""
+    for relative in sorted(mirror.files.keys() - source.keys()):
+        mirror.remove(relative)
+    kept = {MIRROR / parent for relative in source for parent in relative.parents}
+    for path in sorted(mirror.handles, reverse=True):
+        if path.is_relative_to(MIRROR) and path not in kept:
+            mirror.remove_directory(path)
+    held = mirror.contents()
     for relative in sorted(source):
-        if mirror.get(relative) == source[relative]:
-            continue
-        with directory(MIRROR / relative.parent, create=True) as handle:
-            # A new file, never a write through the old one: its inode may have another name.
-            if relative in mirror:
-                os.unlink(relative.name, dir_fd=handle)
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-            with open(os.open(relative.name, flags, 0o666, dir_fd=handle), "wb") as file:
-                file.write(source[relative])
+        if held.get(relative) != source[relative]:
+            mirror.write(relative, source[relative])
 
 
 def mirror_skill(check, report):
     """Mirror the skill unless `check`, then compare the copies; act only on two plain trees."""
     unsafe = []
-    source = read_tree(SOURCE, unsafe.append)
-    mirror = read_tree(MIRROR, unsafe.append)
-    if not unsafe and pathlib.PurePosixPath("SKILL.md") not in source:
-        unsafe.append(f"{SOURCE}/SKILL.md: missing; it is the skill's source")
-    if not unsafe and not check:
-        sync(source, mirror)
-        mirror = read_tree(MIRROR, unsafe.append)
+    with Tree(SOURCE, unsafe.append) as tree:
+        source = tree.contents()
+    with Tree(MIRROR, unsafe.append) as tree:
+        if not unsafe and pathlib.PurePosixPath("SKILL.md") not in source:
+            unsafe.append(f"{SOURCE}/SKILL.md: missing; it is the skill's source")
+        if not unsafe and not check:
+            sync(source, tree)
+    # Read again by name: the directories written to must still be the mirror.
+    if not unsafe:
+        with Tree(MIRROR, unsafe.append) as tree:
+            mirror = tree.contents()
     for problem in unsafe:
         report(problem)
     if not unsafe:
