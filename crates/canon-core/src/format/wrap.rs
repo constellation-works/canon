@@ -108,14 +108,13 @@ pub fn wrapped(text: &str) -> Vec<(usize, Block)> {
             && scan.quote_depth > 0
             && !inner.trim().is_empty()
             && matches!(scan.previous, Some(Block::Paragraph | Block::ListItem))
+            && !opens_block(inner, &scan)
         {
-            {
-                if !scan.hard_break {
-                    scan.report();
-                }
-                scan.hard_break = has_hard_break(line);
-                continue;
+            if !scan.hard_break {
+                scan.report();
             }
+            scan.hard_break = has_hard_break(line);
+            continue;
         }
         if depth != scan.quote_depth {
             scan.reset();
@@ -171,6 +170,18 @@ pub fn wrapped(text: &str) -> Vec<(usize, Block)> {
         }
     }
     scan.found
+}
+
+/// Whether a line opens a block that ends a preceding blockquote paragraph
+/// or list item instead of lazily continuing it.
+fn opens_block(inner: &str, scan: &Scan) -> bool {
+    let trimmed = inner.trim_start();
+    opens_fence(inner).is_some()
+        || trimmed.starts_with("<!--")
+        || is_heading(inner)
+        || is_rule(inner)
+        || trimmed.starts_with('|')
+        || list_marker(inner, scan).is_some()
 }
 
 /// The block-quote depth of a line and its text inside the quotes.

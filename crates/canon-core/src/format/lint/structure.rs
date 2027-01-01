@@ -2,7 +2,7 @@
 //! the principles at its root, each standard's parts and the facts that
 //! place and forward its rules, and the forwarding across the canon.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{
     Findings, GapSeries, PROSE_FILES, Report, RuleEntryContext, Standard, lint_budget,
@@ -1068,57 +1068,199 @@ fn edges(
     graph
 }
 
-/// Each cycle of `graph` that holds an edge other than `merged_into`
-/// (a loop of merges alone is `merge_invalid`'s), once, from its least id.
+/// Each strongly connected component of `graph` that holds an edge other
+/// than `merged_into` (a loop of merges alone is `merge_invalid`'s), reported
+/// as one simple cycle rotated to its least id.
+///
+/// Uses iterative Tarjan's SCC so acyclic diamond DAGs and deep forwarding
+/// chains stay linear in graph size and bounded in call-stack depth.
 fn cycles(graph: &BTreeMap<String, Vec<(String, bool)>>) -> Vec<Vec<String>> {
+    let nodes: Vec<&str> = graph.keys().map(String::as_str).collect();
+    let node_ids: BTreeMap<&str, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(position, node)| (*node, position))
+        .collect();
+    let (components, component_of) = strongly_connected(graph, &nodes, &node_ids);
     let mut found: BTreeSet<Vec<String>> = BTreeSet::new();
-    let mut done: BTreeSet<&str> = BTreeSet::new();
-    for start in graph.keys() {
-        let mut path: Vec<(&str, bool)> = vec![(start.as_str(), true)];
-        walk(graph, &mut path, &mut done, &mut found);
-        done.insert(start.as_str());
+    for (component_id, mut members) in components.into_iter().enumerate() {
+        members.sort_unstable();
+        let Some((source, target)) = first_non_merge_edge(
+            graph,
+            &nodes,
+            &node_ids,
+            &component_of,
+            component_id,
+            &members,
+        ) else {
+            continue;
+        };
+        let mut ids: Vec<String> = if source == target {
+            vec![nodes[source].to_owned()]
+        } else {
+            shortest_path(graph, &nodes, &node_ids, &component_of, target, source)
+                .into_iter()
+                .map(|member| nodes[member].to_owned())
+                .collect()
+        };
+        let least = ids
+            .iter()
+            .enumerate()
+            .min_by(|left, right| left.1.cmp(right.1))
+            .map_or(0, |(position, _)| position);
+        ids.rotate_left(least);
+        found.insert(ids);
     }
     found.into_iter().collect()
 }
 
-/// Follow every edge from the end of `path`, recording each cycle back into
-/// it. `path` holds each id with whether the edge into it was a merge.
-fn walk<'graph>(
-    graph: &'graph BTreeMap<String, Vec<(String, bool)>>,
-    path: &mut Vec<(&'graph str, bool)>,
-    done: &mut BTreeSet<&'graph str>,
-    found: &mut BTreeSet<Vec<String>>,
-) {
-    let Some(&(last, _)) = path.last() else {
-        return;
-    };
-    for (target, merge) in graph.get(last).into_iter().flatten() {
-        if let Some(at) = path.iter().position(|(node, _)| *node == target.as_str()) {
-            let mut cycle: Vec<(&str, bool)> = path[at..].to_vec();
-            cycle.push((target.as_str(), *merge));
-            if cycle[1..].iter().all(|(_, merge)| *merge) {
+/// Partition the keyed nodes of `graph` into strongly connected components
+/// using iterative Tarjan's algorithm.
+fn strongly_connected(
+    graph: &BTreeMap<String, Vec<(String, bool)>>,
+    nodes: &[&str],
+    node_ids: &BTreeMap<&str, usize>,
+) -> (Vec<Vec<usize>>, Vec<usize>) {
+    let count = nodes.len();
+    let mut visit_order = vec![None; count];
+    let mut lowlink = vec![0usize; count];
+    let mut on_stack = vec![false; count];
+    let mut tarjan_stack = Vec::new();
+    let mut call_stack: Vec<(usize, usize)> = Vec::new();
+    let mut next_order = 0usize;
+    let mut components: Vec<Vec<usize>> = Vec::new();
+    let mut component_of = vec![0usize; count];
+
+    for root in 0..count {
+        if visit_order[root].is_some() {
+            continue;
+        }
+        visit_order[root] = Some(next_order);
+        lowlink[root] = next_order;
+        next_order += 1;
+        tarjan_stack.push(root);
+        on_stack[root] = true;
+        call_stack.push((root, 0));
+
+        while let Some((current, edge_pos)) = call_stack.last_mut() {
+            let current_id = *current;
+            let outgoing = graph.get(nodes[current_id]).map_or(&[][..], Vec::as_slice);
+            if *edge_pos < outgoing.len() {
+                let (target, _) = &outgoing[*edge_pos];
+                *edge_pos += 1;
+                let Some(&next) = node_ids.get(target.as_str()) else {
+                    continue;
+                };
+                if let Some(target_order) = visit_order[next] {
+                    if on_stack[next] {
+                        lowlink[current_id] = lowlink[current_id].min(target_order);
+                    }
+                } else {
+                    visit_order[next] = Some(next_order);
+                    lowlink[next] = next_order;
+                    next_order += 1;
+                    tarjan_stack.push(next);
+                    on_stack[next] = true;
+                    call_stack.push((next, 0));
+                }
                 continue;
             }
-            let mut ids: Vec<String> = cycle[..cycle.len() - 1]
-                .iter()
-                .map(|(node, _)| (*node).to_owned())
-                .collect();
-            let least = ids
-                .iter()
-                .enumerate()
-                .min_by(|left, right| left.1.cmp(right.1))
-                .map_or(0, |(index, _)| index);
-            ids.rotate_left(least);
-            found.insert(ids);
-            continue;
+            call_stack.pop();
+            if let Some(&(parent, _)) = call_stack.last() {
+                lowlink[parent] = lowlink[parent].min(lowlink[current_id]);
+            }
+            if Some(lowlink[current_id]) == visit_order[current_id] {
+                let component_id = components.len();
+                let mut members = Vec::new();
+                while let Some(member) = tarjan_stack.pop() {
+                    on_stack[member] = false;
+                    component_of[member] = component_id;
+                    members.push(member);
+                    if member == current_id {
+                        break;
+                    }
+                }
+                components.push(members);
+            }
         }
-        if done.contains(target.as_str()) {
-            continue;
-        }
-        path.push((target.as_str(), *merge));
-        walk(graph, path, done, found);
-        path.pop();
     }
+    (components, component_of)
+}
+
+/// The first non-merge edge `(source, target)` staying within `component_id`.
+fn first_non_merge_edge(
+    graph: &BTreeMap<String, Vec<(String, bool)>>,
+    nodes: &[&str],
+    node_ids: &BTreeMap<&str, usize>,
+    component_of: &[usize],
+    component_id: usize,
+    members: &[usize],
+) -> Option<(usize, usize)> {
+    for &source in members {
+        let Some(outgoing) = graph.get(nodes[source]) else {
+            continue;
+        };
+        let mut best: Option<usize> = None;
+        for (target, merge) in outgoing {
+            if *merge {
+                continue;
+            }
+            let Some(&next) = node_ids.get(target.as_str()) else {
+                continue;
+            };
+            if component_of[next] == component_id {
+                best = Some(best.map_or(next, |current| current.min(next)));
+            }
+        }
+        if let Some(target) = best {
+            return Some((source, target));
+        }
+    }
+    None
+}
+
+/// Shortest directed path from `from` to `to` within `from`'s component.
+fn shortest_path(
+    graph: &BTreeMap<String, Vec<(String, bool)>>,
+    nodes: &[&str],
+    node_ids: &BTreeMap<&str, usize>,
+    component_of: &[usize],
+    from: usize,
+    to: usize,
+) -> Vec<usize> {
+    let component_id = component_of[from];
+    let mut parent = BTreeMap::new();
+    let mut queue = VecDeque::from([from]);
+    parent.insert(from, from);
+    while let Some(current) = queue.pop_front() {
+        if current == to {
+            break;
+        }
+        let Some(outgoing) = graph.get(nodes[current]) else {
+            continue;
+        };
+        for (target, _) in outgoing {
+            let Some(&next) = node_ids.get(target.as_str()) else {
+                continue;
+            };
+            if component_of[next] != component_id || parent.contains_key(&next) {
+                continue;
+            }
+            parent.insert(next, current);
+            queue.push_back(next);
+        }
+    }
+    let mut path = vec![to];
+    let mut cursor = to;
+    while cursor != from {
+        let Some(&prev) = parent.get(&cursor) else {
+            break;
+        };
+        path.push(prev);
+        cursor = prev;
+    }
+    path.reverse();
+    path
 }
 
 /// Read and lint `vocabulary.toml`; an empty vocabulary when it is missing
@@ -1166,41 +1308,58 @@ fn read_vocabulary(tree: &Tree, report: &mut Report) -> Vocabulary {
 /// Read and lint `principles/`, when the canon has it.
 fn read_principles(tree: &Tree, report: &mut Report) -> Option<Principles> {
     let prefix = format!("{}/", principle::DIRECTORY);
-    let entries: Vec<&str> = tree
+    let entries: Vec<(&str, FileKind)> = tree
         .files
-        .keys()
-        .filter_map(|path| path.strip_prefix(&prefix))
+        .iter()
+        .filter_map(|(path, file)| path.strip_prefix(&prefix).map(|rel| (rel, file.kind)))
         .collect();
     if entries.is_empty() {
         return None;
     }
     let mut findings = report.findings(PRINCIPLES);
-    for entry in entries
-        .iter()
-        .filter(|entry| !principle::FILES.contains(*entry))
-    {
-        findings.error(
-            "layout_extra",
-            format!("{prefix}{entry}: principles/ holds principles.md, CHANGELOG.md and why.md"),
-        );
+    for &(entry, kind) in &entries {
+        if kind == FileKind::Other {
+            let path = format!("{prefix}{entry}");
+            if path == principle::FILE {
+                findings.error(
+                    "principles_invalid",
+                    format!("{path}: is not a regular file"),
+                );
+            } else {
+                findings.error("layout_extra", format!("{path} is not a regular file"));
+            }
+        } else if !principle::FILES.contains(&entry) {
+            findings.error(
+                "layout_extra",
+                format!(
+                    "{prefix}{entry}: principles/ holds principles.md, CHANGELOG.md and why.md"
+                ),
+            );
+        }
     }
-    let Some(text) = tree.text(principle::FILE) else {
+    let Some(file) = tree.files.get(principle::FILE) else {
         findings.error(
             "principles_invalid",
             format!("{}: is missing", principle::FILE),
         );
         return None;
     };
+    if file.kind == FileKind::Other {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&file.bytes);
     let (principles, problems) = principle::parse(&text);
     for problem in problems {
         findings.error("principles_invalid", problem);
     }
-    match tree.text(principle::CHANGELOG) {
+    match tree.files.get(principle::CHANGELOG) {
         None => findings.error(
             "layout_missing",
             format!("{} is missing", principle::CHANGELOG),
         ),
-        Some(changelog) => {
+        Some(file) if file.kind == FileKind::Other => {}
+        Some(file) => {
+            let changelog = String::from_utf8_lossy(&file.bytes);
             if let Some(version) = principles
                 .version
                 .filter(|version| !principle::changelog_has(*version, &changelog))

@@ -879,3 +879,85 @@ fn a_portable_rule_cannot_name_a_leading_dot_script() {
         );
     }
 }
+
+#[test]
+fn huge_and_backwards_rule_ranges_are_bounded_in_rule_numbers_and_lint() {
+    use canon_core::format::rule;
+
+    assert_eq!(rule::numbers("R1–R1000").len(), 1000);
+    assert!(rule::numbers("R1–R1001").is_empty());
+    assert!(rule::numbers("R1–R4294967295").is_empty());
+    assert!(rule::numbers("R1-R1000000000").is_empty());
+    assert!(rule::numbers("R5–R2").is_empty());
+    assert_eq!(rule::numbers("R1–R2, R3–R1000000000, R4"), vec![1, 2, 4]);
+
+    let (config, mut tree) = example();
+    edit(
+        &mut tree,
+        &format!("{STD01}/why.md"),
+        "- **R1.**",
+        "- **R1–R4294967295.**",
+    );
+    edit(
+        &mut tree,
+        &format!("{STD01}/checks.md"),
+        "| R1 |",
+        "| R1-R1000000000 |",
+    );
+    let codes = error_codes(&config, &tree);
+    assert!(
+        codes.contains(&"why_missing"),
+        "expected why_missing after ignoring oversized why.md range, got {codes:?}"
+    );
+    assert!(
+        codes.contains(&"check_missing"),
+        "expected check_missing after ignoring oversized checks.md range, got {codes:?}"
+    );
+}
+
+#[test]
+fn block_openers_after_a_blockquote_are_not_lazy_continuations() {
+    let (config, base) = example();
+    let cases = [
+        ("heading", "> Note\n## Next\nPlain line.\n"),
+        (
+            "fence",
+            "> Note\n```text\nline one\nline two\n```\nPlain line.\n",
+        ),
+        ("rule", "> Note\n---\nPlain line.\n"),
+        (
+            "comment",
+            "> Note\n<!-- line one\nline two\n-->\nPlain line.\n",
+        ),
+        ("table", "> Note\n| a | b |\n| c | d |\n"),
+        ("unordered_list", "> Note\n- first\n- second\n"),
+        ("ordered_list", "> Note\n1. first\n2. second\n"),
+    ];
+    for (name, snippet) in cases {
+        let mut tree = base.clone();
+        let path = format!("{STD01}/exemplars.md");
+        let mut text = tree.text(&path).unwrap();
+        text.push('\n');
+        text.push_str(snippet);
+        tree.files.get_mut(&path).unwrap().bytes = text.into_bytes();
+        let wrapped: Vec<_> = lint::canon(&config, &tree)
+            .problems
+            .into_iter()
+            .filter(|problem| problem.code == "line_wrapped")
+            .collect();
+        assert!(
+            wrapped.is_empty(),
+            "{name}: expected no line_wrapped after blockquote, got {wrapped:?}"
+        );
+    }
+
+    let mut lazy = base;
+    let path = format!("{STD01}/exemplars.md");
+    let mut text = lazy.text(&path).unwrap();
+    text.push_str("\n> Note\ncontinued prose line.\n");
+    lazy.files.get_mut(&path).unwrap().bytes = text.into_bytes();
+    assert!(
+        error_codes(&config, &lazy).contains(&"line_wrapped"),
+        "plain prose immediately after a blockquote must still be flagged as line_wrapped"
+    );
+}
