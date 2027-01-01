@@ -246,7 +246,7 @@ Every rule, live or retired, has an entry in both:
   number in it);
 - in `checks.md`, a table row whose first cell names it: `| R7 | … |`, ranges allowed.
 
-A range in either file counts only when it runs forwards and its inclusive span is at most 1,000 rules (`R1–R1000` names 1,000 rules): a backwards range or a larger representable span (`R1–R1001`) names no rule and is ignored, so lint reports `why_missing` or `check_missing` for a rule only an ignored range named, with no separate diagnostic for the range itself.
+A range in either file counts only when it runs forwards, its decimal endpoint is at most `u32::MAX`, and its inclusive span is at most 1,000 rules (`R1–R1000` names 1,000 rules): a backwards range, an endpoint above `u32::MAX` (`R1–R4294967296`), or a larger representable span (`R1–R1001`) names no rule, including the start, and is ignored. Lint reports `why_missing` or `check_missing` for a rule only an ignored range named, with no separate diagnostic for the range itself.
 
 The tool reads only which numbers these lines name. Everything else in both files is prose.
 

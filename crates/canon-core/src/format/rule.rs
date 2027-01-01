@@ -432,7 +432,8 @@ fn bold_lead(line: &str) -> Option<&str> {
 
 /// Every number a span such as `R3`, `R3–R5`, `R3 to R5` or `R1, R4` names.
 /// A range that runs backwards or names more than `cite::MAX_RANGE` rules,
-/// counted inclusively (`R1–R1000` names 1,000), is ignored.
+/// counted inclusively (`R1–R1000` names 1,000), or has an endpoint above
+/// `u32::MAX`, is ignored.
 #[must_use]
 pub fn numbers(span: &str) -> Vec<u32> {
     let mut found = Vec::new();
@@ -443,28 +444,45 @@ pub fn numbers(span: &str) -> Vec<u32> {
             continue;
         };
         rest = after;
-        if let Some((last, after_range)) = range_end(after) {
-            rest = after_range;
-            if let Some(width) = last.checked_sub(first)
-                && u64::from(width) < super::cite::MAX_RANGE
-            {
-                found.extend(first..=last);
+        match range_end(after) {
+            Some((Some(last), after_range)) => {
+                rest = after_range;
+                if let Some(width) = last.checked_sub(first)
+                    && u64::from(width) < super::cite::MAX_RANGE
+                {
+                    found.extend(first..=last);
+                }
             }
-        } else {
-            found.push(first);
+            Some((None, after_range)) => rest = after_range,
+            None => found.push(first),
         }
     }
     found
 }
 
 /// The end of a range after its first number: `–R5`, `-5`, `— R5`, ` to R5`.
-fn range_end(after: &str) -> Option<(u32, &str)> {
+/// A decimal endpoint that overflows `u32` is consumed and returned without
+/// a value, so its valid start cannot be mistaken for a single rule.
+fn range_end(after: &str) -> Option<(Option<u32>, &str)> {
     let trimmed = after.trim_start();
     let joined = ["–", "-", "—", "to"]
         .iter()
         .find_map(|separator| trimmed.strip_prefix(separator))?
         .trim_start();
-    leading_rule_number(joined.strip_prefix('R').unwrap_or(joined))
+    let endpoint = joined.strip_prefix('R').unwrap_or(joined);
+    let digit_end = endpoint
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(endpoint.len());
+    let digits = &endpoint[..digit_end];
+    if digits.is_empty() {
+        return None;
+    }
+    if let Some((last, after_range)) = leading_rule_number(endpoint) {
+        return Some((Some(last), after_range));
+    }
+    let significant_digits = digits.trim_start_matches('0');
+    (!significant_digits.is_empty() && significant_digits.parse::<u32>().is_err())
+        .then_some((None, &endpoint[digit_end..]))
 }
 
 /// The rule `text` names in full: `R` and a rule number, as `R12`.
