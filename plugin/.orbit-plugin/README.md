@@ -274,11 +274,15 @@ it imports or files anything.
 
 ## Limits
 
-- Intake files at most ten correction pairs per call. It looks up each pending item's exact
-  decision and amend tags across all task statuses, including terminal tasks. A truncated lookup
-  (`too_many_intake_tasks`) or multiple matches for either part (`ambiguous_intake_tasks`) stops
-  the call before it creates tasks; resolve the affected records before retrying. Unrelated task
-  history does not count toward that lookup limit.
+- Intake files at most ten correction pairs per call. It looks up the exact decision and amend
+  tags only for the pending items it can file (at most ten) across all task statuses, including
+  terminal tasks. Later pending items stay in `waiting`; their existing-task matches are checked
+  on a later call, so a lookup problem on one is reported then. Exactly two matching tasks for
+  either part report `ambiguous_intake_tasks`; three or more exceed the two-task lookup limit and
+  report `too_many_intake_tasks` because the listing is truncated. Other ambiguous matches also
+  report `ambiguous_intake_tasks`. A lookup error stops the call before it creates tasks; resolve
+  the affected records before retrying. Unrelated task history does not count toward that lookup
+  limit.
 - Whether the plugin's sandbox reaches a private canon's host depends on the host and its
   grants; the preflight reports what this adapter's path can read, not why the sandbox allows
   it. Orbit's own admission does not read the preflight: only `canon.drift`'s filing does, and an
