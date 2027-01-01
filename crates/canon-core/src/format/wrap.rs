@@ -203,15 +203,13 @@ fn opens_table(header: &str, next: Option<&str>) -> bool {
 /// The cell count of an unquoted pipe-led table row, or `None` if `line`
 /// does not start with at most three spaces and a `|`.
 fn table_row_cells(line: &str) -> Option<usize> {
-    let body = table_row_body(line)?;
-    Some(split_table_cells(body).len())
+    Some(table_row_cell_list(line)?.len())
 }
 
 /// The cell count of an unquoted pipe-led GFM delimiter row, or `None` if
 /// `line` is not one.
 fn delimiter_row_cells(line: &str) -> Option<usize> {
-    let body = table_row_body(line)?;
-    let cells = split_table_cells(body);
+    let cells = table_row_cell_list(line)?;
     cells
         .iter()
         .copied()
@@ -219,9 +217,27 @@ fn delimiter_row_cells(line: &str) -> Option<usize> {
         .then_some(cells.len())
 }
 
+/// The cells of an unquoted pipe-led table row, or `None` if `line` does
+/// not start with at most three spaces and a `|`. A bare `|` has no cells,
+/// while `||` has one empty cell; both leave an empty body once the
+/// optional trailing pipe is stripped, so the split alone cannot tell
+/// them apart.
+fn table_row_cell_list(line: &str) -> Option<Vec<&str>> {
+    let (body, stripped_trailing) = table_row_body(line)?;
+    if body.is_empty() {
+        return Some(if stripped_trailing {
+            vec![""]
+        } else {
+            Vec::new()
+        });
+    }
+    Some(split_table_cells(body))
+}
+
 /// The content of a pipe-led table row between its leading `|` and optional
-/// unescaped trailing `|`, when indented at most three spaces.
-fn table_row_body(line: &str) -> Option<&str> {
+/// unescaped trailing `|`, and whether such a trailing pipe was stripped,
+/// when indented at most three spaces.
+fn table_row_body(line: &str) -> Option<(&str, bool)> {
     let spaces = line.len() - line.trim_start_matches(' ').len();
     if spaces > 3 {
         return None;
@@ -229,11 +245,9 @@ fn table_row_body(line: &str) -> Option<&str> {
     let rest = line[spaces..]
         .strip_prefix('|')?
         .trim_end_matches([' ', '\t']);
-    let body = rest
-        .strip_suffix('|')
-        .filter(|before| !is_escaped(before))
-        .unwrap_or(rest);
-    Some(body)
+    let stripped = rest.strip_suffix('|').filter(|before| !is_escaped(before));
+    let body = stripped.unwrap_or(rest);
+    Some((body, stripped.is_some()))
 }
 
 /// Split a table row body on unescaped `|` characters.
