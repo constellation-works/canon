@@ -180,6 +180,10 @@ it is a `layout_extra` problem, and a link is never followed.
 Frontmatter is YAML between `---` lines at the top of the file. Only `STD-nn.md` carries
 frontmatter.
 
+For top-level fields, canon strips surrounding quotes without decoding escapes for compatibility.
+An explicit `!!str` tag on a double-quoted value decodes its escapes; `canon amend` uses this form
+when a quoted title or summary contains a literal backslash.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | yes | The directory name, `STD-nn-<slug>` |

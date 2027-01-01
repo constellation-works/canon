@@ -1313,14 +1313,44 @@ fn create_without_clusters_and_create_refusals() {
         canon.refused("invalid_input", with(field, value));
     }
     let quoted = canon.amend(json!({
-        "op": "create", "expect_version": 0, "slug": "quoted-lists", "title": "Quoted lists",
-        "summary": "Quotes flow delimiters safely.", "changelog": "initial publication, R1.",
+        "op": "create", "expect_version": 0, "slug": "quoted-lists",
+        "title": r"Copy C:\work [notes]",
+        "summary": r"Keep C:\work, including notes.", "changelog": "initial publication, R1.",
         "tags": ["a,b", "c[0]"], "related": ["STD-01{x}"],
         "rules": [{"text": "Keep it quoted MUST hold.", "why": "Valid YAML.",
         "check": "review-only", "kind": "review", "origin": "direction"}],
     }));
     let quoted_id = quoted["standard"].as_str().unwrap();
     let quoted_main = canon.read(quoted_id, "main");
+    let fields = canon_core::format::frontmatter::fields(&quoted_main);
+    assert_eq!(fields["title"], r"Copy C:\work [notes]");
+    assert_eq!(fields["summary"], r"Keep C:\work, including notes.");
+    let tagged = canon.amend(json!({
+        "op": "create", "expect_version": 0, "slug": "quoted-scalars",
+        "title": r#"[notes] C:\work "quoted""#,
+        "summary": r"Notes: C:\work, owner's copy.",
+        "changelog": "initial publication, R1.",
+        "rules": [{"text": "Keep it quoted MUST hold.", "why": "Valid YAML.",
+        "check": "review-only", "kind": "review", "origin": "direction"}],
+    }));
+    let tagged_main = canon.read(tagged["standard"].as_str().unwrap(), "main");
+    let tagged_fields = canon_core::format::frontmatter::fields(&tagged_main);
+    assert_eq!(tagged_fields["title"], r#"[notes] C:\work "quoted""#);
+    assert_eq!(tagged_fields["summary"], r"Notes: C:\work, owner's copy.");
+    assert_eq!(
+        canon_core::format::frontmatter::items(&quoted_main, "tags").unwrap(),
+        ["standard", "a,b", "c[0]"]
+    );
+    assert_eq!(
+        canon_core::format::frontmatter::items(&quoted_main, "related").unwrap(),
+        ["STD-01{x}"]
+    );
+    let legacy = canon_core::format::frontmatter::fields(
+        "---\nplain: C:\\work\nsingle: 'C:\\work'\ndouble: \"C:\\work\"\n---\n",
+    );
+    for key in ["plain", "single", "double"] {
+        assert_eq!(legacy[key], r"C:\work");
+    }
     assert!(
         quoted_main.contains("\ntags: [standard, \"a,b\", \"c[0]\"]\n"),
         "{quoted_main}"
