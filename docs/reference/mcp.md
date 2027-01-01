@@ -53,7 +53,7 @@ The tools, in the order `tools/list` returns them:
 
 ## Parameters and responses
 
-Each tool accepts its command's arguments as JSON fields and returns the same JSON object that `--json` prints. Repeatable CLI flags take JSON arrays under their plural field name (for example, `status` accepts `adopters` for `--adopter` and `closed_tasks` for `--closed-task`). For a call without arguments, leave `arguments` out or send `{}`: `null` is refused with the protocol error `-32602`, and no tool runs. Three tools differ from the CLI so a client cannot point the server at arbitrary local files or programs:
+Each tool accepts its command's arguments as JSON fields and returns the same JSON object that `--json` prints. Repeatable CLI flags take JSON arrays under their plural field name (for example, `status` accepts `adopters` for `--adopter` and `closed_tasks` for `--closed-task`), except `check`, which takes the singular `standard` (not `standards`) for its repeatable `--standard` flag. For a call without arguments, leave `arguments` out or send `{}`: `null` is refused with the protocol error `-32602`, and no tool runs. Three tools differ from the CLI so a client cannot point the server at arbitrary local files or programs:
 
 | Tool | Difference from CLI |
 |---|---|
