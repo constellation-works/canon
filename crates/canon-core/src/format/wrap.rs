@@ -104,11 +104,12 @@ pub fn wrapped(text: &str) -> Vec<(usize, Block)> {
             continue;
         }
         let (depth, inner) = unquote(line);
+        let next = lines.get(index).copied();
         if depth == 0
             && scan.quote_depth > 0
             && !inner.trim().is_empty()
             && matches!(scan.previous, Some(Block::Paragraph | Block::ListItem))
-            && !opens_block(inner, &scan)
+            && !opens_block(inner, next, &scan)
         {
             if !scan.hard_break {
                 scan.report();
@@ -174,14 +175,104 @@ pub fn wrapped(text: &str) -> Vec<(usize, Block)> {
 
 /// Whether a line opens a block that ends a preceding blockquote paragraph
 /// or list item instead of lazily continuing it.
-fn opens_block(inner: &str, scan: &Scan) -> bool {
+fn opens_block(inner: &str, next: Option<&str>, scan: &Scan) -> bool {
     let trimmed = inner.trim_start();
     opens_fence(inner).is_some()
         || trimmed.starts_with("<!--")
         || is_heading(inner)
         || is_rule(inner)
-        || trimmed.starts_with('|')
+        || opens_table(inner, next)
         || list_marker(inner, scan).is_some()
+}
+
+/// Whether `header` and `next` open an unquoted GFM pipe table: both lines
+/// start with at most three spaces and a `|`, `next` is a delimiter row, and
+/// both rows have the same positive number of cells.
+fn opens_table(header: &str, next: Option<&str>) -> bool {
+    let Some(next) = next else {
+        return false;
+    };
+    let (Some(header_cells), Some(delimiter_cells)) =
+        (table_row_cells(header), delimiter_row_cells(next))
+    else {
+        return false;
+    };
+    header_cells > 0 && header_cells == delimiter_cells
+}
+
+/// The cell count of an unquoted pipe-led table row, or `None` if `line`
+/// does not start with at most three spaces and a `|`.
+fn table_row_cells(line: &str) -> Option<usize> {
+    let body = table_row_body(line)?;
+    Some(split_table_cells(body).len())
+}
+
+/// The cell count of an unquoted pipe-led GFM delimiter row, or `None` if
+/// `line` is not one.
+fn delimiter_row_cells(line: &str) -> Option<usize> {
+    let body = table_row_body(line)?;
+    let cells = split_table_cells(body);
+    cells
+        .iter()
+        .copied()
+        .all(is_delimiter_cell)
+        .then_some(cells.len())
+}
+
+/// The content of a pipe-led table row between its leading `|` and optional
+/// unescaped trailing `|`, when indented at most three spaces.
+fn table_row_body(line: &str) -> Option<&str> {
+    let spaces = line.len() - line.trim_start_matches(' ').len();
+    if spaces > 3 {
+        return None;
+    }
+    let rest = line[spaces..]
+        .strip_prefix('|')?
+        .trim_end_matches([' ', '\t']);
+    let body = rest
+        .strip_suffix('|')
+        .filter(|before| !is_escaped(before))
+        .unwrap_or(rest);
+    Some(body)
+}
+
+/// Split a table row body on unescaped `|` characters.
+fn split_table_cells(body: &str) -> Vec<&str> {
+    if body.is_empty() {
+        return Vec::new();
+    }
+    let mut cells = Vec::new();
+    let mut start = 0;
+    let mut backslashes = 0;
+    for (index, byte) in body.bytes().enumerate() {
+        if byte == b'\\' {
+            backslashes += 1;
+            continue;
+        }
+        if byte == b'|' && backslashes % 2 == 0 {
+            cells.push(&body[start..index]);
+            start = index + 1;
+        }
+        backslashes = 0;
+    }
+    cells.push(&body[start..]);
+    cells
+}
+
+/// Whether a cell in a GFM table delimiter row holds only optional colons
+/// around one or more hyphens (and surrounding spaces or tabs).
+fn is_delimiter_cell(cell: &str) -> bool {
+    let trimmed = cell.trim_matches([' ', '\t']);
+    let inner = trimmed.strip_prefix(':').unwrap_or(trimmed);
+    let inner = inner.strip_suffix(':').unwrap_or(inner);
+    !inner.is_empty() && inner.bytes().all(|byte| byte == b'-')
+}
+
+/// Whether the character immediately after `prefix` is escaped by an odd
+/// run of trailing backslashes.
+fn is_escaped(prefix: &str) -> bool {
+    let backslashes = prefix.len() - prefix.trim_end_matches('\\').len();
+    backslashes % 2 == 1
 }
 
 /// The block-quote depth of a line and its text inside the quotes.
@@ -278,9 +369,5 @@ fn list_marker(line: &str, scan: &Scan) -> Option<usize> {
 /// Whether a line ends in a hard break: two spaces, or an odd run of
 /// backslashes.
 fn has_hard_break(line: &str) -> bool {
-    if line.ends_with("  ") {
-        return true;
-    }
-    let backslashes = line.len() - line.trim_end_matches('\\').len();
-    backslashes % 2 == 1
+    line.ends_with("  ") || is_escaped(line)
 }

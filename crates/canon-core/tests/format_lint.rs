@@ -918,7 +918,8 @@ fn huge_and_backwards_rule_ranges_are_bounded_in_rule_numbers_and_lint() {
 #[test]
 fn block_openers_after_a_blockquote_are_not_lazy_continuations() {
     let (config, base) = example();
-    let cases = [
+    let path = format!("{STD01}/exemplars.md");
+    let non_wrapping = [
         ("heading", "> Note\n## Next\nPlain line.\n"),
         (
             "fence",
@@ -929,13 +930,36 @@ fn block_openers_after_a_blockquote_are_not_lazy_continuations() {
             "comment",
             "> Note\n<!-- line one\nline two\n-->\nPlain line.\n",
         ),
-        ("table", "> Note\n| a | b |\n| c | d |\n"),
+        ("table", "> Note\n| a | b |\n| --- | --- |\n| c | d |\n"),
+        (
+            "table_alignment_and_no_trailing_pipe",
+            "> Note\n| a | b | c\n| :--- | :---: | ---:\n| 1 | 2 | 3\n",
+        ),
+        (
+            "table_escaped_pipe_matching_columns",
+            "> Note\n| a \\| b | c |\n| --- | --- |\n",
+        ),
+        (
+            "table_escaped_trailing_pipe",
+            "> Note\n| a | b \\|\n| --- | --- |\n",
+        ),
+        (
+            "table_escaped_backslash_before_pipe",
+            "> Note\n| a \\\\| b |\n| --- | --- |\n",
+        ),
+        (
+            "table_indented_three_spaces",
+            "> Note\n   | a | b |\n   | --- | --- |\n",
+        ),
+        (
+            "table_header_and_delimiter_only",
+            "> Note\n| a | b |\n| - | - |\n",
+        ),
         ("unordered_list", "> Note\n- first\n- second\n"),
         ("ordered_list", "> Note\n1. first\n2. second\n"),
     ];
-    for (name, snippet) in cases {
+    for (name, snippet) in non_wrapping {
         let mut tree = base.clone();
-        let path = format!("{STD01}/exemplars.md");
         let mut text = tree.text(&path).unwrap();
         text.push('\n');
         text.push_str(snippet);
@@ -951,13 +975,78 @@ fn block_openers_after_a_blockquote_are_not_lazy_continuations() {
         );
     }
 
-    let mut lazy = base;
-    let path = format!("{STD01}/exemplars.md");
-    let mut text = lazy.text(&path).unwrap();
-    text.push_str("\n> Note\ncontinued prose line.\n");
-    lazy.files.get_mut(&path).unwrap().bytes = text.into_bytes();
-    assert!(
-        error_codes(&config, &lazy).contains(&"line_wrapped"),
-        "plain prose immediately after a blockquote must still be flagged as line_wrapped"
-    );
+    let wrapping = [
+        (
+            "plain_prose",
+            "> Note\ncontinued prose line.\n",
+            "paragraph",
+        ),
+        ("pipe_led_prose", "> Note\n| literal pipe\n", "paragraph"),
+        (
+            "two_pipe_lines_without_delimiter",
+            "> Note\n| a | b |\n| c | d |\n",
+            "paragraph",
+        ),
+        (
+            "table_column_mismatch",
+            "> Note\n| a | b |\n| --- |\n",
+            "paragraph",
+        ),
+        (
+            "table_invalid_delimiter_colon_only",
+            "> Note\n| a | b |\n| : | --- |\n",
+            "paragraph",
+        ),
+        (
+            "table_invalid_delimiter_inner_space",
+            "> Note\n| a | b |\n| - - | --- |\n",
+            "paragraph",
+        ),
+        (
+            "table_escaped_pipe_column_mismatch",
+            "> Note\n| a \\| b | c |\n| --- | --- | --- |\n",
+            "paragraph",
+        ),
+        (
+            "table_indented_four_spaces",
+            "> Note\n    | a | b |\n    | --- | --- |\n",
+            "paragraph",
+        ),
+        (
+            "table_quoted_delimiter",
+            "> Note\n| a | b |\n> | --- | --- |\n",
+            "paragraph",
+        ),
+        (
+            "bare_pipe_with_delimiter",
+            "> Note\n|\n| --- |\n",
+            "paragraph",
+        ),
+        (
+            "list_item_pipe_led_prose",
+            "> - item\n| literal pipe\n",
+            "list item",
+        ),
+    ];
+    for (name, snippet, block_label) in wrapping {
+        let mut tree = base.clone();
+        let mut text = tree.text(&path).unwrap();
+        text.push('\n');
+        let first_line = text.split('\n').count();
+        text.push_str(snippet);
+        tree.files.get_mut(&path).unwrap().bytes = text.into_bytes();
+        let wrapped: Vec<_> = lint::canon(&config, &tree)
+            .problems
+            .into_iter()
+            .filter(|problem| problem.code == "line_wrapped")
+            .map(|problem| problem.message)
+            .collect();
+        let expected =
+            format!("{path}:{first_line}: {block_label} spans more than one source line");
+        assert_eq!(
+            wrapped,
+            vec![expected],
+            "{name}: expected line_wrapped at blockquote start"
+        );
+    }
 }
