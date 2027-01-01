@@ -1052,3 +1052,35 @@ fn block_openers_after_a_blockquote_are_not_lazy_continuations() {
         );
     }
 }
+
+#[test]
+fn a_str_tag_separated_by_spaces_or_a_tab_decodes_through_lint() {
+    let rules01 = format!("{STD01}/STD-01.md");
+    for separator in [" ", "  ", "\t", " \t"] {
+        let (config, mut tree) = example();
+        edit(
+            &mut tree,
+            &rules01,
+            "title: Commit messages — the subject line and the body of a commit",
+            &format!(r#"title: !!str{separator}"C:\\work""#),
+        );
+        let report = lint::canon(&config, &tree);
+        assert_eq!(report.problems, Vec::new(), "separator {separator:?}");
+        let standard = report
+            .standards
+            .iter()
+            .find(|standard| standard.id == "STD-01")
+            .unwrap();
+        assert_eq!(
+            standard.title.as_deref(),
+            Some(r"C:\work"),
+            "separator {separator:?}"
+        );
+    }
+    let legacy = canon_core::format::frontmatter::fields(
+        "---\nplain: C:\\work\nuntagged: \"C:\\\\work\"\nmalformed: !!str\"C:\\\\work\"\n---\n",
+    );
+    assert_eq!(legacy["plain"], r"C:\work");
+    assert_eq!(legacy["untagged"], r"C:\\work");
+    assert_eq!(legacy["malformed"], r#"!!str"C:\\work""#);
+}
