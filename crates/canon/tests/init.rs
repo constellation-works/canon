@@ -25,7 +25,7 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::Output;
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use support::CommandDeadline as _;
 use support::Fixture;
 
@@ -168,6 +168,53 @@ fn init_writes_nothing_over_a_declaration_or_a_template_already_there() {
         let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], "canon_exists", "{existing}");
         assert_eq!(files(&dir), before, "{existing}");
+    }
+}
+
+/// A staging directory left by another run was once reused: its files were
+/// replaced, and it was published or removed whole. The shell takes the name
+/// its own process will stage under, then becomes `canon`.
+#[test]
+#[cfg(unix)]
+fn init_refuses_a_staging_directory_already_there() {
+    use std::os::unix::fs::PermissionsExt as _;
+    const LEAVE: &str = r#"
+staging="docs/standards/.canon-init-$$.tmp"
+mkdir -p "$staging"
+echo mine > "$staging/STD-nn.md"
+echo keep > "$staging/notes"
+chmod "$MODE" .
+exec "$0" init my-rules --json
+"#;
+    let fx = Fixture::new();
+    // With mode 555 the declaration could not be published, so a run that got
+    // past staging would roll back.
+    for mode in ["755", "555"] {
+        let dir = work(&fx).join(mode);
+        std::fs::create_dir(&dir).unwrap();
+        let out = fx
+            .command("sh")
+            .args(["-c", LEAVE, env!("CARGO_BIN_EXE_canon")])
+            .env("MODE", mode)
+            .current_dir(&dir)
+            .output_with_deadline()
+            .unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{mode}: {}", text(&out.stderr));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "canon_exists", "{mode}: {error}");
+        // The directory itself is refused, not only the file init would replace.
+        let message = error["error"].as_str().unwrap();
+        assert!(message.contains(".tmp already exists"), "{mode}: {message}");
+        let left = files(&dir);
+        let held: Vec<_> = left.values().map(Vec::as_slice).collect();
+        assert_eq!(held, [b"mine\n", b"keep\n"], "{mode}: {:?}", left.keys());
+        assert!(
+            left.keys()
+                .all(|path| path.starts_with("docs/standards/.canon-init-")),
+            "{mode}: {:?}",
+            left.keys()
+        );
     }
 }
 
