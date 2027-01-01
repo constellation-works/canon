@@ -60,10 +60,13 @@ written.
 
 `init` checks the name, the path and every target before it writes any file. It stages the
 template in a new temporary directory beneath the standards directory and renames it into
-place. If that directory's name, `.canon-init-<process id>.tmp`, is already taken, `init`
-reports `canon_exists` and keeps what is there. Then it publishes `canon.toml`,
-last, without replacing anything that is there: a declaration another writer placed after
-the check is kept byte-for-byte and `init` reports `canon_exists`.
+place. Staging creates `.canon-init-<process id>.tmp` exclusively, before any template file is
+written into it. A file or directory that is not a link already at that name makes `init`
+report `canon_exists` and keeps what is there. A symbolic link at that name, dangling or not,
+makes `init` report `path_link`: `init` does not follow it, and the link and what it points at
+are left as they were. Then it publishes `canon.toml`, last, without replacing anything that is
+there: a declaration another writer placed after the check is kept byte-for-byte and `init`
+reports `canon_exists`.
 
 If a write fails, `init` undoes what it created, after either rename as well as before.
 It removes only unchanged files it created. It prunes the staging or template directory, the
@@ -89,10 +92,10 @@ also keeps the existing entry and triggers the undo described above.
 
 | Code | Cause |
 |---|---|
-| `canon_exists` | A target such as `canon.toml` or `_template/` already exists when `init` checks or publishes it, or the staging directory's name is taken |
+| `canon_exists` | A target such as `canon.toml` or `_template/` already exists when `init` checks or publishes it, or the staging directory's name holds a file or directory that is not a link |
 | `config_invalid` | The name or the path is not one the format accepts ([above](#names-and-paths-init-accepts)) |
 | `path_not_directory` | DIR is a file |
-| `path_link` | DIR, the template directory or a directory on the way to a target is a link, a dangling link included |
+| `path_link` | DIR, the template directory or a directory on the way to a target is a link, a dangling link included, or the staging directory's name is a link, a dangling link included |
 | `rollback_failed` | A write failed, and `init` could not check, remove or sync everything it had created ([above](#how-init-writes)) |
 | `audit_start_failed` | The `started` audit line could not be written ([below](#the-audit-log)) |
 
