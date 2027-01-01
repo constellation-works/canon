@@ -240,7 +240,7 @@ fn render_scalar(value: &str, in_flow: bool) -> String {
         && !value.ends_with(':');
     if plain {
         value.to_owned()
-    } else if !in_flow && value.contains('\\') {
+    } else if !in_flow && value.contains(['\\', '"', '\t', '\r', '\n']) {
         format!("!!str {}", quoted(value))
     } else {
         quoted(value)

@@ -182,7 +182,8 @@ frontmatter.
 
 For top-level fields, canon strips surrounding quotes without decoding escapes for compatibility.
 An explicit `!!str` tag on a double-quoted value decodes its escapes; `canon amend` uses this form
-when a quoted title or summary contains a literal backslash.
+whenever a quoted title or summary contains a character its quoting escapes: a backslash, a double
+quote, a tab, a carriage return or a line break.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
