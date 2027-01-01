@@ -1124,6 +1124,9 @@ class MissRegression(unittest.TestCase):
                 active.pop()
         def inside(*args, **kwargs):
             self.assertTrue(active)
+        def remove(*args, **kwargs):
+            inside()
+            raise FileNotFoundError
         ctx = mock.Mock(workspace_root="/repo", state="/state")
         ctx.lock = lock
         ctx.orbit.call.side_effect = lambda *a, **kw: (inside(), {"status": "review"})[1]
@@ -1133,7 +1136,7 @@ class MissRegression(unittest.TestCase):
              mock.patch.object(gap.notes, "bind_one", side_effect=lambda *a: inside()), \
              mock.patch.object(gap, "_recorded", side_effect=lambda *a: inside()), \
              mock.patch.object(gap, "_record", side_effect=lambda *a: inside()), \
-             mock.patch.object(gap.os, "remove", side_effect=FileNotFoundError):
+             mock.patch.object(gap.os, "remove", side_effect=remove):
             result = gap.file_miss(ctx, {"rule": "STD-01@1 §R1", "text": "x"}, "T-1", object())
         self.assertEqual(result["item"]["id"], "FR-1")
 
