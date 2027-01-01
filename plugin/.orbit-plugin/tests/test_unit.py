@@ -22,7 +22,7 @@ import support
 from canon_orbit import (canon_cli, cli, context, durable, inbox_backend, orbit_cli, process,
                          schema)
 from canon_orbit.errors import ToolError
-from canon_orbit.tools import drift, intake, misses, notes, resolve, sync
+from canon_orbit.tools import drift, gap, intake, misses, notes, resolve, sync
 
 
 def load_script(name):
@@ -374,6 +374,21 @@ class DriftPreflight(unittest.TestCase):
         self.assertNotIn("description", update)
         self.assertEqual(update["hold"], {})
         self.assertEqual(update["tags"], [drift.TAG_SYNC, *self.record(target=3)])
+
+    def test_removed_targets_refresh_unless_the_canon_version_is_older(self):
+        record = drift.record_tags(self.OLDER, [
+            {"id": "STD-01", "canon": 2}, {"id": "STD-02", "canon": 2}])
+        for current, expected in (({"STD-01": 2, "STD-02": 2}, "refreshed"),
+                                  ({"STD-01": 2}, "refreshed"),
+                                  ({"STD-01": 2, "STD-02": 1}, "none")):
+            with self.subTest(current=current):
+                ctx = self.ctx([self.task(record=record)])
+                action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND,
+                                                lambda: self.READY, current)
+                self.assertEqual(action, expected)
+                if expected == "refreshed":
+                    self.assertIn("Target: STD-01@2", ctx.orbit.updates()[0]["description"])
+                    self.assertNotIn("canon-target:std-02@2", ctx.orbit.updates()[0]["tags"])
 
     def test_a_quoted_copy_of_a_marker_does_not_count(self):
         """STD-02 §R10: a description may quote another task's lines, or even its tags."""
@@ -1072,12 +1087,55 @@ class CallbackRefusal(unittest.TestCase):
                          "orbit.friction failed: capability denied: friction write (denied)")
         self.assertIn("WARN", error.detail["stderr"])
 
+    def test_broker_message_envelope_is_formatted(self):
+        error = self.call('{"code":"plugin_broker_call_failed","message":"unavailable",'
+                          '"retryable":false}\n')
+        self.assertEqual(error.message,
+                         "orbit.friction failed: unavailable (plugin_broker_call_failed)")
+
     def test_a_plain_error_line_after_a_warning_is_the_message(self):
         error = self.call(self.WARN + "\nerror: the store is locked\n")
         self.assertEqual(error.message, "orbit.friction failed: error: the store is locked")
 
     def test_only_log_lines_name_the_exit_status(self):
         self.assertEqual(self.call(self.WARN + "\n").message, "orbit.friction failed: exit 1")
+
+
+class MissRegression(unittest.TestCase):
+    def test_unrelated_artifact_error_is_not_ignored(self):
+        ctx = mock.Mock()
+        for stderr in ("permission not found", "not_found: workspace"):
+            ctx.orbit.call.side_effect = ToolError("orbit_callback_failed", "denied",
+                                                   detail={"stderr": stderr})
+            with self.assertRaises(ToolError):
+                misses._report(ctx, "T-1")
+
+    def test_miss_check_filing_binding_and_cleanup_share_the_lock(self):
+        # The seam proves ordering and the vanished-record interleaving deterministically.
+        from contextlib import contextmanager
+        active = []
+        @contextmanager
+        def lock(name):
+            self.assertEqual(name, "bind")
+            active.append(True)
+            try:
+                yield
+            finally:
+                active.pop()
+        def inside(*args, **kwargs):
+            self.assertTrue(active)
+        ctx = mock.Mock(workspace_root="/repo", state="/state")
+        ctx.lock = lock
+        ctx.orbit.call.side_effect = lambda *a, **kw: (inside(), {"status": "review"})[1]
+        ctx.canon.call.side_effect = lambda *a, **kw: (inside(), ({"id": "FR-1"}, None))[1]
+        with mock.patch.object(gap.notes, "require_rule"), \
+             mock.patch.object(gap.notes, "latest_note", return_value=None), \
+             mock.patch.object(gap.notes, "bind_one", side_effect=lambda *a: inside()), \
+             mock.patch.object(gap, "_recorded", side_effect=lambda *a: inside()), \
+             mock.patch.object(gap, "_record", side_effect=lambda *a: inside()), \
+             mock.patch.object(gap.os, "remove", side_effect=FileNotFoundError):
+            result = gap.file_miss(ctx, {"rule": "STD-01@1 §R1", "text": "x"}, "T-1", object())
+        self.assertEqual(result["item"]["id"], "FR-1")
 
 
 class Process(unittest.TestCase):

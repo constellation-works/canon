@@ -99,9 +99,11 @@ def run(request, ctx):
               for pin in adopter.get("pins") or ()
               if pin.get("distance") in BEHIND and isinstance(pin.get("current"), int)]
     commit = payload.get("commit")
+    current = {item["id"]: item["version"] for item in payload.get("standards") or ()
+               if isinstance(item.get("version"), int)}
     with ctx.lock("drift"):
         action, task, check = reconcile(
-            ctx, commit, behind, lambda: sync.preflight(ctx, canon_root, commit))
+            ctx, commit, behind, lambda: sync.preflight(ctx, canon_root, commit), current)
     return {
         "canon_commit": commit,
         "adopter": adopter.get("name"),
@@ -169,7 +171,7 @@ def _started(tasks):
     return [task for task in tasks if task["status"] not in REFRESHABLE]
 
 
-def reconcile(ctx, commit, behind, preflight):
+def reconcile(ctx, commit, behind, preflight, current=None):
     """The decision table. Returns `(action, task or None, preflight record or None)`.
 
     `preflight` runs only when work is behind and no task has started. A hold answers `held`:
@@ -204,7 +206,9 @@ def reconcile(ctx, commit, behind, preflight):
         return "held", _hold(ctx, task, check), check
     target = {item["id"]: item["canon"] for item in behind}
     held = target_of(task)
-    superseded = any(version > target.get(std_id, 0) for std_id, version in held.items())
+    current = current if current is not None else target
+    superseded = any(std_id in current and version > current[std_id]
+                     for std_id, version in held.items())
     moved = held != target and not superseded
     tags = list(task.get("tags") or ())
     wanted = tags
