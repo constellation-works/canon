@@ -27,7 +27,14 @@ canon init my-rules our-canon
 canon lint our-canon
 ```
 
-Expect a clean report for **zero standards**. The name is `my-rules` and the directory is `our-canon`. Open `our-canon/canon.toml` and `our-canon/docs/standards/_template/` to see what was created. The template is a starting point. Follow [writing a standard](https://github.com/constellation-works/canon/blob/v0.2.0/docs/reference/amend.md) to add a rule, then commit and publish the canon in Git before asking a project to adopt it.
+Expect a clean report for **zero standards**. The name is `my-rules` and the directory is `our-canon`. Open `our-canon/canon.toml` and `our-canon/docs/standards/_template/` to see what was created. The template is a starting point. Before adding your first rule with `canon amend`, initialize Git and make an initial commit in `our-canon`, because `canon amend` compares against `HEAD`:
+
+```sh
+cd our-canon
+git init && git add . && git commit -m "chore: init canon"
+```
+
+Then follow [writing a standard](https://github.com/constellation-works/canon/blob/v0.2.0/docs/reference/amend.md) to add a rule with `canon amend`, commit the change, and publish the canon in Git before asking a project to adopt it.
 
 ## Adopt a standard
 
