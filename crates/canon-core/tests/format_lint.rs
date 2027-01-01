@@ -891,6 +891,21 @@ fn huge_and_backwards_rule_ranges_are_bounded_in_rule_numbers_and_lint() {
     assert_eq!(rule::numbers("R1–R04294967296, R4"), vec![4]);
     assert!(rule::numbers("R1-R1000000000").is_empty());
     assert!(rule::numbers("R5–R2").is_empty());
+    assert_eq!(rule::numbers("R1–R0, R4"), vec![4]);
+    assert_eq!(rule::numbers("R1-R0, R4"), vec![4]);
+    assert_eq!(rule::numbers("R1—R0, R4"), vec![4]);
+    assert_eq!(rule::numbers("R1 to R0, R4"), vec![4]);
+    assert!(rule::numbers("R1–R0").is_empty());
+    assert_eq!(rule::numbers("R1–R02, R4"), vec![4]);
+    assert_eq!(rule::numbers("R1-R02, R4"), vec![4]);
+    assert!(rule::numbers("R1–R02").is_empty());
+    assert!(rule::numbers("R1–R01").is_empty());
+    assert!(rule::numbers("R2–R02").is_empty());
+    assert_eq!(rule::numbers("R1–R00, R4"), vec![4]);
+    assert!(rule::why_entries("- **R1–R0.** example").is_empty());
+    assert!(rule::in_checks("| R1–R0 | example |").is_empty());
+    assert!(rule::why_entries("- **R1–R02.** example").is_empty());
+    assert!(rule::in_checks("| R1–R02 | example |").is_empty());
     assert_eq!(rule::numbers("R1–R2, R3–R1000000000, R4"), vec![1, 2, 4]);
     assert!(rule::numbers("R4294967296–R1").is_empty());
     assert_eq!(rule::numbers("R4294967296–R1, R4"), vec![4]);
@@ -948,6 +963,52 @@ fn huge_and_backwards_rule_ranges_are_bounded_in_rule_numbers_and_lint() {
         codes.contains(&"check_missing"),
         "expected check_missing after ignoring range with oversized first endpoint, got {codes:?}"
     );
+
+    for end in ["R0", "R02"] {
+        let (config, mut tree) = example();
+        edit(
+            &mut tree,
+            &format!("{STD01}/why.md"),
+            "- **R1.**",
+            &format!("- **R1–{end}.**"),
+        );
+        edit(
+            &mut tree,
+            &format!("{STD01}/checks.md"),
+            "| R1 |",
+            &format!("| R1–{end} |"),
+        );
+        let report = lint::canon(&config, &tree);
+        let why_missing = report.problems.iter().any(|problem| {
+            problem.code == "why_missing" && problem.message.contains("STD-01: R1 has no entry")
+        });
+        let check_missing = report.problems.iter().any(|problem| {
+            problem.code == "check_missing" && problem.message.contains("STD-01: R1 has no row")
+        });
+        assert!(
+            why_missing,
+            "{end}: expected why_missing for R1, got {:?}",
+            report.problems
+        );
+        assert!(
+            check_missing,
+            "{end}: expected check_missing for R1, got {:?}",
+            report.problems
+        );
+        let other_missing: Vec<_> = report
+            .problems
+            .iter()
+            .filter(|problem| {
+                (problem.code == "why_missing" || problem.code == "check_missing")
+                    && !problem.message.contains("STD-01: R1 ")
+            })
+            .map(|problem| problem.code)
+            .collect();
+        assert!(
+            other_missing.is_empty(),
+            "{end}: a later rule was dropped, got {other_missing:?}"
+        );
+    }
 }
 
 #[test]

@@ -431,9 +431,10 @@ fn bold_lead(line: &str) -> Option<&str> {
 }
 
 /// Every number a span such as `R3`, `R3–R5`, `R3 to R5` or `R1, R4` names.
-/// A range that runs backwards or names more than `cite::MAX_RANGE` rules,
-/// counted inclusively (`R1–R1000` names 1,000), or has an endpoint above
-/// `u32::MAX`, is ignored.
+/// A range is ignored when it runs backwards, names more than
+/// `cite::MAX_RANGE` rules (counted inclusively; `R1–R1000` names 1,000),
+/// or has an endpoint that is above `u32::MAX`, zero, or written with a
+/// leading zero (`R1–R0`, `R1–R02`).
 #[must_use]
 pub fn numbers(span: &str) -> Vec<u32> {
     let mut found = Vec::new();
@@ -475,8 +476,9 @@ pub fn numbers(span: &str) -> Vec<u32> {
 }
 
 /// The end of a range after its first number: `–R5`, `-5`, `— R5`, ` to R5`.
-/// A decimal endpoint that overflows `u32` is consumed and returned without
-/// a value, so its valid start cannot be mistaken for a single rule.
+/// A decimal endpoint that is zero, has a leading zero, or overflows `u32`
+/// is consumed and returned without a value, so its valid start cannot be
+/// mistaken for a single rule.
 fn range_end(after: &str) -> Option<(Option<u32>, &str)> {
     let trimmed = after.trim_start();
     let joined = ["–", "-", "—", "to"]
@@ -494,9 +496,7 @@ fn range_end(after: &str) -> Option<(Option<u32>, &str)> {
     if let Some((last, after_range)) = leading_rule_number(endpoint) {
         return Some((Some(last), after_range));
     }
-    let significant_digits = digits.trim_start_matches('0');
-    (!significant_digits.is_empty() && significant_digits.parse::<u32>().is_err())
-        .then_some((None, &endpoint[digit_end..]))
+    Some((None, &endpoint[digit_end..]))
 }
 
 /// The rule `text` names in full: `R` and a rule number, as `R12`.
