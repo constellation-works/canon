@@ -414,14 +414,20 @@ fn renumber(clones: Option<&Path>) -> Value {
 
 #[test]
 fn renumber_checks_version_limits_for_moving_and_retired_standards() {
-    for (source, version, pending, supplied_floor, succeeds) in [
-        ("moving", u32::MAX, false, false, false),
-        ("moving", u32::MAX, true, false, false),
-        ("retired", u32::MAX, false, false, false),
-        ("retired", u32::MAX, false, true, false),
-        ("moving", u32::MAX - 1, false, false, true),
-        ("retired", u32::MAX - 1, false, false, true),
-        ("retired", u32::MAX - 1, false, true, true),
+    for (source, version, pending, supplied_floor, expected) in [
+        ("moving", u32::MAX, false, false, Some("version_exhausted")),
+        (
+            "moving",
+            u32::MAX,
+            true,
+            false,
+            Some("pending_version_invalid"),
+        ),
+        ("retired", u32::MAX, false, false, Some("version_exhausted")),
+        ("retired", u32::MAX, false, true, Some("version_exhausted")),
+        ("moving", u32::MAX - 1, false, false, None),
+        ("retired", u32::MAX - 1, false, false, None),
+        ("retired", u32::MAX - 1, false, true, None),
     ] {
         let canon = Canon::new(|dir| {
             before_the_renumbering(dir);
@@ -454,7 +460,9 @@ fn renumber_checks_version_limits_for_moving_and_retired_standards() {
         if supplied_floor {
             change["until"] = json!({"STD-08": version});
         }
-        if succeeds {
+        if let Some(code) = expected {
+            canon.refused(code, &change);
+        } else {
             let out = canon.amend(&change);
             assert_eq!(out["others"][0]["to_version"], u32::MAX);
             assert!(
@@ -462,8 +470,6 @@ fn renumber_checks_version_limits_for_moving_and_retired_standards() {
                     .read("STD-08-todo-comments/STD-08.md")
                     .contains(&format!("version: {}\n", u32::MAX))
             );
-        } else {
-            canon.refused("version_exhausted", &change);
         }
     }
 }
@@ -2452,4 +2458,233 @@ fn an_existing_rule_gap_refuses_a_principle_change_at_the_number_limit() {
             .contains("History is read often."),
         "a refused change wrote"
     );
+}
+
+#[test]
+fn principle_initial_v1_joins_pending_and_refuses_missing_or_invalid_version() {
+    let canon = Canon::new(|dir| {
+        std::fs::remove_dir_all(dir.join("standards/principles")).unwrap();
+    });
+    let first = canon.amend(&json!({
+        "op": "principle", "action": "add", "expect_version": 0,
+        "title": "State intent", "text": "Each rule states its intent.",
+        "changelog": "adds CP-1."
+    }));
+    assert_eq!(first["from_version"], 0);
+    assert_eq!(first["to_version"], 1);
+    assert_eq!(first["pending"], false);
+    assert_eq!(first["rules"], json!(["CP-1"]));
+
+    let second = canon.amend(&json!({
+        "op": "principle", "action": "add", "expect_version": 0,
+        "title": "Stay small", "text": "Each rule stays focused.",
+        "changelog": "adds CP-2."
+    }));
+    assert_eq!(second["from_version"], 0);
+    assert_eq!(second["to_version"], 1);
+    assert_eq!(second["pending"], true);
+    assert_eq!(second["rules"], json!(["CP-2"]));
+
+    let reword = canon.amend(&json!({
+        "op": "principle", "action": "reword", "expect_version": 0,
+        "principle": "CP-1", "text": "Each rule states its intent clearly.",
+        "changelog": "rewords CP-1."
+    }));
+    assert_eq!(reword["from_version"], 0);
+    assert_eq!(reword["to_version"], 1);
+    assert_eq!(reword["pending"], true);
+    let log = canon.read("principles/CHANGELOG.md");
+    assert_eq!(log.matches("- **v1 (").count(), 1, "{log}");
+    assert!(log.contains("  - adds CP-2."), "{log}");
+    assert!(log.contains("  - rewords CP-1."), "{log}");
+
+    for bad_version in ["", "version: 0\n", "version: abc\n"] {
+        let broken = Canon::new(|dir| {
+            std::fs::remove_dir_all(dir.join("standards/principles")).unwrap();
+        });
+        let dir = broken.dir.join("standards/principles");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("principles.md"),
+            format!(
+                "---\ntitle: Canon principles\n{bad_version}status: active\n---\n\n\
+                 # Canon principles\n\n## Principles\n"
+            ),
+        )
+        .unwrap();
+        broken.refused(
+            "pending_version_invalid",
+            &json!({
+                "op": "principle", "action": "add", "expect_version": 0,
+                "title": "State intent", "text": "Each rule states its intent.",
+                "changelog": "adds CP-1."
+            }),
+        );
+    }
+}
+
+#[test]
+fn renumber_refuses_pending_and_zero_until_and_rewrites_quoted_crlf_successor() {
+    let pending = Canon::new(before_the_renumbering);
+    pending.amend(&json!({
+        "op": "change", "standard": "STD-11", "expect_version": 2, "rule": "R1",
+        "text": "A TODO MUST name its owner.", "changelog": "pending edit."
+    }));
+    pending.refused("pending_version_invalid", &renumber(None));
+
+    let zero_until = Canon::new(before_the_renumbering);
+    let mut bad = renumber(None);
+    bad["until"] = json!({"STD-08": 0});
+    zero_until.refused("invalid_input", &bad);
+
+    for quote in ['"', '\''] {
+        let canon = Canon::new(|dir| {
+            before_the_renumbering(dir);
+            let main = dir.join("standards/STD-01-commit-messages/STD-01.md");
+            let text = std::fs::read_to_string(&main)
+                .unwrap()
+                .replace(
+                    "status: active\n",
+                    &format!("status: deprecated\nsuccessor: {quote}STD-11{quote}\n"),
+                )
+                .replace('\n', "\r\n");
+            std::fs::write(&main, text).unwrap();
+        });
+        let out = canon.amend(&renumber(None));
+        assert_eq!(out["others"][0]["from_version"], 2);
+        assert_eq!(out["others"][0]["to_version"], 5);
+        let main = canon.read("STD-01-commit-messages/STD-01.md");
+        assert!(
+            main.contains(&format!("successor: {quote}STD-08{quote}\r\n")),
+            "{main:?}"
+        );
+    }
+}
+
+#[test]
+fn subgroup_create_refuses_multiline_and_padded_tags() {
+    let canon = Canon::new(|_| {});
+    for tags in [json!(["rust\nfoo:bar"]), json!([" rust "])] {
+        canon.refused(
+            "invalid_input",
+            &json!({
+                "op": "subgroup", "standard": "STD-01", "expect_version": 3,
+                "subgroup": "rust", "action": "create", "tags": tags,
+                "changelog": "creates rust subgroup."
+            }),
+        );
+    }
+}
+
+#[test]
+fn transfer_portable_rule_refuses_non_utf8_and_non_regular_destination_script() {
+    let transfer = json!({
+        "op": "transfer", "standard": "STD-02", "expect_version": 2, "rule": "R1",
+        "to": "STD-01", "cluster": "Body", "changelog": "R1 moved to commit messages."
+    });
+
+    let non_utf8 = Canon::new(|dir| prepare_portable_transfer(dir, Some(b"\xff\xfe\x00")));
+    non_utf8.refused("script_conflict", &transfer);
+    assert_eq!(
+        std::fs::read(
+            non_utf8
+                .dir
+                .join("standards/STD-01-commit-messages/checks/todo-item.sh")
+        )
+        .unwrap(),
+        b"\xff\xfe\x00"
+    );
+
+    let symlinked = Canon::new(|dir| {
+        prepare_portable_transfer(dir, None);
+        let checks = dir.join("standards/STD-01-commit-messages/checks");
+        std::fs::create_dir_all(&checks).unwrap();
+        let target = dir.join("other.sh");
+        std::fs::write(&target, b"#!/bin/sh\nexit 0\n").unwrap();
+        std::os::unix::fs::symlink(&target, checks.join("todo-item.sh")).unwrap();
+    });
+    symlinked.refused("script_conflict", &transfer);
+    assert!(
+        std::fs::symlink_metadata(
+            symlinked
+                .dir
+                .join("standards/STD-01-commit-messages/checks/todo-item.sh")
+        )
+        .unwrap()
+        .file_type()
+        .is_symlink()
+    );
+}
+
+#[test]
+fn inbox_draft_enforces_amend_shape_checks() {
+    let canon = Canon::new(|_| {});
+    let gap = canon.run(&[
+        "gap",
+        "--miss",
+        "--rule",
+        "STD-01@1 R1",
+        "--text",
+        "shape check",
+        "--json",
+    ]);
+    assert_eq!(gap.status.code(), Some(0), "{}", text(&gap.stderr));
+
+    for change in [
+        json!({
+            "op": "create", "slug": "bad-tags", "title": "Bad tags",
+            "summary": "Bad tags.", "changelog": "c.", "tags": ["rust\nfoo:bar"],
+            "rules": [{"text": "A.", "why": "W.", "check": "review-only",
+                "kind": "review", "origin": "direction"}]
+        }),
+        json!({
+            "op": "create", "slug": "bad-field", "title": "Bad field",
+            "summary": "Bad field.", "changelog": "c.", "subgroup": "rust",
+            "rules": [{"text": "A.", "why": "W.", "check": "review-only",
+                "kind": "review", "origin": "direction"}]
+        }),
+        json!({
+            "op": "subgroup", "standard": "STD-01", "expect_version": 3,
+            "subgroup": "rust", "action": "create", "tags": [" rust "],
+            "changelog": "c."
+        }),
+        json!({
+            "op": "split", "standard": "STD-01", "expect_version": 3,
+            "rule": "R1", "text": "Original.", "changelog": "c.",
+            "rules": [{"text": "Split.", "why": "W.", "check": "review-only",
+                "kind": "review", "origin": "direction", "script": "checks/a.sh\nbad"}]
+        }),
+        json!({
+            "op": "split", "standard": "STD-01", "expect_version": 3,
+            "rule": "R1", "text": "Original.", "changelog": "c.",
+            "rules": [{"text": "Split.", "why": "W.", "check": "review-only",
+                "kind": "review", "origin": "direction", "refs": [" ref "]}]
+        }),
+        json!({
+            "op": "add", "standard": "bad-id", "expect_version": 3,
+            "principle": "next", "text": "Principle.", "changelog": "c."
+        }),
+        json!({
+            "op": "add", "standard": "STD-01", "expect_version": 3,
+            "subgroup": "common", "principle": "next", "text": "Principle.", "changelog": "c."
+        }),
+        json!({
+            "op": "renumber", "map": {"STD-02": "STD-08"}, "until": {"STD-08": 0},
+            "changelog": "c."
+        }),
+    ] {
+        let input = canon.fx.elsewhere("draft.json");
+        std::fs::write(&input, change.to_string()).unwrap();
+        let out = canon.run(&[
+            "inbox",
+            "draft",
+            "1",
+            "--input",
+            input.to_str().unwrap(),
+            "--json",
+        ]);
+        assert_ne!(out.status.code(), Some(0), "{change} was accepted");
+        let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "invalid_input", "{change}: {error}");
+    }
 }

@@ -140,26 +140,40 @@ pub(super) fn amend(
             ),
         ));
     }
-    if draft.text(FILE).is_none() {
-        if action != "add" {
-            return Err(unknown(change.principle.as_deref().unwrap_or_default()));
+    let pending = match draft.text(FILE) {
+        None => {
+            if action != "add" {
+                return Err(unknown(change.principle.as_deref().unwrap_or_default()));
+            }
+            if head != 0 {
+                return Err(refused(
+                    "pending_version_invalid",
+                    format!(
+                        "{FILE} is at version 0 in the working tree over {head} at HEAD; a working tree holds the committed version or one uncommitted bump"
+                    ),
+                ));
+            }
+            opened(&mut draft);
+            false
         }
-        opened(&mut draft);
-    }
-    let mut lines = draft.lines(FILE);
-    let held = version(&text::join(&lines)).unwrap_or(0);
-    let pending = if held == head {
-        false
-    } else if head > 0 && head.checked_add(1) == Some(held) {
-        true
-    } else {
-        return Err(refused(
-            "pending_version_invalid",
-            format!(
-                "{FILE} is at version {held} in the working tree over {head} at HEAD; a working tree holds the committed version or one uncommitted bump"
-            ),
-        ));
+        Some(text) => {
+            let held = version(&text);
+            if held == Some(head) {
+                false
+            } else if held.is_some() && held == head.checked_add(1) {
+                true
+            } else {
+                return Err(refused(
+                    "pending_version_invalid",
+                    format!(
+                        "{FILE} is at version {} in the working tree over {head} at HEAD; a working tree holds the committed version or one uncommitted bump",
+                        held.map_or_else(|| "none".to_owned(), |found| found.to_string())
+                    ),
+                ));
+            }
+        }
     };
+    let mut lines = draft.lines(FILE);
     let to_version = next_version(NAME, head)?;
     let found = bullets(&lines);
     let named = change.principle.as_deref();

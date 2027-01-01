@@ -136,7 +136,7 @@ pub(in crate::app::amend) fn paste(
             .collect();
         format!("| {} |", cells.join(" | "))
     });
-    lines.splice(at..at, fitted.collect::<Vec<_>>());
+    splice(lines, at..at, fitted.collect::<Vec<_>>());
     Ok(())
 }
 

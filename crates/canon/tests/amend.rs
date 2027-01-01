@@ -1299,6 +1299,37 @@ fn create_without_clusters_and_create_refusals() {
             json!([{"text": "A.", "why": "W.", "check": "review-only", "origin": "direction"}]),
         ),
     );
+    for (field, value) in [
+        ("tags", json!(["rust\nfoo:bar"])),
+        ("tags", json!([" rust "])),
+        ("related", json!(["STD-01\nfoo:bar"])),
+        ("related", json!([" STD-01 "])),
+        ("subgroup", json!("rust")),
+        ("realizes", json!(["R1"])),
+        ("to", json!("STD-01")),
+        ("principle", json!("P1")),
+        ("refines", json!(["CP-1"])),
+    ] {
+        canon.refused("invalid_input", with(field, value));
+    }
+    let quoted = canon.amend(json!({
+        "op": "create", "expect_version": 0, "slug": "quoted-lists", "title": "Quoted lists",
+        "summary": "Quotes flow delimiters safely.", "changelog": "initial publication, R1.",
+        "tags": ["a,b", "c[0]"], "related": ["STD-01{x}"],
+        "rules": [{"text": "Keep it quoted MUST hold.", "why": "Valid YAML.",
+        "check": "review-only", "kind": "review", "origin": "direction"}],
+    }));
+    let quoted_id = quoted["standard"].as_str().unwrap();
+    let quoted_main = canon.read(quoted_id, "main");
+    assert!(
+        quoted_main.contains("\ntags: [standard, \"a,b\", \"c[0]\"]\n"),
+        "{quoted_main}"
+    );
+    assert!(
+        quoted_main.contains("\nrelated: [\"STD-01{x}\"]\n"),
+        "{quoted_main}"
+    );
+    canon.assert_lints();
 }
 
 #[test]

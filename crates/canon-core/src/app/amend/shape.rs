@@ -171,6 +171,12 @@ fn lines(change: &Change) -> Result<(), Error> {
             return Err(invalid(&format!("{key} is empty")));
         }
     }
+    for tag in change.tags.iter().flatten() {
+        one_line("tags entry", Some(tag), false)?;
+    }
+    for item in change.related.iter().flatten() {
+        one_line("related entry", Some(item), false)?;
+    }
     Ok(())
 }
 
@@ -328,8 +334,12 @@ fn split(change: &Change) -> Result<(), Error> {
         ("rules[0].why", new.why.as_deref()),
         ("rules[0].check", new.check.as_deref()),
         ("rules[0].cluster", new.cluster.as_deref()),
+        ("rules[0].script", new.script.as_deref()),
     ] {
         one_line(key, value, false)?;
+    }
+    for reference in new.refs.iter().flatten() {
+        one_line("rules[0].refs entry", Some(reference), false)?;
     }
     if new.text.is_empty() || has_lead(&new.text) {
         return Err(invalid(
@@ -469,10 +479,15 @@ fn renumber(change: &Change) -> Result<(), Error> {
             return Err(invalid(&format!("map gives {new} to two standards")));
         }
     }
-    for id in change.until.iter().flatten().map(|(id, _)| id) {
+    for (id, version) in change.until.iter().flatten() {
         if !is_standard_id(id) {
             return Err(invalid(&format!(
                 "until key {id:?} is not a standard id such as STD-08"
+            )));
+        }
+        if *version == 0 {
+            return Err(invalid(&format!(
+                "until.{id} must be at least 1; standard versions are positive integers"
             )));
         }
     }
@@ -558,6 +573,20 @@ fn own_principle(change: &Change, op: Op) -> Result<(), Error> {
     };
     within(change, &name, needs, takes)?;
     lines(change)?;
+    if let Some(id) = &change.standard
+        && !is_standard_id(id)
+    {
+        return Err(invalid(&format!(
+            "standard {id:?} is not a standard id such as STD-13"
+        )));
+    }
+    if let Some(key) = &change.subgroup
+        && (!vocabulary::is_key(key) || key == COMMON)
+    {
+        return Err(invalid(&format!(
+            "subgroup {key:?} is not a profile key such as rust; omit it for the common part"
+        )));
+    }
     let named = change.principle.as_deref().unwrap_or_default();
     let next = op == Op::Add && named == "next";
     if !next && rule::parse_principle_number(named).is_none() {

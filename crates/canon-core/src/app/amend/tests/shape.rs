@@ -1,9 +1,11 @@
 //! The fields each format 2 op needs and takes.
+//! STD-04 R23: shape checks run before reading any canon, so rejecting each
+//! malformed field matrix is faster and clearer here than via CLI fixtures.
 
 use crate::app::amend::Error;
-use crate::app::amend::change::{Change, Op};
+use crate::app::amend::change::{Change, NewRule, Op};
 use crate::app::amend::shape;
-use crate::format::index::Check;
+use crate::format::index::{Check, Origin};
 
 /// A change of the fields every op on one standard shares.
 fn base() -> Change {
@@ -205,4 +207,139 @@ fn a_standards_own_principle_is_written_by_add_change_and_retire_only() {
     };
     assert_eq!(code(&named, Op::Change), None);
     assert_eq!(code(&named, Op::Merge), Some("invalid_input"));
+    let bad_standard = Change {
+        standard: Some("not-a-standard".to_owned()),
+        ..own.clone()
+    };
+    assert_eq!(code(&bad_standard, Op::Add), Some("invalid_input"));
+    let common_subgroup = Change {
+        subgroup: Some("common".to_owned()),
+        ..own.clone()
+    };
+    assert_eq!(code(&common_subgroup, Op::Add), Some("invalid_input"));
+    let bad_subgroup = Change {
+        subgroup: Some("Rust".to_owned()),
+        ..own
+    };
+    assert_eq!(code(&bad_subgroup, Op::Add), Some("invalid_input"));
+}
+
+#[test]
+fn create_split_subgroup_and_renumber_reject_unsupported_and_malformed_fields() {
+    let create = Change {
+        changelog: Some("initial.".to_owned()),
+        slug: Some("sample".to_owned()),
+        title: Some("Sample".to_owned()),
+        summary: Some("Sample summary.".to_owned()),
+        rules: Some(vec![NewRule {
+            text: "A rule MUST hold.".to_owned(),
+            why: Some("Reason.".to_owned()),
+            check: Some("review-only".to_owned()),
+            kind: Some(Check::Review),
+            origin: Some(Origin::Direction),
+            ..NewRule::default()
+        }]),
+        ..Change::default()
+    };
+    assert_eq!(code(&create, Op::Create), None);
+    for unsupported in [
+        Change {
+            subgroup: Some("rust".to_owned()),
+            ..create.clone()
+        },
+        Change {
+            realizes: Some(vec!["R1".to_owned()]),
+            ..create.clone()
+        },
+        Change {
+            to: Some("STD-01".to_owned()),
+            ..create.clone()
+        },
+        Change {
+            principle: Some("P1".to_owned()),
+            ..create.clone()
+        },
+        Change {
+            refines: Some(vec!["CP-1".to_owned()]),
+            ..create.clone()
+        },
+        Change {
+            tags: Some(vec!["rust\nfoo:bar".to_owned()]),
+            ..create.clone()
+        },
+        Change {
+            tags: Some(vec![" rust ".to_owned()]),
+            ..create.clone()
+        },
+        Change {
+            related: Some(vec!["STD-01\nfoo:bar".to_owned()]),
+            ..create.clone()
+        },
+        Change {
+            related: Some(vec![" STD-01 ".to_owned()]),
+            ..create
+        },
+    ] {
+        assert_eq!(code(&unsupported, Op::Create), Some("invalid_input"));
+    }
+
+    let split_with = |script: Option<&str>, refs: Option<Vec<&str>>| Change {
+        rule: Some("R1".to_owned()),
+        text: Some("Original.".to_owned()),
+        rules: Some(vec![NewRule {
+            text: "Split.".to_owned(),
+            why: Some("Reason.".to_owned()),
+            check: Some("review-only".to_owned()),
+            kind: Some(Check::Review),
+            script: script.map(str::to_owned),
+            origin: Some(Origin::Direction),
+            refs: refs.map(|items| items.into_iter().map(str::to_owned).collect()),
+            ..NewRule::default()
+        }]),
+        ..base()
+    };
+    assert_eq!(
+        code(&split_with(Some("checks/a.sh"), None), Op::Split),
+        None
+    );
+    assert_eq!(
+        code(&split_with(Some("checks/a.sh\nbad"), None), Op::Split),
+        Some("invalid_input")
+    );
+    assert_eq!(
+        code(&split_with(None, Some(vec![" ref "])), Op::Split),
+        Some("invalid_input")
+    );
+    assert_eq!(
+        code(&split_with(None, Some(vec!["a\nb"])), Op::Split),
+        Some("invalid_input")
+    );
+
+    let subgroup = |tag: &str| Change {
+        tags: Some(vec![tag.to_owned()]),
+        subgroup: Some("rust".to_owned()),
+        action: Some("create".to_owned()),
+        ..base()
+    };
+    assert_eq!(code(&subgroup("rust"), Op::Subgroup), None);
+    assert_eq!(
+        code(&subgroup("rust\nfoo:bar"), Op::Subgroup),
+        Some("invalid_input")
+    );
+    assert_eq!(
+        code(&subgroup(" rust "), Op::Subgroup),
+        Some("invalid_input")
+    );
+
+    let zero_until = Change {
+        changelog: Some("x.".to_owned()),
+        map: Some(
+            [("STD-11".to_owned(), "STD-08".to_owned())]
+                .into_iter()
+                .collect(),
+        ),
+        until: Some([("STD-08".to_owned(), 0)].into_iter().collect()),
+        ..Change::default()
+    };
+    assert_eq!(code(&zero_until, Op::Renumber), Some("invalid_input"));
 }

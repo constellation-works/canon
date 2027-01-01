@@ -15,7 +15,7 @@ use super::{Amended, Error};
 use crate::composition::Ctx;
 use crate::format::index::{Dated, Entry, Facts, Stamp, State};
 use crate::format::part::{Part, SUBGROUP_RULES};
-use crate::format::rule;
+use crate::format::{FileKind, rule};
 
 /// A live rule of a standard, found in one of its parts.
 pub(super) struct Found {
@@ -465,11 +465,15 @@ pub(super) fn transfer(
     if let Some(script) = &fact.script {
         let from = source.at(script);
         let into = target.at(script);
-        match (draft.tree.files.get(&from).cloned(), draft.text(&into)) {
+        match (
+            draft.tree.files.get(&from).cloned(),
+            draft.tree.files.get(&into),
+        ) {
             (Some(file), None) => {
                 draft.tree.files.insert(into, file);
             }
-            (Some(file), Some(held)) if held.as_bytes() == file.bytes => {}
+            (Some(file), Some(held))
+                if held.kind != FileKind::Other && held.bytes == file.bytes => {}
             (Some(_), Some(_)) => {
                 return Err(refused(
                     "script_conflict",

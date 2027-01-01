@@ -168,22 +168,31 @@ fn plan(
     let mut moves = Vec::new();
     for (old, new) in map {
         let book = draft.book(old, None)?;
+        if book.pending {
+            return Err(refused(
+                "pending_version_invalid",
+                format!(
+                    "{old} holds an uncommitted bump (version {} over {} at HEAD); commit or revert it before renumbering",
+                    book.to_version, book.head_version
+                ),
+            ));
+        }
         let slug = book
             .directory
             .strip_prefix(&format!("{old}-"))
             .unwrap_or_default();
         let floor = until.get(new).copied().unwrap_or(0);
-        let (highest_id, highest_version) = if floor > book.to_version {
+        let (highest_id, highest_version) = if floor > book.head_version {
             (new.as_str(), floor)
         } else {
-            (old.as_str(), book.to_version)
+            (old.as_str(), book.head_version)
         };
         moves.push(Move {
             old: old.clone(),
             new: new.clone(),
             from: book.directory.clone(),
             to: format!("{new}-{slug}"),
-            held: book.to_version,
+            held: book.head_version,
             version: next_version(highest_id, highest_version)?,
         });
     }
@@ -406,10 +415,23 @@ fn rewrite_frontmatter(draft: &mut Draft, moves: &[Move], map: &BTreeMap<String,
                     *line = line.replace(from, to);
                 }
             }
-            if let Some(successor) = line.strip_prefix("successor:")
-                && let Some(new) = map.get(successor.trim())
-            {
-                *line = format!("successor: {new}");
+            if let Some(successor) = line.strip_prefix("successor:") {
+                let (body, ending) = match successor.strip_suffix('\r') {
+                    Some(body) => (body, "\r"),
+                    None => (successor, ""),
+                };
+                let trimmed = body.trim();
+                let (quote, target) = if trimmed.len() >= 2
+                    && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+                        || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+                {
+                    (&trimmed[..1], &trimmed[1..trimmed.len() - 1])
+                } else {
+                    ("", trimmed)
+                };
+                if let Some(new) = map.get(target) {
+                    *line = format!("successor: {quote}{new}{quote}{ending}");
+                }
             }
         }
         draft.put_lines(&path, &lines);

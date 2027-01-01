@@ -472,6 +472,18 @@ impl Change {
                 "create takes rules[], slug, title and summary instead of single-rule field {key}"
             )));
         }
+        let unsupported = [
+            ("subgroup", self.subgroup.is_some()),
+            ("realizes", self.realizes.is_some()),
+            ("to", self.to.is_some()),
+            ("principle", self.principle.is_some()),
+            ("refines", self.refines.is_some()),
+        ];
+        if let Some((key, _)) = unsupported.iter().find(|(_, given)| *given) {
+            return Err(invalid(&format!(
+                "{key} does not apply to create; docs/reference.md lists each op's fields"
+            )));
+        }
         if let Some(id) = &self.standard
             && canonical_id(id).is_none()
         {
@@ -545,6 +557,12 @@ impl Change {
         }
         for item in self.applies_to.iter().flatten() {
             one_line("applies_to entry", Some(item), false)?;
+        }
+        for tag in self.tags.iter().flatten() {
+            one_line("tags entry", Some(tag), false)?;
+        }
+        for item in self.related.iter().flatten() {
+            one_line("related entry", Some(item), false)?;
         }
         if let Some(binds) = &self.binds {
             binds.check()?;
