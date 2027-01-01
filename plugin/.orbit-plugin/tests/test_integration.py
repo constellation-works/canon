@@ -461,14 +461,19 @@ exec '%s' "$@"
         linked_out = self.ok(linked_target, "drift")
         self.assertEqual((linked_out["adopter"], linked_out["action"]), ("linked", "none"))
         undeclared = self.mkdir("clones", "undeclared")
-        self.assertEqual(self.refused(undeclared, "drift")["code"], "workspace_not_an_adopter")
+        undeclared_err = self.refused(undeclared, "drift")
+        self.assertEqual(undeclared_err["code"], "workspace_not_an_adopter")
+        self.assertIn("(adopters: app, sibling, linked)", undeclared_err["message"])
+        self.assertNotIn("adopters: none", undeclared_err["message"])
         outside = self.mkdir("outside")
-        self.assertEqual(self.refused(outside, "drift")["code"], "workspace_not_an_adopter")
+        outside_err = self.refused(outside, "drift")
+        self.assertEqual(outside_err["code"], "workspace_not_an_adopter")
+        self.assertIn("(adopters: app, sibling, linked)", outside_err["message"])
 
         with open(log, encoding="utf-8") as handle:
             calls = [json.loads(line) for line in handle if line.strip()]
         status_calls = [argv for argv in calls if "status" in argv]
-        self.assertEqual(len(status_calls), 4, status_calls)
+        self.assertEqual(len(status_calls), 5, status_calls)
         self.assertIn("--adopter=app", status_calls[0])
         self.assertIn("--clones=" + self.clones, status_calls[0])
         self.assertNotIn("--adopter=sibling", status_calls[0])
@@ -476,8 +481,12 @@ exec '%s' "$@"
         self.assertIn("--clones=" + self.clones, status_calls[1])
         self.assertIn("--adopter=undeclared", status_calls[2])
         self.assertIn("--clones=" + self.clones, status_calls[2])
-        self.assertFalse(any(arg.startswith("--clones") for arg in status_calls[3]),
+        self.assertFalse(any(arg.startswith(("--clones", "--adopter"))
+                             for arg in status_calls[3]),
                          status_calls[3])
+        self.assertFalse(any(arg.startswith(("--clones", "--adopter"))
+                             for arg in status_calls[4]),
+                         status_calls[4])
 
     # gap, misses
 

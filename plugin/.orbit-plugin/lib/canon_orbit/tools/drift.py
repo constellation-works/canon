@@ -82,7 +82,19 @@ def run(request, ctx):
         args.append("--clones=" + ctx.config["clones"])
         args.extend("--adopter=" + name for name in candidates)
     payload, _ = ctx.canon.call(args, cwd=canon_root)
-    adopter = _adopter(payload, ctx.workspace_root)
+    try:
+        adopter = _adopter(payload, ctx.workspace_root)
+    except ToolError as exc:
+        if exc.code != "workspace_not_an_adopter" or not candidates:
+            raise
+        # The filtered call omits undeclared names; re-read canon.toml's full list without
+        # --clones so the refusal names the declared adopters instead of reporting none.
+        rev = payload.get("commit")
+        if not isinstance(rev, str) or not rev:
+            rev = ctx.config["canon_ref"]
+        all_payload, _ = ctx.canon.call(["status", canon_root, "--rev=" + rev], cwd=canon_root)
+        _adopter(all_payload, ctx.workspace_root)
+        raise
     behind = [{"id": pin["id"], "pinned": pin.get("pinned"), "canon": pin.get("current")}
               for pin in adopter.get("pins") or ()
               if pin.get("distance") in BEHIND and isinstance(pin.get("current"), int)]
