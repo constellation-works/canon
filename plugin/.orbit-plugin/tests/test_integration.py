@@ -1054,21 +1054,47 @@ exec '%s' "$@"
         self.assertEqual(self.ok(self.canon_dir, "intake")["filed"], [pair])
         self.assertEqual(len(self.load_db()["tasks"]), 2)
 
-    def test_intake_refuses_truncated_listing_before_duplicating_a_hidden_pair(self):
+    def test_intake_recovers_from_long_history_and_terminal_tasks(self):
+        self.ok(self.app, "gap", {"rule": "STD-01@1 §R1", "text": "Ids may be URLs.",
+                                  "correction": {"quote": "a URL is fine", "source": "chat"}})
+        db = self.load_db()
+        db["tasks"] = [{"id": "old-%d" % i, "status": "done", "tags": ["canon-intake"]}
+                       for i in range(501)]
+        self.save_db()
+        pair = self.ok(self.canon_dir, "intake")["filed"][0]
+        self.assertEqual(len(self.load_db()["tasks"]), 503)
+        db = self.load_db()
+        for task in db["tasks"][-2:]:
+            task["status"] = "done"
+        self.save_db()
+        shutil.rmtree(os.path.join(self.state, "intake"))
+        self.assertEqual(self.ok(self.canon_dir, "intake")["filed"], [pair])
+        self.assertEqual(len(self.load_db()["tasks"]), 503)
+        db = self.load_db()
+        db["tasks"].pop()
+        self.save_db()
+        shutil.rmtree(os.path.join(self.state, "intake"))
+        recovered = self.ok(self.canon_dir, "intake")["filed"][0]
+        self.assertEqual(recovered["decision_task"], pair["decision_task"])
+        self.assertEqual(len(self.load_db()["tasks"]), 503)
+        self.assertEqual(self.task(recovered["amend_task"])["relations"],
+                         [{"type": "blocked_by", "target": pair["decision_task"]}])
+
+    def test_intake_refuses_ambiguous_or_truncated_item_lookup(self):
         self.ok(self.app, "gap", {"rule": "STD-01@1 §R1", "text": "Ids may be URLs.",
                                   "correction": {"quote": "a URL is fine", "source": "chat"}})
         pair = self.ok(self.canon_dir, "intake")["filed"][0]
         db = self.load_db()
-        existing = list(db["tasks"])
-        db["tasks"] = [{"id": "old-%d" % i, "status": "done", "tags": ["canon-intake"]}
-                       for i in range(500)] + existing
-        self.save_db()
-        shutil.rmtree(os.path.join(self.state, "intake"))
-        self.assertEqual(self.refused(self.canon_dir, "intake")["code"], "too_many_intake_tasks")
-        self.assertEqual(self.load_db()["tasks"][-2:], existing)
-        self.assertEqual(len(self.load_db()["tasks"]), 502)
-        self.assertEqual({task["id"] for task in existing},
-                         {pair["decision_task"], pair["amend_task"]})
+        original = list(db["tasks"])
+        for count, code in ((2, "ambiguous_intake_tasks"), (3, "too_many_intake_tasks")):
+            with self.subTest(count=count):
+                db = self.load_db()
+                db["tasks"] = [dict(original[0], id="duplicate-%d" % i) for i in range(count)]
+                self.save_db()
+                shutil.rmtree(os.path.join(self.state, "intake"), ignore_errors=True)
+                self.assertEqual(self.refused(self.canon_dir, "intake")["code"], code)
+                self.assertEqual(len(self.load_db()["tasks"]), count)
+        self.assertEqual(original[0]["id"], pair["decision_task"])
 
     def test_intake_holds_the_amend_task_when_the_owner_approves_the_text(self):
         correction = {"rule": "STD-01@1 §R1", "correction": {"quote": "a URL is fine",

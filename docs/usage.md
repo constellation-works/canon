@@ -46,6 +46,8 @@ In an Orbit workspace, `canon.intake` runs only in the canon's own checkout. It 
 
 For each open correction, `canon.intake` files two tasks. `Canon correction <item>: decide` goes to the crew named by `decision_crew` and carries no drafted change. `Canon correction <item>: amend` is blocked by the decision task and acts on your answer. Your answer is the approval, unless you set `amend_approval = "text"` under `[plugins.canon]`: then the amend task is filed on hold, and whoever takes it shows you the exact diff before committing it.
 
+Intake processes at most ten correction pairs per call and recovers existing tasks by exact item tags, including terminal tasks. If an item's lookup is truncated or matches multiple tasks for one part, intake refuses to create tasks until the affected records are resolved. Unrelated historical tasks do not count toward that lookup limit.
+
 | Your answer | What you include | What the amend task does |
 | --- | --- | --- |
 | `approve` | Any wording notes | Drafts the change (`canon inbox draft`) and writes it with `canon amend` |

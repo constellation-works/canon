@@ -770,9 +770,10 @@ class ItemIds(unittest.TestCase):
 
     def test_a_title_names_no_task(self):
         ctx = mock.Mock()
-        ctx.orbit.call.return_value = {"tasks": [
-            {"id": "T-1", "title": intake.DECIDE % "FR-0001", "tags": ["canon-intake"]}]}
-        self.assertEqual(intake._known_tasks(ctx), {})
+        ctx.orbit.call.return_value = {"tasks": []}
+        self.assertEqual(intake._known_tasks(ctx, "FR-0001"), {})
+        for call in ctx.orbit.call.call_args_list:
+            self.assertEqual(len(call.args[1]["tag"]), 2)
 
     def test_a_lost_add_reply_files_nothing_twice(self):
         """Orbit files the task and the reply is lost, once for each task of the pair."""
@@ -782,7 +783,8 @@ class ItemIds(unittest.TestCase):
 
                 def call(tool, payload, tasks=tasks, lost=lost):
                     if tool == "orbit.task.list":
-                        return {"tasks": list(tasks)}
+                        return {"tasks": [task for task in tasks
+                                          if all(tag in task["tags"] for tag in payload["tag"])]}
                     tasks.append(dict(payload, id="T-%d" % (len(tasks) + 1)))
                     if len(tasks) == lost and not call.failed:
                         call.failed = True

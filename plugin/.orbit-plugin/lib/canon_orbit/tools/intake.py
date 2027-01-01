@@ -12,7 +12,7 @@ ordinary agent work that needs no plugin tool (RB-22 step 2b). With `amend_appro
 answer is not enough: the amend task is filed on hold until the owner approves the exact text, so
 no automatic run starts it. Filed pairs are recorded under plugin
 state, and the tasks are found again by the tag that carries the item's id, so a lost reply files
-nothing twice. A truncated Orbit task listing fails closed before filing a pair.
+nothing twice. An incomplete or ambiguous item lookup fails closed before filing tasks.
 
 A relay list whose `pulled_at` is older than its freshness limit is stale: the relay has
 published no fresh list in that time. A powered-off relay is one cause, expected when its owner is
@@ -38,7 +38,7 @@ AMEND_HOLD = {
     "until": "The owner has approved the exact text",
 }
 MAX_FILED_PER_CALL = 10
-LIST_LIMIT = 500
+LIST_LIMIT = 2
 QUOTE_LIMIT = 2000
 TEXT_LIMIT = 4000
 STATE_DIRECTORY = "intake"
@@ -161,15 +161,17 @@ def _file_all(ctx, items, state):
                         "decision task is filed on")
     for item in pending:
         _require_item_id(item)
-    known = _known_tasks(ctx)
+    # Check every item this call can file before creating any task.
+    known = {str(item["id"]): _known_tasks(ctx, str(item["id"]))
+             for item in pending[:MAX_FILED_PER_CALL]}
     for item in pending:
         item_id = str(item["id"])
         if len(filed) >= MAX_FILED_PER_CALL:
             waiting.append(item_id)
             continue
         record = state.setdefault(item_id, {})
-        record["decision"] = record.get("decision") or known.get(item_tag(item_id, "decide"))
-        record["amend"] = record.get("amend") or known.get(item_tag(item_id, "amend"))
+        record["decision"] = record.get("decision") or known[item_id].get("decide")
+        record["amend"] = record.get("amend") or known[item_id].get("amend")
         if not record["decision"]:
             record["decision"] = _add(ctx, decision_payload(item, crew))
         if not record["amend"]:
@@ -191,20 +193,25 @@ def _complete(record):
     return bool(record and record.get("decision") and record.get("amend"))
 
 
-def _known_tasks(ctx):
-    """`{item tag: task id}` from the tasks this intake filed, any status. A title names no task."""
-    listed = ctx.orbit.call("orbit.task.list", {"tag": ["canon-intake"], "limit": LIST_LIMIT,
-                                                "fields": ["id", "tags"]})
-    if listed.get("truncated"):
-        raise ToolError("too_many_intake_tasks",
-                        "intake task listing is truncated; cannot safely identify existing pairs")
+def _known_tasks(ctx, item_id):
+    """Find each half by exact item tag across all statuses; refuse uncertain matches."""
     known = {}
-    for task in listed.get("tasks") or ():
-        if not task.get("id"):
-            continue
-        for tag in task.get("tags") or ():
-            if tag.startswith(ITEM_TAG):
-                known.setdefault(tag, task["id"])
+    for part in ("decide", "amend"):
+        tag = item_tag(item_id, part)
+        listed = ctx.orbit.call("orbit.task.list", {"tag": ["canon-intake", tag],
+                                                    "limit": LIST_LIMIT, "fields": ["id", "tags"]})
+        tasks = listed.get("tasks") or []
+        if listed.get("truncated"):
+            raise ToolError("too_many_intake_tasks",
+                            "item task listing is truncated; cannot safely identify existing pairs")
+        if len(tasks) > 1 or any(not task.get("id") or tag not in (task.get("tags") or ())
+                                 for task in tasks):
+            raise ToolError("ambiguous_intake_tasks",
+                            "item task lookup is ambiguous; cannot safely identify existing pairs")
+        if tasks:
+            known[part] = tasks[0]["id"]
+    if known.get("decide") and known.get("decide") == known.get("amend"):
+        raise ToolError("ambiguous_intake_tasks", "one task matches both parts of an intake pair")
     return known
 
 
