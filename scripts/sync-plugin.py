@@ -5,9 +5,12 @@ skills/canon/ is the skill's one source (STD-11 R2). Run without arguments,
 this copies it to plugin/skills/canon/ byte for byte and removes any file the
 source no longer has. Both copies must be plain trees: a link or special file
 in either, or a link on the way to one, is reported and nothing is mirrored.
-Each directory is opened once, without following a link, and stays open from
-the check to the last write, so a sync changes only what it checked (STD-05 R6,
-R7). With --check it writes nothing and fails on:
+Each directory is opened once, without following a link, and stays open to the
+last write. Before each change, every name from the repository root down must
+still lead to the directory or file that was checked, or the sync stops there
+(STD-05 R6, R7). Another process may rename entries at any time; only a rename between
+that test and the one system call after it goes unseen, because unlink, rmdir,
+mkdir and open take a name. With --check it writes nothing and fails on:
 
 - a mirrored file that differs, is missing or is extra, or a copy that is not a
   plain tree;
@@ -133,29 +136,47 @@ class Tree:
         return {relative: data for relative, (_, data) in self.files.items()}
 
     def require(self, path, expected):
+        """Refuse unless the name `path` still leads to the `expected` entry."""
         if identity(self.status(path)) != expected:
             raise OSError(f"{path} changed after it was checked")
+
+    def unchanged(self):
+        """Refuse unless every name from ROOT down still leads to what this tree holds."""
+        for path, handle in self.handles.items():
+            held = identity(os.fstat(handle))
+            if path.name:
+                self.require(path, held)
+            elif identity(os.lstat(ROOT)) != held:
+                raise OSError(f"{ROOT} changed after it was checked")
+        for relative, (held, _) in self.files.items():
+            self.require(self.top / relative, held)
 
     def remove(self, relative):
         """Remove a file this tree read."""
         path = self.top / relative
-        self.require(path, self.files[relative][0])
+        self.unchanged()
         os.unlink(path.name, dir_fd=self.handles[path.parent])
         del self.files[relative]
 
     def remove_directory(self, path):
         """Remove a directory this tree holds, which must be empty by now."""
-        self.require(path, identity(os.fstat(self.handles[path])))
+        self.unchanged()
         os.rmdir(path.name, dir_fd=self.handles[path.parent])
         os.close(self.handles.pop(path))
 
     def make_directory(self, path):
-        """Create and hold `path`, and each missing directory above it."""
+        """Create and hold `path`, and each missing directory above it.
+
+        The directory opened must be this user's and empty, as the one just created is, so
+        nothing that was there before can change through it.
+        """
         if path in self.handles:
             return
         self.make_directory(path.parent)
+        self.unchanged()
         os.mkdir(path.name, dir_fd=self.handles[path.parent])
-        if not self.enter(path):
+        if (not self.enter(path) or os.listdir(self.handles[path])
+                or os.fstat(self.handles[path]).st_uid != os.geteuid()):
             raise OSError(f"{path} changed after it was created")
 
     def write(self, relative, data):
@@ -164,10 +185,12 @@ class Tree:
         if relative in self.files:
             self.remove(relative)
         self.make_directory(path.parent)
+        self.unchanged()
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
         handle = os.open(path.name, flags, 0o666, dir_fd=self.handles[path.parent])
         with open(handle, "wb") as file:
             file.write(data)
+            self.files[relative] = identity(os.fstat(handle)), data
 
 
 def workspace_version():
@@ -266,6 +289,7 @@ def sync(source, mirror):
     for relative in sorted(source):
         if held.get(relative) != source[relative]:
             mirror.write(relative, source[relative])
+    mirror.unchanged()
 
 
 def mirror_skill(check, report):

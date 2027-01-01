@@ -239,30 +239,59 @@ fn sync_plugin_acts_only_on_two_plain_trees() {
     }
 }
 
-/// An entry that takes a checked one's name before the sync writes is left alone. The driver
-/// swaps it at the script's own seam, between its check and its first change.
+/// A directory or file renamed away while a sync runs, and the one that takes its name, both keep
+/// what they held: the sync stops at its next change. The driver renames at the script's own
+/// seams, so the order is fixed.
 #[test]
 #[cfg(unix)]
-fn sync_plugin_changes_only_the_entries_it_checked() {
+fn sync_plugin_stops_when_a_checked_entry_is_replaced() {
     const SWAP: &str = r#"
 import importlib.util, os, sys
-script, entry, peer, aside = sys.argv[1:]
+script, seam, entry, peer, aside = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("sync_plugin", script)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-original = module.sync
-def sync(*args):
+owner, name, after = {
+    "before the first change": (module, "sync", False),
+    "after the first change": (module.Tree, "remove", True),
+    "after a directory is created": (module.os, "mkdir", True),
+}[seam]
+original = getattr(owner, name)
+def swapped(*args, **options):
+    setattr(owner, name, original)
+    if after:
+        original(*args, **options)
     os.rename(entry, aside)
     os.rename(peer, entry)
-    original(*args)
-module.sync = sync
+    if not after:
+        original(*args, **options)
+setattr(owner, name, swapped)
 sys.argv = [script]
 sys.exit(module.main())
 "#;
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
-    for (case, entry) in ["", "references", "old", "SKILL.md", "stale.md"]
-        .into_iter()
-        .enumerate()
+    let before = "before the first change";
+    let after = "after the first change";
+    let created = "after a directory is created";
+    for (case, (seam, entry)) in [
+        (before, "plugin"),
+        (before, "plugin/skills"),
+        (before, "plugin/skills/canon"),
+        (before, "plugin/skills/canon/references"),
+        (before, "plugin/skills/canon/old"),
+        (before, "plugin/skills/canon/SKILL.md"),
+        (before, "plugin/skills/canon/stale.md"),
+        (after, "plugin"),
+        (after, "plugin/skills"),
+        (after, "plugin/skills/canon"),
+        (after, "plugin/skills/canon/references"),
+        (after, "plugin/skills/canon/old"),
+        (after, "plugin/skills/canon/SKILL.md"),
+        (after, "plugin/skills/canon/stale.md"),
+        (created, "plugin/skills/canon/new"),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let fixture = temp.path().join(format!("swap-{case}"));
         let root = fixture.join("repo");
@@ -270,49 +299,69 @@ sys.exit(module.main())
         for (relative, text) in FILES {
             write(&root, relative, text);
         }
-        write(&root, "skills/canon/references/amend.md", "# Amend\n");
-        let mirror = root.join("plugin/skills/canon");
+        for relative in ["references/amend.md", "new/added.md"] {
+            write(&root.join("skills/canon"), relative, "# New\n");
+        }
         for relative in ["SKILL.md", "references/amend.md", "old/gone.md", "stale.md"] {
-            write(&mirror, relative, "# Old\n");
+            write(&root.join("plugin/skills/canon"), relative, "# Old\n");
         }
-        let entry_path = if entry.is_empty() {
-            mirror.clone()
-        } else {
-            mirror.join(entry)
-        };
-        let peer = fixture.join("peer");
-        if entry_path.is_dir() {
-            for relative in ["SKILL.md", "amend.md", "gone.md", "stale.md"] {
-                write(&peer, relative, "peer\n");
+        // The newcomer is a copy with other bytes, so acting on it by name would show.
+        let (held, peer) = (root.join(entry), fixture.join("peer"));
+        if held.is_dir() {
+            for (path, text) in tree(&held) {
+                if text != "/" {
+                    write(&peer, &path, "peer\n");
+                }
             }
-        } else {
+        } else if held.exists() {
             fs::write(&peer, "peer\n").unwrap();
+        } else {
+            write(&peer, "added.md", "peer\n");
         }
-        let held = |path: &Path| {
-            if path.is_dir() {
-                tree(path)
-            } else {
-                BTreeMap::from([(String::new(), fs::read_to_string(path).unwrap())])
-            }
-        };
-        let before = held(&peer);
+        let start = tree(&fixture);
         let out = temp
             .command("python3")
             .args(["-I", "-B", "-c", SWAP])
             .arg(&script)
-            .arg(&entry_path)
+            .arg(seam)
+            .arg(&held)
             .arg(&peer)
             .arg(fixture.join("aside"))
             .output_with_deadline()
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(1), "{entry}: {stderr}");
+        assert_eq!(out.status.code(), Some(1), "{seam}, {entry}: {stderr}");
         assert!(
-            stderr.starts_with("plugin/skills/canon/")
-                || stderr.starts_with("the skill could not be mirrored: "),
-            "{entry}: {stderr}"
+            stderr.contains("the skill could not be mirrored: "),
+            "{seam}, {entry}: {stderr}"
         );
-        // What took the name still holds exactly what it held before.
-        assert_eq!(held(&entry_path), before, "{entry}");
+
+        // Everything the sync had changed when the entry was replaced, then the two renames.
+        // Nothing else may differ, in the repository or outside it.
+        let mut expected = start;
+        let mirror = |relative: &str| format!("repo/plugin/skills/canon/{relative}");
+        if seam != before {
+            expected.remove(&mirror("old/gone.md"));
+        }
+        if seam == created {
+            expected.remove(&mirror("old"));
+            expected.remove(&mirror("stale.md"));
+            expected.insert(mirror("SKILL.md"), "# Canon\n".to_owned());
+            expected.insert(mirror("new"), "/".to_owned());
+        }
+        let at = format!("repo/{entry}");
+        let expected: BTreeMap<_, _> = expected
+            .into_iter()
+            .map(|(path, text)| {
+                let moved = |from: &str, to: &str| {
+                    path.strip_prefix(from)
+                        .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+                        .map(|rest| format!("{to}{rest}"))
+                };
+                let renamed = moved("peer", &at).or_else(|| moved(&at, "aside"));
+                (renamed.unwrap_or(path), text)
+            })
+            .collect();
+        assert_eq!(tree(&fixture), expected, "{seam}, {entry}");
     }
 }
