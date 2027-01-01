@@ -3,7 +3,7 @@
 //! with its heading and nothing else.
 
 use super::standard::binds;
-use super::template::scalar;
+use super::template::{list_scalar, scalar};
 
 /// What a new subgroup is written from.
 pub(in crate::app::amend) struct Subgroup<'subgroup> {
@@ -45,7 +45,7 @@ pub(in crate::app::amend) fn render(subgroup: &Subgroup<'_>) -> Vec<(String, Str
         format!("status: {status}"),
     ];
     if !tags.is_empty() {
-        let tags: Vec<String> = tags.iter().map(|tag| scalar(tag)).collect();
+        let tags: Vec<String> = tags.iter().map(|tag| list_scalar(tag)).collect();
         rules.push(format!("tags: [{}]", tags.join(", ")));
     }
     rules.extend(binds(bind_tags, globs));

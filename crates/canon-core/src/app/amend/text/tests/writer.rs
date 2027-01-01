@@ -214,7 +214,7 @@ Later addendum.
 fn template_scalar_and_frontmatter_quote_line_breaks_and_flow_delimiters() {
     assert_eq!(template::scalar("plain"), "plain");
     for special in ["a\nb", "a\rb", "a,b", "a[0]", "a]b", "a{b", "a}b"] {
-        let rendered = template::scalar(special);
+        let rendered = template::list_scalar(special);
         assert!(
             rendered.starts_with('"') && rendered.ends_with('"'),
             "{special:?} -> {rendered:?}"

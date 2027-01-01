@@ -3,13 +3,14 @@
 //!
 //! The grammar is a small subset of YAML (docs/format.md §3.1): top-level
 //! `key: value` lines between `---` lines, and `binds` as a block or flow
-//! mapping of `tags` and `globs` lists. Nothing else in the frontmatter is
-//! interpreted.
+//! mapping of `tags` and `globs` lists. Explicitly tagged double-quoted
+//! top-level strings are decoded; other top-level quotes are only stripped.
 
 use std::collections::BTreeMap;
 
 /// The fields of a frontmatter block: each top-level key with its value,
-/// surrounding quotes stripped. The first occurrence of a key wins.
+/// surrounding quotes stripped. Explicit `!!str` double-quoted values have
+/// their escapes decoded. The first occurrence of a key wins.
 pub type Fields = BTreeMap<String, String>;
 
 /// What a standard binds in an adopter: task tags and path globs.
@@ -56,7 +57,12 @@ pub fn fields(text: &str) -> Fields {
         if key.is_empty() || key.starts_with(char::is_whitespace) || found.contains_key(key) {
             continue;
         }
-        found.insert(key.to_owned(), unquote(value.trim()).to_owned());
+        let value = value.trim();
+        let decoded = value
+            .strip_prefix("!!str ")
+            .and_then(|token| double_quoted(token).ok())
+            .map_or_else(|| unquote(value).to_owned(), |scalar| scalar.text);
+        found.insert(key.to_owned(), decoded);
     }
     found
 }

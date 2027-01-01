@@ -181,8 +181,8 @@ fn frontmatter(lines: &mut [String], draft: &Draft<'_>) -> Result<(), String> {
     }
     let mut tags = vec!["standard".to_owned()];
     tags.extend(draft.tags.iter().filter(|tag| *tag != "standard").cloned());
-    let tags: Vec<String> = tags.iter().map(|tag| scalar(tag)).collect();
-    let related: Vec<String> = draft.related.iter().map(|item| scalar(item)).collect();
+    let tags: Vec<String> = tags.iter().map(|tag| list_scalar(tag)).collect();
+    let related: Vec<String> = draft.related.iter().map(|item| list_scalar(item)).collect();
     let fields: BTreeMap<&str, String> = BTreeMap::from([
         ("id", draft.name.to_owned()),
         ("title", scalar(draft.title)),
@@ -216,12 +216,23 @@ pub(in crate::app::amend) fn set_fields(lines: &mut [String], fields: &BTreeMap<
 /// A frontmatter value: plain when YAML reads it back as the same string,
 /// else double-quoted.
 pub(in crate::app::amend) fn scalar(value: &str) -> String {
+    render_scalar(value, false)
+}
+
+/// A flow-list item must also quote collection delimiters.
+pub(super) fn list_scalar(value: &str) -> String {
+    render_scalar(value, true)
+}
+
+/// Render a scalar in its top-level or flow-list context.
+fn render_scalar(value: &str, in_flow: bool) -> String {
     let plain = value
         .chars()
         .next()
         .is_some_and(|first| !INDICATORS.contains(first))
         && value == value.trim()
-        && !value.contains(['\n', '\r', ',', '[', ']', '{', '}'])
+        && !value.contains(['\n', '\r'])
+        && (!in_flow || !value.contains([',', '[', ']', '{', '}']))
         && !value.contains(" #")
         && !value.contains("\t#")
         && !value.contains(": ")
@@ -229,6 +240,8 @@ pub(in crate::app::amend) fn scalar(value: &str) -> String {
         && !value.ends_with(':');
     if plain {
         value.to_owned()
+    } else if !in_flow && value.contains('\\') {
+        format!("!!str {}", quoted(value))
     } else {
         quoted(value)
     }
