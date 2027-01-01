@@ -4,17 +4,19 @@ This plugin brings canon's versioned engineering rules into an agent session. ca
 
 ## What you need
 
-You need the `canon` program on your PATH. The plugin starts no copy of its own: its MCP server is the command `canon` with the argument `mcp`, looked up on PATH when your host starts it. The skill likewise checks that `canon --version` runs before doing anything else, and stops to ask you to install canon when it does not. Install canon with npm (Node.js 18 or newer, macOS or glibc Linux), the verified release installer (`docs/reference/install.md` in canon's repository), or from source with Cargo:
+You need the `canon` program on your PATH. The plugin starts no copy of its own: its MCP server is the command `canon` with the argument `mcp`, looked up on PATH when your host starts it. The skill likewise checks that `canon --version` runs before doing anything else, and stops to ask you to install canon when it does not. To install canon 0.2.0 with Node.js 18 or newer on macOS or glibc Linux, use a trusted npm registry. The package verifies the release's signed checksums before installing the binary.
 
 ```sh
-npm install -g @orbit-tools/canon
+npm install -g @orbit-tools/canon@0.2.0
 ```
+
+Without npm, follow the [canon 0.2.0 release installer guide](https://github.com/constellation-works/canon/blob/76e8235fc7648d4fb9039dd3a8ede3d184b6a6a5/docs/reference/install.md#install-from-a-release) with `version=v0.2.0` and a release signing key you already trust. The guide verifies the installer before running it. To build from the same release's source with Cargo, use its full Git commit.
 
 ```sh
-cargo install --git https://github.com/constellation-works/canon --locked canon
+cargo install --git https://github.com/constellation-works/canon --rev 76e8235fc7648d4fb9039dd3a8ede3d184b6a6a5 --locked canon
 ```
 
-Contributors working in a local canon checkout can run `cargo install --path crates/canon --locked`.
+Contributors working in a trusted local canon checkout can run `cargo install --path crates/canon --locked`.
 
 ## What it adds
 
