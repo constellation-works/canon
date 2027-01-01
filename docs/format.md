@@ -1058,7 +1058,7 @@ too).
 | `forward_invalid` | error | `lint` | A `moved_to` or `retired … rules` target is not a rule or a canon principle the canon defined, a live rule has `moved_to`, a `rules` map misses a number, or `relocated` names a number the map lacks |
 | `renumbering_invalid` | error | `lint` | `[canon.renumbering]` has a `date` that is not `YYYY-MM-DD`, or a `map` entry that does not move one standard id to another or gives one number to two standards |
 | `renumbering_invalid` | error | `lint` | A `retired` entry has `until` for a number the map gives to no standard |
-| `forward_cycle` | error | `lint` | Following `merged_into`, `moved_to`, `retired … rules` and `Replaced by` from an id returns to it |
+| `forward_cycle` | error | `lint` | The forwarding graph (`merged_into`, `moved_to`, `retired … rules`, `Replaced by`) has a strongly connected component holding an internal edge other than `merged_into`; one representative simple cycle is reported for each such component. A component whose internal edges are all `merged_into` is not reported here — its loop is `merge_invalid` (section 8) — and an edge other than `merged_into` entering a component from outside does not qualify it |
 | `script_parts` | error | `lint` | A script under `checks/` is named by rules of two parts |
 | `index_stale` | error | `lint` | `INDEX.md` differs from a fresh generation (the first differing line is named), or does not open with the generator line; an editorial `canon amend` rewrites it |
 | `principles_invalid` | error | `lint` | The principles' frontmatter, ids or bullets cannot be read, or an id is defined twice |
