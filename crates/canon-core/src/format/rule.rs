@@ -441,6 +441,20 @@ pub fn numbers(span: &str) -> Vec<u32> {
     while let Some(start) = rest.find('R') {
         rest = &rest[start + 1..];
         let Some((first, after)) = leading_rule_number(rest) else {
+            // A first number that names no rule (an overflowing or
+            // leading-zero digit run) still heads its range when one
+            // follows, so consume the digits and any range after them:
+            // the second endpoint must not be reread as a single rule.
+            let digit_end = rest
+                .find(|character: char| !character.is_ascii_digit())
+                .unwrap_or(rest.len());
+            if digit_end > 0 {
+                let after_digits = &rest[digit_end..];
+                rest = match range_end(after_digits) {
+                    Some((_, after_range)) => after_range,
+                    None => after_digits,
+                };
+            }
             continue;
         };
         rest = after;
