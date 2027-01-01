@@ -208,7 +208,7 @@ fn the_backend_gets_every_call_and_the_store_is_never_written() {
         })
         .unwrap_err();
     assert_eq!(err.code(), "item_closed");
-    assert!(!fake.dir().join("req.6").exists());
+    assert!(!fake.dir().join("req.5").exists());
 
     fake.answer(
         "show",

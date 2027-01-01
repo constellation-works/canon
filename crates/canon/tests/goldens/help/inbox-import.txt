@@ -27,3 +27,7 @@ Each active scribe standard entry no consumer has picked up is filed once,
 as a correction for the canon DIR names, with the owner's words as its quote
 and scribe:<entry id> as its source; its pickup is then noted under the
 author canon. An entry already filed is noted, not filed again.
+
+An entry that is refused is skipped with its reason. When the inbox fails to
+file one any other way, the import stops there: it prints what it did and the
+entry it stopped at, then exits non-zero with the failure's code.

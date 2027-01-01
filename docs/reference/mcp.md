@@ -4,7 +4,7 @@ reader: Developers and operators connecting an MCP client to canon.
 question: How do you run canon as an MCP server, which tools does it expose, and how do they differ from the CLI?
 summary: Command reference for canon mcp, serving canon commands as Model Context Protocol tools with their access annotations.
 created_date: 2026-12-10
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 ---
 
 # MCP server
@@ -74,4 +74,4 @@ A `reads` tool appends nothing. The two audit failures below apply only to audit
 
 - **Audit start failure:** if an audited call's `started` line cannot be written to `audit.jsonl`, the tool runs nothing and fails with `audit_start_failed`. `check`, `sync` with `dry_run`, `adopt` with `list`, and every `reads` tool never write that line, so they cannot fail this way.
 - **Audit outcome warning:** if an audited call succeeds but its `outcome` line cannot be written, the tool result includes the warning string in an `audit_warnings` array, leaving any payload `warnings` field (such as `amend`'s typed warning objects) untouched. Command and payload warnings are logged only, preserving `--json` payload parity.
-- **Tool errors:** a failed call returns an MCP tool error carrying the same `code` the CLI reports, along with `message`, `kind`, and `retryable` (`true` only for `busy` errors).
+- **Tool errors:** a failed call returns an MCP tool error carrying the same `code` the CLI reports, along with `message`, `kind`, and `retryable` (`true` only for `busy` errors). The exception is a failure the payload itself reports, after which the CLI exits non-zero: the tool returns the payload alone, as a result. For an [`inbox_import` that stopped part-way](inbox.md#a-failed-store-or-backend), read `stopped`; its audit outcome line still records the failure.

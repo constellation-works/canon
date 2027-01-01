@@ -4,7 +4,7 @@ reader: Maintainers, reviewers and agents filing canon feedback, triaging inbox 
 question: How do you file, draft, resolve and import canon inbox items, and how do you configure a command backend?
 summary: Command reference for canon gap, canon inbox, importing corrections from Scribe and configuring a command backend.
 created_date: 2026-12-10
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 ---
 
 # Inbox
@@ -128,7 +128,7 @@ Each imported item is mapped as follows:
 
 ### Skipped, deferred and retried entries
 
-- **Skipped:** an agent or non-owner entry with no quote, an approved assistant claim (`author.kind == "agent"` and `author.name == "assistant"`), or an entry whose fields fail inbox validation is skipped and reported. Because it is never picked up, it is reported again on every import.
+- **Skipped:** an agent or non-owner entry with no quote, an approved assistant claim (`author.kind == "agent"` and `author.name == "assistant"`), an entry whose fields fail inbox validation, or an entry whose `add` a command backend refuses is skipped and reported with its reason; the import reads the next one. Because it is never picked up, a later import reads it again.
 - **Deferred:** an entry not yet filed that the owner can still cancel (or one whose cancel window status is missing) is neither filed nor picked up until its cancel window passes.
 - **Already filed:** an entry whose `scribe:<entry id>` source is already in the inbox is not filed again; only its pickup is noted or queued, so an interrupted import never files duplicates.
 
@@ -138,6 +138,18 @@ If a pickup cannot be noted or queued, `canon` emits a warning and keeps the fil
 - With `--scribe-source relay`: still active in the fresh relay list with no note in `outbox/` or `sent/`.
 
 A persistent refusal warns again on each import; entries that become inactive or picked up get no retry and no warning.
+
+### A failed store or backend
+
+A refusal is the backend's `{"error": ...}` answer to an `add`, whatever its code, and skips that entry only. Any other failure to file an entry stops the import at that entry: the built-in store fails or has no id left, or the backend `add` fails (`inbox_backend_failed`) or has an unknown outcome (`inbox_backend_outcome_unknown`, which covers a deadline). No later entry is read.
+
+A stopped import still prints what it did before (`filed`, `already`, `skipped`, `deferred`, `bad`) and names the entry in `stopped`, then exits non-zero with the failure's code. The error names that entry and counts the entries filed. The MCP tool `inbox_import` returns the same payload as a result, so check its `stopped`.
+
+The stopped entry is in neither `filed` nor `skipped`, and its pickup is not noted. With `inbox_backend_outcome_unknown` the backend may have stored its item. A later import finds a stored item by its source and does not file it again.
+
+A failure before the import takes up its first entry (reading Scribe, opening or listing the inbox, or a [bad row](#bad-rows)) files nothing and prints only the error.
+
+### Bad rows
 
 While the inbox holds a bad row, its source cannot be read, so import refuses before filing anything with `inbox_import_blocked`. The one exception is a [closed gap](#closed-gaps), which the import passes over and reports. Do not run two imports concurrently: they can each file the same entry.
 
@@ -185,7 +197,9 @@ A stale list means the relay has published no fresh snapshot—either its host i
 
 With `--json`, `inbox import` returns:
 
-`{"canon", "filed": [{"entry", "item", "unnoted"}], "already": [{"entry", "id", "unnoted"}], "skipped": [{"entry", "reason"}], "deferred": [{"entry", "until"}], "bad": [{"id", "reason"}]}`
+`{"canon", "filed": [{"entry", "item", "unnoted"}], "already": [{"entry", "id", "unnoted"}], "skipped": [{"entry", "reason"}], "deferred": [{"entry", "until"}], "bad": [{"id", "reason"}], "stopped": {"entry", "code", "reason"}}`
+
+`stopped` is `null` unless the import [stopped part-way](#a-failed-store-or-backend).
 
 `bad` holds the [closed gaps](#closed-gaps) the import passed over, and is empty when there are none.
 
@@ -329,7 +343,7 @@ A stored row that fails contract checks (such as one edited by hand, or a `draft
 | `item_not_found` | No item has the given id. |
 | `item_bad` | The named item's stored row fails contract validation. |
 | `item_not_drafted` | `--applied` or `amend --item` used on an item with no draft. |
-| `item_closed` | Attempt to draft, resolve, or apply an already resolved item; or a command backend refusing a keyed `add` for an item closed in its own record. |
+| `item_closed` | Attempt to draft, resolve, or apply an already resolved item; or a command backend refusing a keyed `add` for an item closed in its own record (`inbox import` lists that entry in `skipped` instead of failing). |
 | `item_quote_in_draft` | A draft contains the correction's quote (case and spacing ignored). |
 | `item_other_canon` | `amend --item` run in a canon other than the item's canon. |
 | `item_id_exhausted` | Built-in store reached the maximum decimal id (`2^63 - 1`). |
@@ -339,7 +353,7 @@ A stored row that fails contract checks (such as one edited by hand, or a `draft
 | `scribe_relay_stale` | Valid relay list is older than 10 minutes. |
 | `host_config_invalid` | Data directory `config.toml` failed parsing or `[inbox]` validation. |
 | `item_changed` | Command backend refused `draft` or `resolve` because `expect_state` or `expect_updated` changed. |
-| `inbox_backend_refused` | Command backend returned an unrecognized error code. |
+| `inbox_backend_refused` | Command backend returned an unrecognized error code. On `inbox import`, a refused `add` is listed in `skipped` and does not fail the command. |
 | `inbox_backend_failed` | Command backend failed to start or exited non-zero; on `list`, `show`, `draft`, or `resolve` also ended by a signal, was interrupted, or returned an invalid answer. |
 | `inbox_backend_timeout` | Command backend exceeded `[inbox] timeout` (on `list`, `show`, `draft`, or `resolve`). |
 | `inbox_backend_outcome_unknown` | Command backend `add` timed out, was interrupted or signaled, answered more than 16 MiB, returned unreadable output, or echoed another quote or source. |

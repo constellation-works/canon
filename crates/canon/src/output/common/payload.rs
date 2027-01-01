@@ -6,6 +6,7 @@
 //! or retyping one is a breaking change, pinned by the output goldens. This
 //! shape is deliberately separate from the store's persisted document.
 
+use canon_core::Kind;
 use canon_core::contract::WireItem;
 use serde::Serialize;
 
@@ -36,7 +37,8 @@ pub(crate) struct Output {
     /// One stderr warning per problem the command met but did not fail on.
     pub(crate) warnings: Vec<String>,
     /// Why the command line exits 1 after printing the payload: a report
-    /// that found errors (STD-01 R20). An MCP tool returns the payload alone.
+    /// that found errors, or an import that stopped part-way (STD-01 R20). An
+    /// MCP tool returns the payload alone.
     pub(crate) failure: Option<Failure>,
 }
 
@@ -55,6 +57,15 @@ impl Output {
 /// A failure the payload itself reports, raised after it is printed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Failure {
+    /// An import stopped part-way; the payload says what it did before.
+    Import {
+        /// The kind of what stopped it.
+        kind: Kind,
+        /// Its stable code.
+        code: &'static str,
+        /// One line naming the entry it stopped at and why.
+        message: String,
+    },
     /// A lint of the canon or adopter declaration in `dir` found `errors`
     /// errors.
     Lint {

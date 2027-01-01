@@ -273,6 +273,17 @@ enum SurfaceError {
         /// How it ended.
         why: String,
     },
+    /// An import stopped part-way; its payload, already printed, says what
+    /// it did. The code and kind are those of what stopped it.
+    #[error("{message}")]
+    ImportStopped {
+        /// The kind of what stopped it.
+        kind: Kind,
+        /// Its stable code.
+        code: &'static str,
+        /// One line naming the entry it stopped at and why.
+        message: String,
+    },
     /// A lint found errors; its payload, already printed, lists them.
     #[error(
         "{dir}: {} has {errors} lint error(s)",
@@ -306,6 +317,7 @@ impl SurfaceError {
             Self::CheckFailed { .. } => "check_failed",
             Self::CheckCannotRun { .. } => "check_cannot_run",
             Self::LintFailed { .. } => "lint_failed",
+            Self::ImportStopped { code, .. } => code,
         }
     }
 
@@ -318,6 +330,7 @@ impl SurfaceError {
             Self::Mcp(err) => err.kind(),
             Self::CheckFailed { .. } | Self::LintFailed { .. } => Kind::Refused,
             Self::CheckCannotRun { .. } => Kind::Usage,
+            Self::ImportStopped { kind, .. } => *kind,
         }
     }
 }
@@ -354,6 +367,17 @@ pub(crate) fn lint_failed(dir: &str, errors: usize, adopter: bool) -> Error {
         dir: dir.to_owned(),
         errors,
         adopter,
+    }
+    .into()
+}
+
+/// An import that stopped part-way, as the workspace's error type: the
+/// command printed its payload and exits with its cause's code (STD-01 R20).
+pub(crate) fn import_stopped(kind: Kind, code: &'static str, message: &str) -> Error {
+    SurfaceError::ImportStopped {
+        kind,
+        code,
+        message: message.to_owned(),
     }
     .into()
 }

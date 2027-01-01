@@ -67,6 +67,21 @@ pub(crate) struct InboxImportPayload {
     /// The bad rows passed over: gaps the command backend closed itself,
     /// which name no source.
     pub(crate) bad: Vec<InboxBad>,
+    /// The entry the import stopped at, with why; `null` when it read every
+    /// entry.
+    pub(crate) stopped: Option<InboxStopped>,
+}
+
+/// The entry an import could not file, after which it read no other.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct InboxStopped {
+    /// The scribe entry's id.
+    pub(crate) entry: String,
+    /// The failure's code; `inbox_backend_outcome_unknown` leaves it open
+    /// whether the item was stored.
+    pub(crate) code: &'static str,
+    /// Why.
+    pub(crate) reason: String,
 }
 
 /// An entry filed now.
@@ -161,6 +176,13 @@ pub(super) fn import_table(imported: &InboxImportPayload) -> Table {
             Cell::new(deferred.entry.clone()),
             Cell::new("-"),
             Cell::new(format!("deferred: the owner can cancel it{until}")),
+        ]);
+    }
+    if let Some(stopped) = &imported.stopped {
+        table.push([
+            Cell::new(stopped.entry.clone()),
+            Cell::new("-"),
+            Cell::new(format!("import stopped: {}", stopped.reason)).role(Role::Warn),
         ]);
     }
     table
