@@ -14,7 +14,6 @@ pub(crate) struct InitPayload {
     pub(crate) files: Vec<String>,
 }
 
-/// One row per file written, `FILE`.
 pub(super) fn to_table(init: &InitPayload) -> Table {
     let mut table = Table::new([Column::new("FILE")]);
     for file in &init.files {
