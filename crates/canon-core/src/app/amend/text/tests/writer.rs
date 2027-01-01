@@ -4,9 +4,9 @@
 //! are cheaper and easier to localize on the private writer than through
 //! subprocesses.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::app::amend::text::{Clusters, changelog, check, join, lines, standard, why};
+use crate::app::amend::text::{Clusters, changelog, check, join, lines, standard, template, why};
 
 /// Owned lines.
 fn owned(text: &[&str]) -> Vec<String> {
@@ -207,5 +207,70 @@ Later addendum.
 ## Second
 - **R3.** Third rule.
 "
+    );
+}
+
+#[test]
+fn template_scalar_and_frontmatter_quote_line_breaks_and_flow_delimiters() {
+    assert_eq!(template::scalar("plain"), "plain");
+    for special in ["a\nb", "a\rb", "a,b", "a[0]", "a]b", "a{b", "a}b"] {
+        let rendered = template::scalar(special);
+        assert!(
+            rendered.starts_with('"') && rendered.ends_with('"'),
+            "{special:?} -> {rendered:?}"
+        );
+    }
+    let templates = BTreeMap::from([(
+        "STD-nn.md".to_owned(),
+        "---\nid: STD-nn\ntitle: t\nsummary: s\ntags: [standard]\nversion: 1\n\
+         created_date: d\nupdated_date: d\nlast_validated: d\nrelated: []\n---\n\n\
+         # <title>\n\n## Rules\n\n## Applies to\n"
+            .to_owned(),
+    )]);
+    let tags = vec!["rust,cli".to_owned(), "bad\ntag".to_owned()];
+    let related = vec!["STD-01[a]".to_owned(), "STD-02{b}".to_owned()];
+    let rendered = template::render(
+        &templates,
+        &template::Draft {
+            id: "STD-09",
+            name: "STD-09-sample",
+            title: "Sample",
+            summary: "Sample summary.",
+            intro: None,
+            applies_to: &[],
+            tags: &tags,
+            related: &related,
+            binds: None,
+            rules: Vec::new(),
+            changelog: "initial.".to_owned(),
+            today: "2026-12-31",
+        },
+    )
+    .unwrap();
+    let main = &rendered["STD-09.md"];
+    assert!(
+        main.contains("tags: [standard, \"rust,cli\", \"bad\\ntag\"]\n"),
+        "{main}"
+    );
+    assert!(
+        main.contains("related: [\"STD-01[a]\", \"STD-02{b}\"]\n"),
+        "{main}"
+    );
+}
+
+#[test]
+fn check_and_why_paste_preserve_crlf_line_endings() {
+    let mut gates = lines("| Rule | Gate |\r\n|---|---|\r\n| R1 | review-only |\r\n");
+    check::paste(&mut gates, &[owned(&["R2", "cargo test"])]).unwrap();
+    assert_eq!(
+        join(&gates),
+        "| Rule | Gate |\r\n|---|---|\r\n| R1 | review-only |\r\n| R2 | cargo test |\r\n"
+    );
+
+    let mut reasons = lines("# Why\r\n\r\n- **R1.** First reason.\r\n");
+    why::paste(&mut reasons, &[owned(&["- **R2.** Second reason."])]);
+    assert_eq!(
+        join(&reasons),
+        "# Why\r\n\r\n- **R1.** First reason.\r\n- **R2.** Second reason.\r\n"
     );
 }

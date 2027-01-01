@@ -664,11 +664,14 @@ nothing does not bump.
 | Field | What it takes |
 |---|---|
 | `map` | Old id to new, such as `{"STD-11": "STD-08"}` |
-| `until` | A map from a reissued number to the last version it carried, for a number whose last text is not under `retired/` |
+| `until` | A map from a reissued number to the last version it carried (at least `1`), for a number whose last text is not under `retired/` |
 | `clones` | The directory that holds the adopters' clones, relative to DIR unless absolute |
 
 Without `clones`, no adopter is checked. With it, each declared adopter is read from
 `<clones>/<name>`, at `origin/<branch>` or `origin/HEAD`, as `status --clones` reads them.
+
+A moved standard must not hold an uncommitted version bump; commit or revert it before
+renumbering, or `renumber` refuses as `pending_version_invalid`.
 
 `renumber` does all of this:
 

@@ -177,7 +177,7 @@ pub(in crate::app::amend) fn paste(lines: &mut Vec<String>, entries: &[Vec<Strin
             new.push(String::new());
         }
         new.extend(entry.iter().cloned());
-        lines.splice(at..at, new);
+        splice(lines, at..at, new);
     }
     if lines.last().is_some_and(|line| !line.is_empty()) {
         lines.push(String::new());
