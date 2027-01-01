@@ -108,16 +108,21 @@ def _report(ctx, task_id):
 
 
 def _report_absent(error, task_id):
-    """True when `error` names a missing review report, not another callback failure.
+    """True when Orbit refused the call because this task has no review report.
 
-    The display message is parsed from the whole callback. The stderr excerpt is only its
-    first 2,000 characters, so a longer warning hides the marker there while the message
-    still carries it.
+    Only the refusal decides: `Orbit.call` picks it out of the whole callback and puts it in the
+    message. The stderr excerpt may hold a warning that names the missing report ahead of another
+    failure, so it is not read. The refusal has to open with one of the two forms, for exactly
+    this report; Orbit may add a hint after `;`, and `Orbit.call` the code in parentheses.
     """
-    text = "%s\n%s" % (error.message, str((error.detail or {}).get("stderr", "")))
-    markers = ("not_found: artifact %s of %s" % (REPORT, task_id),
-               "task artifact not found: %s/%s" % (task_id, REPORT))
-    return any(marker in text for marker in markers)
+    refusal = error.message
+    for prefix in ("orbit.task.artifact failed: ", "error: "):
+        if refusal.startswith(prefix):
+            refusal = refusal[len(prefix):]
+    forms = ("task artifact not found: %s/%s" % (task_id, REPORT),
+             "not_found: artifact %s of %s" % (REPORT, task_id))
+    return any(refusal == form or refusal.startswith((form + ";", form + " ("))
+               for form in forms)
 
 
 def not_cited(report):

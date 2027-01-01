@@ -791,22 +791,51 @@ exec '%s' "$@"
         # The excerpt is the warning's head, so absence has to come from the message.
         task_id = self.add_task(status="review", context_files=["file:src/main.rs"])
         warning = self.long_artifact_warning()
-        messages = (
-            None,
-            "not_found: artifact review-report.json of %s" % task_id,
-        )
-        for message in messages:
+        legacy = "not_found: artifact review-report.json of %s" % task_id
+        for preamble, message in (
+            (warning, None),
+            (warning, legacy),
+            (warning + "error: " + legacy + "\n", False),
+        ):
             self.load_db()
-            self.db["artifact_preamble"] = warning
-            if message is None:
-                self.db.pop("artifact_message", None)
-            else:
-                self.db["artifact_message"] = message
+            self.db.update(artifact_preamble=preamble, artifact_message=message)
             self.save_db()
             for request in ({"task_id": task_id}, {}):
                 out = self.ok(self.app, "misses", request)
                 self.assertEqual((out["reports"], out["filed"], out["failed"]), (0, [], []),
                                  message)
+
+    def test_misses_fails_when_the_refusal_is_not_the_absent_report(self):
+        # Only the final refusal decides. A warning that names the missing report, or another
+        # refusal that quotes it or names another artifact, must not skip the task.
+        task_id = self.add_task(status="review", context_files=["file:src/main.rs"])
+        current = "task artifact not found: %s/review-report.json"
+        legacy = "not_found: artifact review-report.json of %s"
+        log = "2026-12-09T04:18:03.163449Z  WARN orbit.core.task: retrying: "
+        warnings = [log + text % task_id + "\n" for text in (current, legacy)]
+        denied = "permission denied: artifact get"
+        for name, preamble, message in (
+            ("current warning", warnings[0], denied),
+            ("legacy warning", warnings[1], denied),
+            ("plain refusal", warnings[0] + "error: " + denied + "\n", False),
+            ("no refusal", warnings[0], False),
+            ("current quoted", "", "gave up after: " + current % task_id),
+            ("legacy quoted", "", "gave up after: " + legacy % task_id),
+            ("current, longer path", "", current % task_id + ".old"),
+            ("legacy, longer task id", "", legacy % (task_id + "0")),
+        ):
+            self.load_db()
+            self.db.update(artifact_preamble=preamble, artifact_message=message)
+            self.save_db()
+            with self.subTest(name, mode="single"):
+                error = self.refused(self.app, "misses", {"task_id": task_id})
+                self.assertEqual(error["code"], "orbit_callback_failed")
+            with self.subTest(name, mode="sweep"):
+                sweep = self.refused(self.app, "misses", {})
+                self.assertEqual(sweep["code"], "misses_incomplete")
+                [failed] = sweep["detail"]["failed"]
+                self.assertEqual((failed["task_id"], failed["code"]),
+                                 (task_id, "orbit_callback_failed"))
 
     def test_an_unrelated_callback_failure_stays_bounded_and_fails(self):
         task_id = self.add_task(status="review", context_files=["file:src/main.rs"])
