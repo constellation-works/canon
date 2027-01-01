@@ -431,8 +431,8 @@ fn bold_lead(line: &str) -> Option<&str> {
 }
 
 /// Every number a span such as `R3`, `R3–R5`, `R3 to R5` or `R1, R4` names.
-/// A range that runs backwards or spans `cite::MAX_RANGE` or more rules is
-/// ignored.
+/// A range that runs backwards or names more than `cite::MAX_RANGE` rules,
+/// counted inclusively (`R1–R1000` names 1,000), is ignored.
 #[must_use]
 pub fn numbers(span: &str) -> Vec<u32> {
     let mut found = Vec::new();
