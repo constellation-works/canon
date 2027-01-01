@@ -13,7 +13,9 @@
 //! app through `app::<app>::exec` and the kit's `cw_app::exec`. So the tool
 //! holds no rule, store call or file access, and its result is the value
 //! `--json` prints ([`Payload`]). A failure is the command's own
-//! error, with the template's code, which the kit answers as a tool error.
+//! error, with the template's code, which the kit answers as a tool error;
+//! a failure the payload itself reports (`Output::failure`) returns the
+//! payload alone.
 //!
 //! The server runs against the runtime `run` started from the environment
 //! `main` captured; this module reads no environment and never writes to

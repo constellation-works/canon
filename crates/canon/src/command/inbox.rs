@@ -16,8 +16,8 @@ use std::path::PathBuf;
 use super::change::{input, written};
 use crate::error::usage_error;
 use crate::output::{
-    InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxLinked, InboxListPayload,
-    InboxSkipped, Output, Payload,
+    Failure, InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxLinked,
+    InboxListPayload, InboxSkipped, InboxStopped, Output, Payload,
 };
 
 pub(super) const INBOX_EXAMPLES: &str = "\
@@ -72,7 +72,11 @@ Examples:
 Each active scribe standard entry no consumer has picked up is filed once,
 as a correction for the canon DIR names, with the owner's words as its quote
 and scribe:<entry id> as its source; its pickup is then noted under the
-author canon. An entry already filed is noted, not filed again.";
+author canon. An entry already filed is noted, not filed again.
+
+An entry that is refused is skipped with its reason. When the inbox fails to
+file one any other way, the import stops there: it prints what it did and the
+entry it stopped at, then exits non-zero with the failure's code.";
 
 /// Arguments to `inbox`.
 #[derive(Debug, Args)]
@@ -255,8 +259,28 @@ pub(super) fn run<R>(
         Err(err) => return (finish(Err(err)), None),
     };
     let (outcome, audit) = inbox::exec(runtime, origin, command).into_parts();
-    let rendered = finish(outcome.map(output));
+    let rendered = finish(outcome.map(output).or_else(stopped_output));
     (rendered, audit.settle())
+}
+
+/// An import that stopped part-way still prints what it did, and then fails
+/// (STD-01 R30). Any other error is returned as it came.
+fn stopped_output(err: Error) -> Result<Output, Error> {
+    let Some(inbox::Error::ImportStopped(stopped)) = err.downcast_ref::<inbox::Error>() else {
+        return Err(err);
+    };
+    let entry = InboxStopped {
+        entry: stopped.entry.clone(),
+        code: stopped.cause.code(),
+        reason: stopped.cause.to_string(),
+    };
+    let mut output = import_output(stopped.imported.clone(), Some(entry));
+    output.failure = Some(Failure::Import {
+        kind: err.kind(),
+        code: err.code(),
+        message: err.to_string(),
+    });
+    Ok(output)
 }
 
 /// The app's command for one verb, or a usage error for an argument the
@@ -385,7 +409,7 @@ pub(super) fn output(outcome: Outcome) -> Output {
             output
         }
         Outcome::Written { id, amended } => written(&amended, Some(id)),
-        Outcome::Imported(imported) => import_output(imported),
+        Outcome::Imported(imported) => import_output(imported, None),
     }
 }
 
@@ -400,8 +424,8 @@ pub(super) fn shadowed_warning(shadowed: usize) -> Option<String> {
 }
 
 /// An import's payload, a warning per unconfirmed pickup, and a notice of
-/// what it did.
-fn import_output(imported: Imported) -> Output {
+/// what it did. `stopped` is the entry it stopped at, when it did.
+fn import_output(imported: Imported, stopped: Option<InboxStopped>) -> Output {
     let Imported {
         canon,
         filed,
@@ -444,6 +468,7 @@ fn import_output(imported: Imported) -> Output {
             })
             .collect(),
         bad: bad.iter().map(InboxBad::from).collect(),
+        stopped,
     };
     let unnoted = payload
         .filed
@@ -465,8 +490,14 @@ fn import_output(imported: Imported) -> Output {
         })
         .collect();
     warnings.extend(payload.bad.iter().map(InboxBad::warning));
+    let stop = payload
+        .stopped
+        .as_ref()
+        .map_or_else(String::new, |stopped| {
+            format!(", stopped at {}", stopped.entry)
+        });
     let notice = format!(
-        "imported {} scribe entries for canon {} ({} filed before, {} skipped, {} deferred), in {}",
+        "imported {} scribe entries for canon {} ({} filed before, {} skipped, {} deferred{stop}), in {}",
         payload.filed.len(),
         payload.canon,
         payload.already.len(),

@@ -62,6 +62,32 @@ sys.exit(0 if changed == 1 else f"no inbox row {row}")
 /// is year -1.
 const OUT_OF_RANGE: [&str; 2] = ["9999-12-31T23:59:59-01:00", "0000-01-01T00:00:00+01:00"];
 
+/// A command backend that files each item it is sent, except the one of
+/// `scribe:standard-2`, whose answer the file `second-add` picks.
+const REFUSING_BACKEND: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+root = os.path.dirname(os.path.abspath(sys.argv[0]))
+items = os.path.join(root, "items.json")
+stored = json.load(open(items)) if os.path.exists(items) else []
+request = json.load(sys.stdin)
+if request["op"] == "list":
+    print(json.dumps({"items": stored}))
+    sys.exit(0)
+item = request["item"]
+mode = os.path.join(root, "second-add")
+if item["source"] == "scribe:standard-2" and os.path.exists(mode):
+    mode = open(mode).read()
+    if mode == "refuse":
+        print(json.dumps({"error": {"code": "too_long", "message": "title refused"}}))
+    elif mode == "garble":
+        print("not JSON")
+    sys.exit(1 if mode == "exit" else 0)
+item["id"] = str(len(stored) + 1)
+with open(items, "w") as out:
+    json.dump(stored + [item], out)
+print(json.dumps({"item": item}))
+"#;
+
 /// The fixture's canon, committed, with the change written beside it.
 fn canon(fx: &Fixture) -> PathBuf {
     let dir = fx.canon("example");
@@ -1265,6 +1291,107 @@ fn an_import_passes_over_only_a_closed_gap_that_names_no_source() {
     let (_, listed) = json(&fx, &dir, &["inbox", "list", "--all"]);
     assert_eq!(listed["items"].as_array().unwrap().len(), 1, "{listed}");
     assert_eq!(listed["bad"], imported["bad"], "{listed}");
+}
+
+/// An `add` the backend refuses skips that entry alone. Any other failed `add`
+/// stops the import, which still names what it filed and the entry it stopped
+/// at, and never calls an unknown outcome filed or skipped.
+#[test]
+fn an_import_isolates_a_refused_entry_and_reports_what_it_filed_before_a_failed_add() {
+    let entry = |id: &str| {
+        serde_json::json!({
+            "id": id, "content": format!("the owner's words in {id}"),
+            "said": "#scribe standard", "quote": null,
+            "project": "global", "cite": {"session": "s-1"},
+            "author": {"kind": "user"},
+            "action": {"picked_up": false, "past_cancel_window": true}
+        })
+    };
+    let entries = |values: &Value| -> Vec<String> {
+        values
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value["entry"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    for (mode, filed, skipped, stopped) in [
+        ("refuse", &["standard-1", "standard-3"][..], 1, None),
+        ("exit", &["standard-1"], 0, Some("inbox_backend_failed")),
+        (
+            "garble",
+            &["standard-1"],
+            0,
+            Some("inbox_backend_outcome_unknown"),
+        ),
+    ] {
+        let fx = Fixture::new();
+        let dir = canon(&fx);
+        let path = fx.fake_scribe(&serde_json::json!({
+            "entries": [entry("standard-1"), entry("standard-2"), entry("standard-3")],
+            "truncated": false
+        }));
+        let program = fx.elsewhere("refusing/backend");
+        support::write_executable(&program, REFUSING_BACKEND);
+        configure_backend(&fx, &program, 30, &[]);
+        std::fs::write(fx.elsewhere("refusing/second-add"), mode).unwrap();
+        let run = |format: &[&str]| {
+            fx.cmd(&["inbox", "import", "--from", "scribe"])
+                .args(format)
+                .current_dir(&dir)
+                .env("PATH", &path)
+                .output_with_deadline()
+                .unwrap()
+        };
+        let exit = i32::from(stopped.is_some());
+
+        let output = run(&["--json"]);
+        let stderr = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(exit), "{mode}: {stderr}");
+        let imported: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(entries(&imported["filed"]), filed, "{mode}: {imported}");
+        assert_eq!(
+            entries(&imported["skipped"]).len(),
+            skipped,
+            "{mode}: {imported}"
+        );
+        let calls = std::fs::read_to_string(path_of(&path).join("calls")).unwrap();
+        assert!(!calls.contains("pickup standard-2"), "{mode}: {calls}");
+        if let Some(code) = stopped {
+            assert_eq!(imported["stopped"]["entry"], "standard-2", "{imported}");
+            assert_eq!(imported["stopped"]["code"], code, "{imported}");
+            let error: Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
+            assert_eq!(error["code"], code, "{stderr}");
+            let message = error["error"].as_str().unwrap();
+            assert!(
+                message.contains("stopped at scribe entry standard-2, after filing 1:"),
+                "{message}"
+            );
+            assert!(!calls.contains("pickup standard-3"), "{mode}: {calls}");
+        } else {
+            assert_eq!(imported["stopped"], Value::Null, "{imported}");
+            assert_eq!(imported["skipped"][0]["entry"], "standard-2");
+            let reason = imported["skipped"][0]["reason"].as_str().unwrap();
+            assert!(reason.contains("title refused (too_long)"), "{reason}");
+        }
+
+        // The text form of a later run: what is filed is found by its source,
+        // and the same entry fails the same way.
+        let table = run(&["--format", "table"]);
+        let out = text(&table.stdout);
+        assert_eq!(table.status.code(), Some(exit), "{mode}: {out}");
+        let row = out
+            .lines()
+            .find(|line| line.starts_with("standard-2"))
+            .unwrap_or_else(|| panic!("{mode}: {out}"));
+        let result = if stopped.is_some() {
+            "import stopped: inbox backend"
+        } else {
+            "skipped: inbox backend"
+        };
+        assert!(row.contains(result), "{mode}: {row}");
+        assert!(out.contains("filed before"), "{mode}: {out}");
+    }
 }
 
 /// A cli import whose scribe refuses every pickup warns on each run, retries

@@ -6,6 +6,10 @@
 //! its pickup is noted under the author `canon`; an item already holding
 //! its source (`scribe:<entry id>`) is not filed again, only noted or
 //! queued, so a run that stopped between the two never files an entry twice.
+//!
+//! An entry that is refused, by its own fields or by the command backend, is
+//! skipped and the next is read. Any other failure to file one stops the
+//! import, which reports what it did and the entry it stopped at.
 
 use canon_store::Stored;
 use canon_store::contract::ItemId;
@@ -14,11 +18,11 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::backend::{Access, Inbox, Rows};
+use super::backend::{Access, BackendError, Inbox, Rows};
 use super::file::{canon_of, filed};
 use super::relay::{Relay, RelayError};
 use super::scribe::{self, Listing};
-use super::{Deferred, Error, Filed, Imported, Linked, Outcome, Skipped, Unnoted};
+use super::{Deferred, Error, Filed, Imported, Linked, Outcome, Skipped, Stopped, Unnoted};
 use crate::composition::Ctx;
 use crate::redact::Redactor;
 use crate::script::{CALL_VARS, Call, CallError, DiagnosticSource, Diagnostics, Why};
@@ -171,7 +175,30 @@ fn file_entries(
                 });
                 continue;
             }
-            Err(err) => return Err(err),
+            // The backend answered, and refused this item (STD-02 R32).
+            Err(err @ Error::Backend(BackendError::Refused { .. })) => {
+                tracing::warn!(entry = %entry.id, error = %err, "scribe entry refused");
+                imported.skipped.push(Skipped {
+                    entry: entry.id.clone(),
+                    reason: err.to_string(),
+                });
+                continue;
+            }
+            // The inbox failed, or may or may not have stored the item: no
+            // further entry is sent to it.
+            Err(cause) => {
+                tracing::warn!(
+                    entry = %entry.id,
+                    filed = imported.filed.len(),
+                    error = %cause,
+                    "scribe import stopped"
+                );
+                return Err(Error::ImportStopped(Box::new(Stopped {
+                    imported,
+                    entry: entry.id.clone(),
+                    cause,
+                })));
+            }
         };
         known.insert(entry.source(), item.id.clone());
         let unnoted = pickup(&entry.id);

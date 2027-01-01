@@ -179,6 +179,19 @@ pub struct Imported {
     pub path: PathBuf,
 }
 
+/// An import that could not go on: what it did before it stopped, and the
+/// entry it could not file. Entries after that one were not read.
+#[derive(Debug)]
+pub struct Stopped {
+    /// What the import did before it stopped.
+    pub imported: Imported,
+    /// The id of the entry it stopped at: not filed, unless `cause` is an
+    /// unknown outcome, which leaves that open.
+    pub entry: String,
+    /// Why filing it failed.
+    pub cause: Error,
+}
+
 /// An entry filed now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Filed {
@@ -347,6 +360,17 @@ pub enum Error {
         /// The store or command.
         path: PathBuf,
     },
+    /// An import stopped at an entry the inbox failed to file. Its code and
+    /// kind are the cause's own.
+    ///
+    /// No `#[source]`: the format string already includes the cause.
+    #[error(
+        "inbox import stopped at scribe entry {}, after filing {}: {}",
+        .0.entry,
+        .0.imported.filed.len(),
+        .0.cause
+    )]
+    ImportStopped(Box<Stopped>),
     /// The deployment's `config.toml` in the data directory does not parse.
     #[error("{}: {reason}", path.display())]
     HostConfig {
@@ -395,6 +419,7 @@ impl Error {
             Self::Declaration { code, .. } => code,
             Self::IdExhausted { .. } => "item_id_exhausted",
             Self::ImportBlocked { .. } => "inbox_import_blocked",
+            Self::ImportStopped(stopped) => stopped.cause.code(),
             Self::HostConfig { .. } => "host_config_invalid",
             Self::Backend(err) => err.code(),
             Self::Scribe(err) if err.timed_out() => "scribe_timeout",
@@ -434,6 +459,7 @@ impl Error {
             Self::Amend(err) => err.kind(),
             Self::Worktree(err) => err.kind(),
             Self::Store(err) => err.kind(),
+            Self::ImportStopped(stopped) => stopped.cause.kind(),
         }
     }
 }
@@ -463,6 +489,7 @@ impl From<Error> for cw_base::Error {
             | Error::Declaration { .. }
             | Error::IdExhausted { .. }
             | Error::ImportBlocked { .. }
+            | Error::ImportStopped(_)
             | Error::HostConfig { .. }
             | Error::Backend(_)
             | Error::Scribe(_)

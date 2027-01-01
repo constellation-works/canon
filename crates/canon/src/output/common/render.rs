@@ -45,6 +45,11 @@ pub(crate) fn finish<O: Write, E: Write>(
     }
     match &output.failure {
         None => ExitCode::SUCCESS,
+        Some(Failure::Import {
+            kind,
+            code,
+            message,
+        }) => report(sink, &error::import_stopped(*kind, code, message)),
         Some(Failure::Lint {
             dir,
             errors,
