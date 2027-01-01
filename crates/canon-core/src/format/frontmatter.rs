@@ -61,7 +61,10 @@ pub fn fields(text: &str) -> Fields {
         let decoded = value
             .strip_prefix("!!str")
             .filter(|rest| rest.starts_with([' ', '\t']))
-            .and_then(|rest| double_quoted(rest.trim_start_matches([' ', '\t'])).ok())
+            .and_then(|rest| {
+                let token = rest.trim_start_matches([' ', '\t']);
+                double_quoted(strip_comment(token).trim_end()).ok()
+            })
             .map_or_else(|| unquote(value).to_owned(), |scalar| scalar.text);
         found.insert(key.to_owned(), decoded);
     }
