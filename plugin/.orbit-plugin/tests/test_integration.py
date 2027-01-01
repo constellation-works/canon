@@ -746,6 +746,13 @@ exec '%s' "$@"
         self.assertEqual(again["filed"], [])
         self.assertEqual(len(self.load_db()["frictions"]), 1)
 
+    def test_misses_ignores_missing_report_in_single_and_sweep(self):
+        task_id = self.add_task(status="review", context_files=["file:src/main.rs"])
+        self.save_db()
+        for request in ({"task_id": task_id}, {}):
+            out = self.ok(self.app, "misses", request)
+            self.assertEqual((out["reports"], out["filed"], out["failed"]), (0, [], []))
+
     # intake, amend
 
     def relay(self, name="spool"):
@@ -1018,6 +1025,22 @@ exec '%s' "$@"
         shutil.rmtree(os.path.join(self.state, "intake"))
         self.assertEqual(self.ok(self.canon_dir, "intake")["filed"], [pair])
         self.assertEqual(len(self.load_db()["tasks"]), 2)
+
+    def test_intake_refuses_truncated_listing_before_duplicating_a_hidden_pair(self):
+        self.ok(self.app, "gap", {"rule": "STD-01@1 §R1", "text": "Ids may be URLs.",
+                                  "correction": {"quote": "a URL is fine", "source": "chat"}})
+        pair = self.ok(self.canon_dir, "intake")["filed"][0]
+        db = self.load_db()
+        existing = list(db["tasks"])
+        db["tasks"] = [{"id": "old-%d" % i, "status": "done", "tags": ["canon-intake"]}
+                       for i in range(500)] + existing
+        self.save_db()
+        shutil.rmtree(os.path.join(self.state, "intake"))
+        self.assertEqual(self.refused(self.canon_dir, "intake")["code"], "too_many_intake_tasks")
+        self.assertEqual(self.load_db()["tasks"][-2:], existing)
+        self.assertEqual(len(self.load_db()["tasks"]), 502)
+        self.assertEqual({task["id"] for task in existing},
+                         {pair["decision_task"], pair["amend_task"]})
 
     def test_intake_holds_the_amend_task_when_the_owner_approves_the_text(self):
         correction = {"rule": "STD-01@1 §R1", "correction": {"quote": "a URL is fine",

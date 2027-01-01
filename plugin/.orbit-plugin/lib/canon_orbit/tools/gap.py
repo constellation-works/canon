@@ -55,25 +55,28 @@ def file_miss(ctx, request, task_id, pins=None):
     std_id, rule = match.group(1), match.group(2)
     pins = pins or notes.Pins(ctx)
     notes.require_rule(pins, std_id, rule)
-    task = ctx.orbit.call("orbit.task.show", {"id": task_id,
-                                              "fields": ["id", "status", "comments", "terminal"]})
-    if task.get("terminal") or task.get("status") in notes.TERMINAL:
-        raise ToolError("task_terminal", "task %s is %s; a miss is filed on a task still open"
-                        % (task_id, task.get("status") or "terminal"))
-    note = notes.latest_note(task.get("comments"))
-    if note is not None and rule in note["citations_by_source"]["review"].get(std_id, []):
-        raise ToolError("already_recorded",
-                        "%s §%s is already on %s's standards note as a review citation"
-                        % (std_id, rule, task_id))
-    record = _record_path(ctx, task_id, std_id, rule)
-    item = _recorded(record)
-    if item is None:
-        args = _args(ctx, request, request.get("at") or task_id) + ["--miss"]
-        item, _ = ctx.canon.call(args, cwd=ctx.workspace_root)
-        _record(record, item)
     with ctx.lock("bind"):
+        task = ctx.orbit.call("orbit.task.show", {"id": task_id,
+                                                  "fields": ["id", "status", "comments", "terminal"]})
+        if task.get("terminal") or task.get("status") in notes.TERMINAL:
+            raise ToolError("task_terminal", "task %s is %s; a miss is filed on a task still open"
+                            % (task_id, task.get("status") or "terminal"))
+        note = notes.latest_note(task.get("comments"))
+        if note is not None and rule in note["citations_by_source"]["review"].get(std_id, []):
+            raise ToolError("already_recorded",
+                            "%s §%s is already on %s's standards note as a review citation"
+                            % (std_id, rule, task_id))
+        record = _record_path(ctx, task_id, std_id, rule)
+        item = _recorded(record)
+        if item is None:
+            args = _args(ctx, request, request.get("at") or task_id) + ["--miss"]
+            item, _ = ctx.canon.call(args, cwd=ctx.workspace_root)
+            _record(record, item)
         bound = notes.bind_one(ctx, pins, task_id, {std_id: [rule]})
-    os.remove(record)
+        try:
+            os.remove(record)
+        except FileNotFoundError:
+            pass
     return {"item": item, "miss": {"task_id": task_id, "standard": std_id, "rule": rule,
                                    "bind": bound}}
 

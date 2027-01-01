@@ -166,7 +166,11 @@ def artifact(db, request):
         fail("the fake serves artifact get only")
     content = db["artifacts"].get("%s/%s" % (request["id"], request["path"]))
     if content is None:
-        fail("not_found: artifact %s of %s" % (request["path"], request["id"]))
+        print(json.dumps({"code": "plugin_broker_call_failed",
+                          "message": "task artifact not found: %s/%s; absent"
+                                     % (request["id"], request["path"]),
+                          "retryable": False}), file=sys.stderr)
+        sys.exit(1)
     return {"content": content}
 
 

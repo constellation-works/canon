@@ -81,9 +81,11 @@ def refusal(out, err, code):
             value = json.loads(line)
         except ValueError:
             continue
-        if isinstance(value, dict) and isinstance(value.get("error"), str):
+        message = (value.get("error") if isinstance(value.get("error"), str)
+                   else value.get("message")) if isinstance(value, dict) else None
+        if isinstance(message, str):
             code_name = value.get("code")
-            text = value["error"] + (" (%s)" % code_name if isinstance(code_name, str) else "")
+            text = message + (" (%s)" % code_name if isinstance(code_name, str) else "")
             return text[:300]
     plain = [line for line in lines if not LOG_LINE.match(line)]
     return (plain[-1] if plain else "exit %d" % code)[:300]

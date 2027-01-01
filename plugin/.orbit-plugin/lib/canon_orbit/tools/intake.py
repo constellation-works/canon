@@ -12,7 +12,7 @@ ordinary agent work that needs no plugin tool (RB-22 step 2b). With `amend_appro
 answer is not enough: the amend task is filed on hold until the owner approves the exact text, so
 no automatic run starts it. Filed pairs are recorded under plugin
 state, and the tasks are found again by the tag that carries the item's id, so a lost reply files
-nothing twice.
+nothing twice. A truncated Orbit task listing fails closed before filing a pair.
 
 A relay list whose `pulled_at` is older than its freshness limit is stale: the relay has
 published no fresh list in that time. A powered-off relay is one cause, expected when its owner is
@@ -195,6 +195,9 @@ def _known_tasks(ctx):
     """`{item tag: task id}` from the tasks this intake filed, any status. A title names no task."""
     listed = ctx.orbit.call("orbit.task.list", {"tag": ["canon-intake"], "limit": LIST_LIMIT,
                                                 "fields": ["id", "tags"]})
+    if listed.get("truncated"):
+        raise ToolError("too_many_intake_tasks",
+                        "intake task listing is truncated; cannot safely identify existing pairs")
     known = {}
     for task in listed.get("tasks") or ():
         if not task.get("id"):

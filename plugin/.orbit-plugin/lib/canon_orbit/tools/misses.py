@@ -96,7 +96,9 @@ def _report(ctx, task_id):
         got = ctx.orbit.call("orbit.task.artifact", {"action": "get", "id": task_id,
                                                      "path": REPORT})
     except ToolError as error:
-        if "not_found" in str((error.detail or {}).get("stderr", "")):
+        stderr = str((error.detail or {}).get("stderr", ""))
+        if ("not_found: artifact %s of %s" % (REPORT, task_id) in stderr
+                or "task artifact not found: %s/%s" % (task_id, REPORT) in stderr):
             return None
         raise
     try:
