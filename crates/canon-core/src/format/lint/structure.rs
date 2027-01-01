@@ -1072,8 +1072,12 @@ fn edges(
 /// than `merged_into` (a loop of merges alone is `merge_invalid`'s), reported
 /// as one simple cycle rotated to its least id.
 ///
-/// Uses iterative Tarjan's SCC so acyclic diamond DAGs and deep forwarding
-/// chains stay linear in graph size and bounded in call-stack depth.
+/// Uses iterative Tarjan's SCC with an explicit heap stack: native
+/// call-stack depth stays bounded however deep a forwarding chain runs,
+/// and the SCC walk examines each edge once instead of enumerating paths,
+/// so a diamond DAG with exponentially many paths costs one visit per
+/// vertex and edge. `BTreeMap` lookups during the walk and sorting each
+/// component's members add logarithmic factors on top of that walk.
 fn cycles(graph: &BTreeMap<String, Vec<(String, bool)>>) -> Vec<Vec<String>> {
     let nodes: Vec<&str> = graph.keys().map(String::as_str).collect();
     let node_ids: BTreeMap<&str, usize> = nodes
