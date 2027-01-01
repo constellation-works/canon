@@ -413,7 +413,7 @@ the file.
 | Code | Cause |
 |---|---|
 | `version_conflict` | `expect_version` is not the version at `HEAD` |
-| `pending_version_invalid` | The working tree holds neither the committed version nor one uncommitted bump |
+| `pending_version_invalid` | The working tree holds neither the committed version nor one uncommitted bump, or a standard `renumber` would move holds one uncommitted bump |
 | `version_exhausted` | The standard or canon principles are at the maximum version and the change requires a bump |
 
 #### The canon

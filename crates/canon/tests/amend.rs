@@ -1312,6 +1312,23 @@ fn create_without_clusters_and_create_refusals() {
     ] {
         canon.refused("invalid_input", with(field, value));
     }
+    // The unsupported-field refusals point at the amend command reference
+    // that lists each op's fields, not the docs/reference.md index.
+    let error = canon.refused("invalid_input", with("subgroup", json!("rust")));
+    assert!(
+        error["error"].as_str().is_some_and(|message| message
+            .contains("subgroup does not apply to create")
+            && message.contains("docs/reference/amend.md")),
+        "{error}"
+    );
+    let error = canon.refused("invalid_input", with("map", json!({"STD-11": "STD-08"})));
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("map does not apply to this op")
+                && message.contains("docs/reference/amend.md")),
+        "{error}"
+    );
     let quoted = canon.amend(json!({
         "op": "create", "expect_version": 0, "slug": "quoted-lists", "title": "Quoted lists",
         "summary": "Quotes flow delimiters safely.", "changelog": "initial publication, R1.",
