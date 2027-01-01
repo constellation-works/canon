@@ -957,6 +957,10 @@ fn block_openers_after_a_blockquote_are_not_lazy_continuations() {
             "table_header_and_delimiter_only",
             "> Note\n| a | b |\n| - | - |\n",
         ),
+        (
+            "table_empty_single_cell_header",
+            "> Note\n||\n| --- |\n| value |\n",
+        ),
         ("unordered_list", "> Note\n- first\n- second\n"),
         ("ordered_list", "> Note\n1. first\n2. second\n"),
     ];
@@ -1022,6 +1026,16 @@ fn block_openers_after_a_blockquote_are_not_lazy_continuations() {
         (
             "bare_pipe_with_delimiter",
             "> Note\n|\n| --- |\n",
+            "paragraph",
+        ),
+        (
+            "empty_cell_row_as_delimiter",
+            "> Note\n| a |\n||\n",
+            "paragraph",
+        ),
+        (
+            "table_empty_header_column_mismatch",
+            "> Note\n||\n| --- | --- |\n",
             "paragraph",
         ),
         (
