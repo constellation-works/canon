@@ -1069,8 +1069,10 @@ fn edges(
 }
 
 /// Each strongly connected component of `graph` that holds an edge other
-/// than `merged_into` (a loop of merges alone is `merge_invalid`'s), reported
-/// as one simple cycle rotated to its least id.
+/// than `merged_into` (a loop of merges alone is left to `merge_invalid`,
+/// whose per-entry check `lint_rule_entry` skips — `index_extra` there —
+/// when a member has no rule bullet), reported as one simple cycle
+/// rotated to its least id.
 ///
 /// Uses iterative Tarjan's SCC with an explicit heap stack: native
 /// call-stack depth stays bounded however deep a forwarding chain runs,

@@ -698,7 +698,7 @@ Section 9.9 lists the codes format 2 adds.
 | `index_extra` | error | A table in `rules.toml` names no rule bullet |
 | `index_invalid` | error | `rules.toml` is not TOML, a table breaks section 4, or a value that section 4 or 9.4 says holds no control character has one |
 | `index_mismatch` | error | `state` or `cluster` disagrees with the bullet |
-| `merge_invalid` | error | `merged_into` names no rule of the same standard, sits on a live rule, or its chain loops or ends at no live rule |
+| `merge_invalid` | error | `merged_into` on an entry that has a rule bullet names no rule of the same standard, sits on a live rule, or its chain loops or ends at no live rule |
 | `script_missing` | error | A `portable` rule's `script` does not exist under `checks/` |
 | `script_unused` | error | A script under `checks/` is named by no rule |
 | `ref_unstated` | error | A `refs` value does not appear in the rule's `why.md` entry |
@@ -1059,7 +1059,7 @@ too).
 | `forward_invalid` | error | `lint` | A `moved_to` or `retired … rules` target is not a rule or a canon principle the canon defined, a live rule has `moved_to`, a `rules` map misses a number, or `relocated` names a number the map lacks |
 | `renumbering_invalid` | error | `lint` | `[canon.renumbering]` has a `date` that is not `YYYY-MM-DD`, or a `map` entry that does not move one standard id to another or gives one number to two standards |
 | `renumbering_invalid` | error | `lint` | A `retired` entry has `until` for a number the map gives to no standard |
-| `forward_cycle` | error | `lint` | The forwarding graph (`merged_into`, `moved_to`, `retired … rules`, `Replaced by`) has a strongly connected component holding an internal edge other than `merged_into`; one representative simple cycle is reported for each such component. A component whose internal edges are all `merged_into` is not reported here — its loop is `merge_invalid` (section 8) — and an edge other than `merged_into` entering a component from outside does not qualify it |
+| `forward_cycle` | error | `lint` | The forwarding graph (`merged_into`, `moved_to`, `retired … rules`, `Replaced by`) has a strongly connected component holding an internal edge other than `merged_into`; one representative simple cycle is reported for each such component. A component whose internal edges are all `merged_into` is not reported here — its loop is `merge_invalid` (section 8) for each member that has a rule bullet, while a member with no bullet is `index_extra` (section 8) instead and is not merge-checked, so a loop whose members all lack bullets draws no `merge_invalid` — and an edge other than `merged_into` entering a component from outside does not qualify it |
 | `script_parts` | error | `lint` | A script under `checks/` is named by rules of two parts |
 | `index_stale` | error | `lint` | `INDEX.md` differs from a fresh generation (the first differing line is named), or does not open with the generator line; an editorial `canon amend` rewrites it |
 | `principles_invalid` | error | `lint` | The principles' frontmatter, ids or bullets cannot be read, or an id is defined twice |
