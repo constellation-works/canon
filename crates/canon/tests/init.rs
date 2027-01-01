@@ -29,6 +29,14 @@ use std::process::Output;
 use support::CommandDeadline as _;
 use support::Fixture;
 
+/// The variable that loads [`publication_probe`]'s library into the CLI.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const PRELOAD: &str = if cfg!(target_os = "macos") {
+    "DYLD_INSERT_LIBRARIES"
+} else {
+    "LD_PRELOAD"
+};
+
 /// The goldens folder.
 fn goldens() -> Goldens {
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
@@ -286,7 +294,7 @@ exec "$0" init my-rules --json
 /// Pause the real CLI immediately before publishing the declaration, or
 /// before renaming the completed staging directory. The peer finishes its
 /// writes before the syscall resumes, independent of scheduling.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn publication_probe(fx: &Fixture) -> std::path::PathBuf {
     let source = fx.elsewhere("publication.c");
     let library = fx.elsewhere("publication.so");
@@ -297,9 +305,26 @@ fn publication_probe(fx: &Fixture) -> std::path::PathBuf {
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+/* dyld leaves calls from the interposing image alone, so a hook reaches the
+ * original by its own name there. */
+#ifdef __APPLE__
+#define HOOK(name) probe_##name
+#define REAL(name) name
+#define INTERPOSE(name) \
+    __attribute__((used)) static struct { const void *hook; const void *original; } \
+    interpose_##name __attribute__((section("__DATA,__interpose"))) = { \
+        (const void *)&probe_##name, (const void *)&name };
+#else
+#define HOOK(name) name
+#define REAL(name) ((__typeof__(&name))dlsym(RTLD_NEXT, #name))
+#define INTERPOSE(name)
+#endif
 
 static int pause_publication(void) {
     int fd = open(getenv("INIT_READY"), O_WRONLY | O_CREAT | O_EXCL, 0600);
@@ -326,60 +351,83 @@ static int declaration_unlink(const char *path) {
         && !strcmp(name ? name + 1 : path, "canon.toml");
 }
 
-int unlink(const char *path) {
-    int (*real_unlink)(const char *) = dlsym(RTLD_NEXT, "unlink");
+int HOOK(unlink)(const char *path) {
     if (declaration_unlink(path)) {
         errno = EACCES;
         return -1;
     }
-    return real_unlink(path);
+    return REAL(unlink)(path);
 }
+INTERPOSE(unlink)
 
-int linkat(int from_fd, const char *from, int to_fd, const char *to, int flags) {
-    int (*real_linkat)(int, const char *, int, const char *, int) = dlsym(RTLD_NEXT, "linkat");
+int HOOK(linkat)(int from_fd, const char *from, int to_fd, const char *to, int flags) {
     const char *name = strrchr(to, '/');
     if (strcmp(name ? name + 1 : to, "canon.toml"))
-        return real_linkat(from_fd, from, to_fd, to, flags);
+        return REAL(linkat)(from_fd, from, to_fd, to, flags);
     if (getenv("INIT_AFTER_LINK")) {
-        int result = real_linkat(from_fd, from, to_fd, to, flags);
+        int result = REAL(linkat)(from_fd, from, to_fd, to, flags);
         if (!result) {
             pause_publication();
             fail_sync = 1;
         }
         return result;
     }
-    if (!getenv("INIT_STAGE")) {
+    if (!getenv("INIT_STAGE") && !getenv("INIT_BEFORE_CLAIM") && !getenv("INIT_BEFORE_RENAME")) {
         if (pause_publication() < 0 || getenv("INIT_FAIL")) {
             errno = EIO;
             return -1;
         }
     }
-    return real_linkat(from_fd, from, to_fd, to, flags);
+    return REAL(linkat)(from_fd, from, to_fd, to, flags);
+}
+INTERPOSE(linkat)
+
+static int template(const char *to) {
+    const char *name = strrchr(to, '/');
+    return !strcmp(name ? name + 1 : to, "_template");
 }
 
-int rename(const char *from, const char *to) {
-    int (*real_rename)(const char *, const char *) = dlsym(RTLD_NEXT, "rename");
-    const char *name = strrchr(to, '/');
-    int template = !strcmp(name ? name + 1 : to, "_template");
+/* Init takes the name `_template` with its first mkdir or rename there. */
+static int before_claim(const char *to) {
+    static int claimed;
+    if (claimed || !template(to) || !getenv("INIT_BEFORE_CLAIM")) return 0;
+    claimed = 1;
+    return pause_publication();
+}
+
+int HOOK(mkdir)(const char *path, mode_t mode) {
+    if (before_claim(path)) {
+        errno = EIO;
+        return -1;
+    }
+    return REAL(mkdir)(path, mode);
+}
+INTERPOSE(mkdir)
+
+int HOOK(rename)(const char *from, const char *to) {
     if (removal(to)) {
         errno = EACCES;
         return -1;
     }
-    if (template && getenv("INIT_STAGE")) {
+    if (template(to) && getenv("INIT_STAGE")) {
         pause_publication();
         errno = EIO;
         return -1;
     }
-    int result = real_rename(from, to);
-    if (!result && template && getenv("INIT_AFTER_RENAME")) {
+    if (before_claim(to) || (template(to) && getenv("INIT_BEFORE_RENAME") && pause_publication())) {
+        errno = EIO;
+        return -1;
+    }
+    int result = REAL(rename)(from, to);
+    if (!result && template(to) && getenv("INIT_AFTER_RENAME")) {
         pause_publication();
         fail_sync = 1;
     }
     return result;
 }
+INTERPOSE(rename)
 
-int fsync(int fd) {
-    int (*real_fsync)(int) = dlsym(RTLD_NEXT, "fsync");
+int HOOK(fsync)(int fd) {
     if (fail_sync) {
         fail_sync = 0;
         if (getenv("INIT_FAIL_UNDO_SYNC")) {
@@ -393,21 +441,118 @@ int fsync(int fd) {
         errno = EIO;
         return -1;
     }
-    return real_fsync(fd);
+    return REAL(fsync)(fd);
 }
+INTERPOSE(fsync)
 "#,
     )
     .unwrap();
-    let built = fx
-        .command("cc")
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&library)
-        .arg(&source)
-        .arg("-ldl")
-        .output_with_deadline()
-        .unwrap();
+    let mut cc = fx.command("cc");
+    if cfg!(target_os = "macos") {
+        cc.arg("-dynamiclib");
+    } else {
+        cc.args(["-shared", "-fPIC"]);
+    }
+    cc.arg("-o").arg(&library).arg(&source);
+    if cfg!(target_os = "linux") {
+        cc.arg("-ldl");
+    }
+    let built = cc.output_with_deadline().unwrap();
     assert!(built.status.success(), "{}", text(&built.stderr));
     library
+}
+
+/// Another writer can take `_template` after init found it vacant. What it
+/// puts there is kept and reported, an empty directory included, which a plain
+/// rename would replace. Left vacant, the same pause publishes everything, and
+/// a rename that fails leaves no directory behind.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn init_keeps_what_another_writer_puts_at_the_template_before_the_rename() {
+    use std::os::unix::fs::MetadataExt as _;
+    use support::pause::{Release, within_wait};
+
+    let fx = Fixture::new();
+    let parent = work(&fx);
+    let library = publication_probe(&fx);
+    let plain = run_in(&fx, &parent, &["init", "my-rules", "plain"]);
+    assert!(plain.status.success(), "{}", text(&plain.stderr));
+    for (case, pause, code) in [
+        ("vacant", "INIT_BEFORE_CLAIM", None),
+        ("empty-directory", "INIT_BEFORE_CLAIM", Some("canon_exists")),
+        ("added-entry", "INIT_BEFORE_RENAME", Some("canon_exists")),
+        ("file", "INIT_BEFORE_RENAME", Some("canon_exists")),
+        ("failed-rename", "INIT_STAGE", Some("io_failed")),
+        ("failed-rename-added-entry", "INIT_STAGE", Some("io_failed")),
+    ] {
+        let root = parent.join(case);
+        let standards = root.join("docs/standards");
+        let template = standards.join("_template");
+        let ready = fx.elsewhere(&format!("{case}.ready"));
+        let release = fx.elsewhere(&format!("{case}.release"));
+        let mut cmd = fx.cmd(&["init", "my-rules", case, "--json"]);
+        cmd.current_dir(&parent)
+            .env(PRELOAD, &library)
+            .env(pause, "1")
+            .env("INIT_READY", &ready)
+            .env("INIT_RELEASE", &release)
+            .stderr(std::process::Stdio::piped());
+        let mut child = cmd.spawn_guarded().unwrap();
+        let mut release = Release::new(&release);
+        within_wait(&mut child, &ready).unwrap();
+        let mut expected = BTreeMap::new();
+        match case {
+            "empty-directory" => std::fs::create_dir(&template).unwrap(),
+            "added-entry" | "failed-rename-added-entry" => {
+                std::fs::write(template.join("peer.md"), b"peer\n").unwrap();
+                expected.insert("_template/peer.md".to_owned(), b"peer\n".to_vec());
+            }
+            "file" => {
+                std::fs::remove_dir(&template).unwrap();
+                std::fs::write(&template, b"peer\n").unwrap();
+                expected.insert("_template".to_owned(), b"peer\n".to_vec());
+            }
+            _ => {}
+        }
+        let peer = (case != "vacant" && case != "failed-rename")
+            .then(|| std::fs::metadata(&template).unwrap().ino());
+        release.signal();
+        let out = child.finish();
+        let Some(code) = code else {
+            assert!(out.status.success(), "{case}: {}", text(&out.stderr));
+            assert_eq!(files(&root), files(&parent.join("plain")), "{case}");
+            continue;
+        };
+        assert_eq!(out.status.code(), Some(1), "{case}: {}", text(&out.stderr));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], code, "{case}: {error}");
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.contains("docs/standards/_template"),
+            "{case}: {message}"
+        );
+        assert_eq!(
+            message.ends_with("; review before retrying: docs/standards/_template"),
+            case == "failed-rename-added-entry",
+            "{case}: {message}"
+        );
+        let Some(peer) = peer else {
+            assert!(!root.exists(), "{case}: init left a directory");
+            continue;
+        };
+        assert_eq!(std::fs::metadata(&template).unwrap().ino(), peer, "{case}");
+        assert!(!root.join("canon.toml").exists(), "{case}");
+        assert_eq!(files(&standards), expected, "{case}");
+        let left: Vec<_> = std::fs::read_dir(&standards)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            left,
+            ["_template"],
+            "{case}: init left its staging directory"
+        );
+    }
 }
 
 #[test]
@@ -445,7 +590,7 @@ fn init_rollback_keeps_peer_changes_and_removes_unchanged_owned_entries() {
         };
         let mut cmd = fx.cmd(&["init", "my-rules", &argument, "--json"]);
         cmd.current_dir(&parent)
-            .env("LD_PRELOAD", &library)
+            .env(PRELOAD, &library)
             .env("INIT_READY", &ready)
             .env("INIT_RELEASE", &release)
             .stderr(std::process::Stdio::piped());
@@ -465,10 +610,9 @@ fn init_rollback_keeps_peer_changes_and_removes_unchanged_owned_entries() {
         let template = if case == "edited-stage" {
             std::fs::read_dir(&standards)
                 .unwrap()
-                .next()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| !path.ends_with("_template"))
                 .unwrap()
-                .unwrap()
-                .path()
         } else {
             standards.join("_template")
         };
@@ -598,7 +742,7 @@ fn init_retries_cleanly_or_names_what_is_left_after_a_failure_past_publication()
             let before = files(&root);
             let mut cmd = fx.cmd(&["init", "my-rules", &case, "--json"]);
             cmd.current_dir(&parent)
-                .env("LD_PRELOAD", &library)
+                .env(PRELOAD, &library)
                 .env("INIT_READY", fx.elsewhere(&format!("{case}.ready")))
                 .env("INIT_RELEASE", &release)
                 .env(step, "1");
@@ -667,7 +811,7 @@ fn init_folds_declaration_undo_failures_into_rollback_failed() {
         let out = fx
             .cmd(&["init", "my-rules", case, "--json"])
             .current_dir(&parent)
-            .env("LD_PRELOAD", &library)
+            .env(PRELOAD, &library)
             .env("INIT_READY", fx.elsewhere(&format!("{case}.ready")))
             .env("INIT_RELEASE", &release)
             .env("INIT_AFTER_LINK", "1")

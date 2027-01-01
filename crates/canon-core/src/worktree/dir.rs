@@ -221,25 +221,58 @@ impl Worktree {
     }
 
     /// Rename the directory `from` to `to`, which must not exist, and make
-    /// the rename durable.
+    /// the rename durable. The check and the rename are separate, so on Unix
+    /// an empty directory another writer creates between them is replaced.
     ///
     /// # Errors
     ///
     /// [`Error`] when either path leaves the root or crosses a link, `to`
     /// is already there, or the rename fails.
     pub fn rename_dir(&self, from: &str, to: &str) -> Result<(), Error> {
-        self.rename_dir_with(from, to, || {})
+        let source_dir = self.contained(from)?;
+        let target = self.contained(to)?;
+        self.rename_vacant(&source_dir, &target, to)?;
+        sync_renamed(&source_dir, &target, to)
     }
 
-    /// Track the created directory's new name even if syncing the rename fails.
+    /// Rename a created directory to `to`, keeping anything another writer
+    /// has there, and make the rename durable. `dir` takes its new name even
+    /// if that sync fails.
+    ///
+    /// On Unix `to` is first claimed by creating it exclusively, and the
+    /// rename then replaces that empty claim. Two limits follow:
+    ///
+    /// - A writer that removes the claim and creates its own empty directory
+    ///   in its place before the rename can still lose that directory. The
+    ///   claim's identity is checked just before the rename, which narrows
+    ///   the gap but does not close it.
+    /// - The empty claim is visible until the rename, and a crash between the
+    ///   two leaves it behind.
+    ///
+    /// Off Unix `to` is only checked before the rename, as in
+    /// [`Worktree::rename_dir`]; no test covers that there.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Changed`] when `dir` is no longer at its name, or the claim
+    /// is gone; [`Error::Exists`] when something else is at `to`;
+    /// [`Error::Undo`] when the claim may remain after another failure;
+    /// otherwise [`Error`] when either path leaves the root or crosses a
+    /// link, or the rename fails.
     pub(crate) fn rename_created_dir(&self, dir: &mut CreatedDir, to: &str) -> Result<(), Error> {
         if !self.owns_dir(dir)? {
             return Err(Error::Changed {
                 path: dir.path.clone(),
             });
         }
-        let from = dir.path.clone();
-        self.rename_dir_with(&from, to, || to.clone_into(&mut dir.path))
+        let source_dir = self.contained(&dir.path)?;
+        let target = self.contained(to)?;
+        #[cfg(unix)]
+        self.rename_over_claim(&source_dir, &target, to)?;
+        #[cfg(not(unix))]
+        self.rename_vacant(&source_dir, &target, to)?;
+        to.clone_into(&mut dir.path);
+        sync_renamed(&source_dir, &target, to)
     }
 
     /// Remove the directory `path` and everything beneath it; nothing there
@@ -364,24 +397,74 @@ impl Worktree {
         Error::Io { path, source }
     }
 
-    fn rename_dir_with(&self, from: &str, to: &str, renamed: impl FnOnce()) -> Result<(), Error> {
-        let source_dir = self.contained(from)?;
-        let target = self.contained(to)?;
+    /// Rename `source_dir` to `target`, named `to`, after checking that
+    /// nothing is there.
+    fn rename_vacant(&self, source_dir: &Path, target: &Path, to: &str) -> Result<(), Error> {
         if self.exists(to)? {
             return Err(Error::Exists {
                 path: to.to_owned(),
             });
         }
-        std::fs::rename(&source_dir, &target).map_err(|source| classify(to, source))?;
-        renamed();
-        super::probe::after_dir_rename(&source_dir, &target);
-        let parent = target.parent().ok_or_else(|| Error::OutsideRoot {
-            path: to.to_owned(),
+        std::fs::rename(source_dir, target).map_err(|source| classify(to, source))
+    }
+
+    /// Create `target`, named `to`, exclusively, then rename `source_dir`
+    /// over it. A failure removes the claim while it is unchanged and empty.
+    #[cfg(unix)]
+    fn rename_over_claim(&self, source_dir: &Path, target: &Path, to: &str) -> Result<(), Error> {
+        self.create_new_dir(to)?;
+        // Without a handle the claim cannot be proved ours, so it is kept.
+        let claim = CreatedDir::open(to.to_owned(), target).map_err(|cause| Error::Undo {
+            cause: Box::new(cause),
+            cleanup: Vec::new(),
+            remaining: vec![to.to_owned()],
         })?;
-        sync_dir(parent).map_err(|source| Error::Io {
-            path: to.to_owned(),
-            source,
-        })
+        let renamed = match self.owns_dir(&claim) {
+            Ok(true) => std::fs::rename(source_dir, target).map_err(|source| {
+                // The claim now holds an entry, or a file took its place.
+                if matches!(
+                    source.kind(),
+                    std::io::ErrorKind::DirectoryNotEmpty
+                        | std::io::ErrorKind::AlreadyExists
+                        | std::io::ErrorKind::NotADirectory
+                ) {
+                    Error::Exists {
+                        path: to.to_owned(),
+                    }
+                } else {
+                    classify(to, source)
+                }
+            }),
+            Ok(false) => match self.exists(to) {
+                Ok(true) => Err(Error::Exists {
+                    path: to.to_owned(),
+                }),
+                Ok(false) => Err(Error::Changed {
+                    path: to.to_owned(),
+                }),
+                Err(err) => Err(err),
+            },
+            Err(err) => Err(err),
+        };
+        renamed.map_err(|cause| self.release_claim(&claim, cause))
+    }
+
+    /// Remove `claim` after `cause` stopped the rename over it, and return
+    /// the error to report: `cause`, or [`Error::Undo`] when the removal
+    /// failed or something `cause` does not name is still there.
+    #[cfg(unix)]
+    fn release_claim(&self, claim: &CreatedDir, cause: Error) -> Error {
+        let cleanup: Vec<Error> = self.prune_created_dir(claim).err().into_iter().collect();
+        let unnamed =
+            !matches!(cause, Error::Exists { .. }) && self.exists(&claim.path).unwrap_or(true);
+        if cleanup.is_empty() && !unnamed {
+            return cause;
+        }
+        Error::Undo {
+            cause: Box::new(cause),
+            cleanup,
+            remaining: vec![claim.path.clone()],
+        }
     }
 
     /// [`Worktree::make_root`] creating with `access`.
@@ -471,6 +554,18 @@ enum Access {
     Default,
     /// At most `0755`: never writable by group or other users.
     Closed,
+}
+
+/// Make the rename of `source_dir` to `target`, named `to`, durable.
+fn sync_renamed(source_dir: &Path, target: &Path, to: &str) -> Result<(), Error> {
+    super::probe::after_dir_rename(source_dir, target);
+    let parent = target.parent().ok_or_else(|| Error::OutsideRoot {
+        path: to.to_owned(),
+    })?;
+    sync_dir(parent).map_err(|source| Error::Io {
+        path: to.to_owned(),
+        source,
+    })
 }
 
 /// Let the filesystem check emptiness as part of the removal.

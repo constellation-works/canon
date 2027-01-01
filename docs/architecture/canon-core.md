@@ -4,7 +4,7 @@ summary: "The canon-core library as it is: the apps, their flows and rules, comp
 reader: "Someone adding or changing an app, format rule, git adapter, worktree operation or composition wiring in canon-core"
 question: "What does canon-core own, where does each app and support module live, and how do apps compose with the kit and store?"
 created_date: 2026-11-25
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 ---
 
 # canon-core
@@ -140,7 +140,7 @@ app/                 Defines one app per subject; imports composition, format, g
     update.rs        one flow: the declared URL or the given one, then its mirror cloned or updated (fill, shared with adopt)
   init/
     mod.rs           Command, Outcome, Error, exec (forwards to cw_app::exec); InitApp: cw_app::App (audited)
-    create.rs        one flow: canon.toml's text built and parsed in memory, then the template staged and renamed into place and canon.toml written; a failure undoes what this run created and names what it could not
+    create.rs        one flow: canon.toml's text built and parsed in memory, then the template staged and renamed over its claimed name and canon.toml written; a failure undoes what this run created and names what it could not
     template/        the five files a new standard starts from, shipped in the binary
   lint/
     mod.rs           Command, Outcome, Error, exec, as for init; LintApp: cw_app::App (nothing audited)
@@ -227,7 +227,7 @@ worktree/            Reads and writes a repository's working tree beneath a root
   error.rs           Error: its codes and kinds, its translation into the kit's error, the classifying of an OS error
   read.rs            read, tree, names, file_names, exists, exists_unlinked, is_file, is_dir, exists_at and is_executable
   stamp.rs           Stamp and stamp: each entry's kind, size and change identity at and beneath some paths, compared to detect a write
-  dir.rs             make and remove the root, and whether others may write to it; create, rename, remove and prune a directory
+  dir.rs             make and remove the root, and whether others may write to it; create, rename, remove and prune a directory; claim a name before renaming a created directory to it
   write.rs           write, replace_unchanged, create, remove_file, remove_unchanged and setup's replayable removal through an aside name: staged temporaries, the rollback of a failed create, permissions
   lock.rs            the root's advisory lock, its key and its holder
   probe.rs           test-only failure injection for the write and stamp paths, with its no-op production twins

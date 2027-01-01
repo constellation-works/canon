@@ -64,7 +64,18 @@ place. Staging creates `.canon-init-<process id>.tmp` exclusively, before any te
 written into it. A file or directory that is not a link already at that name makes `init`
 report `canon_exists` and keeps what is there. A symbolic link at that name, dangling or not,
 makes `init` report `path_link`: `init` does not follow it, and the link and what it points at
-are left as they were. Then it publishes `canon.toml`, last, without replacing anything that is
+are left as they were.
+
+On Unix, `init` claims `_template/` by creating it empty and exclusively, then renames the
+staged template over that empty directory. Whatever another writer placed there first, an empty
+directory included, makes `init` report `canon_exists` and is kept, and so is anything added to
+the claimed directory before the rename. One case is not protected: a writer that removes the
+claimed directory and creates its own empty one in its place before the rename can lose it. A
+crash between the claim and the rename leaves an empty `_template/` and the staging directory
+behind, without `canon.toml`; remove both before you retry. Off Unix, `init` checks that the
+name is free and then renames, and no test covers a collision between the two.
+
+Then it publishes `canon.toml`, last, without replacing anything that is
 there: a declaration another writer placed after the check is kept byte-for-byte and `init`
 reports `canon_exists`.
 
@@ -88,7 +99,8 @@ operations, so avoid concurrent writes during the undo.
 ### Why `init` refuses
 
 An existing target found during the initial check is kept. A collision during publication
-also keeps the existing entry and triggers the undo described above.
+also keeps the existing entry, within the limits [above](#how-init-writes), and triggers the
+undo described there.
 
 | Code | Cause |
 |---|---|
