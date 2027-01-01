@@ -1131,3 +1131,40 @@ fn a_str_tag_separated_by_spaces_or_a_tab_decodes_through_lint() {
     assert_eq!(legacy["untagged"], r"C:\\work");
     assert_eq!(legacy["malformed"], r#"!!str"C:\\work""#);
 }
+
+#[test]
+fn a_str_tag_value_with_a_trailing_comment_decodes_through_lint() {
+    let rules01 = format!("{STD01}/STD-01.md");
+    for (written, expected) in [
+        (r#"title: !!str "C:\\work" # example"#, r"C:\work"),
+        (r#"title: !!str  "C:\\work" # example"#, r"C:\work"),
+        ("title: !!str\t\"C:\\\\work\" # example", r"C:\work"),
+        (
+            r#"title: !!str "C:\\work # dir" # example"#,
+            r"C:\work # dir",
+        ),
+        ("title: !!str \"C:\\\\work\"\t# example", r"C:\work"),
+        (r#"title: !!str "C:\\work" # example "quoted""#, r"C:\work"),
+    ] {
+        let (config, mut tree) = example();
+        edit(
+            &mut tree,
+            &rules01,
+            "title: Commit messages — the subject line and the body of a commit",
+            written,
+        );
+        let report = lint::canon(&config, &tree);
+        assert_eq!(report.problems, Vec::new(), "{written:?}");
+        let standard = report
+            .standards
+            .iter()
+            .find(|standard| standard.id == "STD-01")
+            .unwrap();
+        assert_eq!(standard.title.as_deref(), Some(expected), "{written:?}");
+    }
+    let legacy = canon_core::format::frontmatter::fields(
+        "---\nplain: C:\\work # example\nuntagged: \"C:\\\\work\" # example\n---\n",
+    );
+    assert_eq!(legacy["plain"], r"C:\work # example");
+    assert_eq!(legacy["untagged"], r#""C:\\work" # example"#);
+}
