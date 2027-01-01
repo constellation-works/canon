@@ -213,6 +213,22 @@ Later addendum.
 #[test]
 fn template_scalar_and_frontmatter_quote_line_breaks_and_flow_delimiters() {
     assert_eq!(template::scalar("plain"), "plain");
+    assert_eq!(
+        template::scalar("API: \"strict\" mode"),
+        r#"!!str "API: \"strict\" mode""#
+    );
+    assert_eq!(
+        template::scalar("[notes] \"quoted\""),
+        r#"!!str "[notes] \"quoted\"""#
+    );
+    assert_eq!(
+        template::scalar("Notes:\tkeep it."),
+        r#"!!str "Notes:\tkeep it.""#
+    );
+    assert!(
+        template::list_scalar("a \"b\": c").starts_with('"'),
+        "a flow item is quoted without the tag"
+    );
     for special in ["a\nb", "a\rb", "a,b", "a[0]", "a]b", "a{b", "a}b"] {
         let rendered = template::list_scalar(special);
         assert!(

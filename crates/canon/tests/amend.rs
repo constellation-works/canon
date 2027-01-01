@@ -1380,6 +1380,36 @@ fn create_without_clusters_and_create_refusals() {
 }
 
 #[test]
+fn quoted_titles_and_summaries_without_backslashes_round_trip() {
+    let canon = Canon::new();
+    let made = canon.amend(json!({
+        "op": "create", "expect_version": 0, "slug": "quoted-round-trip",
+        "title": "API: \"strict\" mode",
+        "summary": "Notes:\tkeep it.",
+        "changelog": "initial publication, R1.",
+        "rules": [{"text": "Keep it quoted MUST hold.", "why": "Round trip.",
+        "check": "review-only", "kind": "review", "origin": "direction"}],
+    }));
+    let main = canon.read(made["standard"].as_str().unwrap(), "main");
+    let fields = canon_core::format::frontmatter::fields(&main);
+    assert_eq!(fields["title"], "API: \"strict\" mode", "{main}");
+    assert_eq!(fields["summary"], "Notes:\tkeep it.", "{main}");
+    let second = canon.amend(json!({
+        "op": "create", "expect_version": 0, "slug": "quoted-title",
+        "title": "\"Quoted\" title",
+        "summary": "[notes] \"quoted\" summary.",
+        "changelog": "initial publication, R1.",
+        "rules": [{"text": "Keep it quoted MUST hold.", "why": "Round trip.",
+        "check": "review-only", "kind": "review", "origin": "direction"}],
+    }));
+    let main = canon.read(second["standard"].as_str().unwrap(), "main");
+    let fields = canon_core::format::frontmatter::fields(&main);
+    assert_eq!(fields["title"], "\"Quoted\" title", "{main}");
+    assert_eq!(fields["summary"], "[notes] \"quoted\" summary.", "{main}");
+    canon.assert_lints();
+}
+
+#[test]
 fn create_never_takes_a_retired_id() {
     let canon = Canon::new();
     let config = std::fs::read_to_string(canon.dir.join("canon.toml")).unwrap();
