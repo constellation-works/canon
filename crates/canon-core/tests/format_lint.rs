@@ -887,6 +887,8 @@ fn huge_and_backwards_rule_ranges_are_bounded_in_rule_numbers_and_lint() {
     assert_eq!(rule::numbers("R1–R1000").len(), 1000);
     assert!(rule::numbers("R1–R1001").is_empty());
     assert!(rule::numbers("R1–R4294967295").is_empty());
+    assert_eq!(rule::numbers("R1–R4294967296, R4"), vec![4]);
+    assert_eq!(rule::numbers("R1–R04294967296, R4"), vec![4]);
     assert!(rule::numbers("R1-R1000000000").is_empty());
     assert!(rule::numbers("R5–R2").is_empty());
     assert_eq!(rule::numbers("R1–R2, R3–R1000000000, R4"), vec![1, 2, 4]);
@@ -896,13 +898,13 @@ fn huge_and_backwards_rule_ranges_are_bounded_in_rule_numbers_and_lint() {
         &mut tree,
         &format!("{STD01}/why.md"),
         "- **R1.**",
-        "- **R1–R4294967295.**",
+        "- **R1–R4294967296.**",
     );
     edit(
         &mut tree,
         &format!("{STD01}/checks.md"),
         "| R1 |",
-        "| R1-R1000000000 |",
+        "| R1–R4294967296 |",
     );
     let codes = error_codes(&config, &tree);
     assert!(
