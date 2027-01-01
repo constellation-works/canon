@@ -262,18 +262,25 @@ def _stage(ctx, root):
         names = file_names(root) if b"profile" in handle.read() else []
     parent = os.path.join(ctx.state, "sync")
     os.makedirs(parent, mode=0o700, exist_ok=True)
-    staging = os.path.join(tempfile.mkdtemp(prefix="stage-", dir=parent), "repo")
-    os.makedirs(os.path.join(staging, "docs"))
-    shutil.copyfile(config, os.path.join(staging, "canon.toml"))
-    shutil.copyfile(instruction, os.path.join(staging, INSTRUCTION))
-    shutil.copytree(vendored, os.path.join(staging, VENDORED), symlinks=True)
-    for name in names:
-        path = os.path.join(staging, name)
-        # The vendored directory is written back, so it holds only what was copied.
-        if not name.startswith(VENDORED + os.sep) and not os.path.lexists(path):
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "xb"):
-                pass
+    holder = tempfile.mkdtemp(prefix="stage-", dir=parent)
+    try:
+        staging = os.path.join(holder, "repo")
+        os.makedirs(os.path.join(staging, "docs"))
+        shutil.copyfile(config, os.path.join(staging, "canon.toml"))
+        shutil.copyfile(instruction, os.path.join(staging, INSTRUCTION))
+        shutil.copytree(vendored, os.path.join(staging, VENDORED), symlinks=True)
+        for name in names:
+            path = os.path.join(staging, name)
+            # The vendored directory is written back, so it holds only what was copied.
+            if not name.startswith(VENDORED + os.sep) and not os.path.lexists(path):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "xb"):
+                    pass
+    except BaseException:
+        # Nothing has been handed to staged_sync's try yet, so a failure here removes the
+        # partly filled copy itself; the error is raised again unchanged.
+        shutil.rmtree(holder, ignore_errors=True)
+        raise
     return staging
 
 

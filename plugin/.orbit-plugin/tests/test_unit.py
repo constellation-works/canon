@@ -879,6 +879,93 @@ class SyncTargets(unittest.TestCase):
         self.assertEqual(caught.exception.code, "path_outside_workspace")
 
 
+class SyncStaging(unittest.TestCase):
+    """The staging copy a sync or a preflight makes under plugin state: a failure while it is
+    filled leaves no `stage-*` directory behind and still reaches the caller."""
+
+    COMMIT = "a" * 40
+    VENDORED_FILE = os.path.join("docs", "standards", "STD-01", "STD-01.md")
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = os.path.realpath(temp.name)
+        self.root, self.state = os.path.join(base, "repo"), os.path.join(base, "state")
+        for relative, text in (("canon.toml", "profile = []\n"), ("AGENTS.md", "# A\n"),
+                               (self.VENDORED_FILE, "std\n"), ("src/main.rs", "fn main() {}\n")):
+            path = os.path.join(self.root, relative)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as handle:
+                handle.write(text)
+        self.ctx = mock.MagicMock(state=self.state, workspace_root=self.root,
+                                  config={"canon_mirrors": "", "canon_ref": self.COMMIT})
+        self.ctx.canon_root.return_value = "/srv/canon"
+        self.ctx.now.return_value = 0
+
+    def staging_left(self):
+        """The entries under plugin state's `sync/`, where a staging copy is made."""
+        directory = os.path.join(self.state, "sync")
+        return sorted(os.listdir(directory)) if os.path.isdir(directory) else []
+
+    def read(self, relative):
+        with open(os.path.join(self.root, relative)) as handle:
+            return handle.read()
+
+    def test_a_staging_copy_that_fails_while_filled_leaves_no_directory(self):
+        full = OSError(errno.ENOSPC, "No space left on device")
+        real_open = open
+
+        def full_on_create(path, mode="r", *args, **kwargs):
+            if mode == "xb":
+                raise full
+            return real_open(path, mode, *args, **kwargs)
+
+        # A copy of the declaration, a copy of the vendored directory, and the empty file a
+        # profile detection needs (the fixture's `profile` makes `_stage` create one).
+        cases = {
+            "declaration copy": mock.patch.object(sync.shutil, "copyfile", side_effect=full),
+            "vendored copy": mock.patch.object(sync.shutil, "copytree", side_effect=full),
+            "profile file create": mock.patch.object(sync, "open", full_on_create, create=True),
+        }
+        for name, failing in cases.items():
+            with self.subTest(name), failing:
+                with self.assertRaises(OSError) as caught:
+                    sync.run({}, self.ctx)
+                self.assertIs(caught.exception, full)
+                self.assertEqual(self.staging_left(), [])
+                with self.assertRaises(OSError) as caught:
+                    sync.run({"preflight": True, "canon_commit": self.COMMIT}, self.ctx)
+                self.assertIs(caught.exception, full)
+                self.assertEqual(self.staging_left(), [])
+        self.ctx.canon.call.assert_not_called()
+
+    def test_a_successful_sync_and_preflight_write_what_changed_and_leave_no_directory(self):
+        payload = {"path": "docs/standards", "instruction_file": "AGENTS.md",
+                   "commit": self.COMMIT, "url": "https://example.invalid/canon",
+                   "fetched": "2026-12-10T00:00:00Z", "standards": []}
+
+        def canon(args, cwd=None, **_):
+            if args[0] != "sync":
+                return {"exit": 0, "lines": [], "standards": []}, [], None
+            with open(os.path.join(cwd, self.VENDORED_FILE), "w") as handle:
+                handle.write("new\n")
+            return dict(payload), []
+
+        self.ctx.canon.call.side_effect = canon
+        changed = ["docs/standards/STD-01/STD-01.md"]
+        record = sync.run({"preflight": True, "canon_commit": self.COMMIT}, self.ctx)["preflight"]
+        self.assertEqual((record["ready"], record["commit"], record["changed"]),
+                         (True, self.COMMIT, changed))
+        self.assertEqual(self.read(self.VENDORED_FILE), "std\n")
+        self.assertEqual(self.staging_left(), [])
+
+        result = sync.run({}, self.ctx)
+        self.assertEqual((result["changed"], result["removed"]), (changed, []))
+        self.assertTrue(result["check"]["ok"])
+        self.assertEqual(self.read(self.VENDORED_FILE), "new\n")
+        self.assertEqual(self.staging_left(), [])
+
+
 class DurableWrite(unittest.TestCase):
 
     def test_a_file_is_replaced_whole_or_left_as_it_was(self):
