@@ -381,7 +381,7 @@ impl Change {
         ];
         match structural.iter().find(|(_, given)| *given) {
             Some((key, _)) => Err(invalid(&format!(
-                "{key} does not apply to this op; docs/reference.md lists each op's fields"
+                "{key} does not apply to this op; docs/reference/amend.md lists each op's fields"
             ))),
             None => Ok(()),
         }
@@ -481,7 +481,7 @@ impl Change {
         ];
         if let Some((key, _)) = unsupported.iter().find(|(_, given)| *given) {
             return Err(invalid(&format!(
-                "{key} does not apply to create; docs/reference.md lists each op's fields"
+                "{key} does not apply to create; docs/reference/amend.md lists each op's fields"
             )));
         }
         if let Some(id) = &self.standard

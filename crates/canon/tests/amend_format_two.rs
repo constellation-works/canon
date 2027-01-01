@@ -2530,7 +2530,16 @@ fn renumber_refuses_pending_and_zero_until_and_rewrites_quoted_crlf_successor() 
         "op": "change", "standard": "STD-11", "expect_version": 2, "rule": "R1",
         "text": "A TODO MUST name its owner.", "changelog": "pending edit."
     }));
-    pending.refused("pending_version_invalid", &renumber(None));
+    let error = pending.refused("pending_version_invalid", &renumber(None));
+    // The refusal names the renumber condition the amend reference's
+    // general entry and Renumber section describe.
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("holds an uncommitted bump")
+                && message.contains("commit or revert it before renumbering")),
+        "{error}"
+    );
 
     let zero_until = Canon::new(before_the_renumbering);
     let mut bad = renumber(None);
