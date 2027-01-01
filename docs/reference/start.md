@@ -4,7 +4,7 @@ summary: Command reference for canon init, starting a new canon.
 reader: "Someone starting a canon"
 question: "How do I start a new canon?"
 created_date: 2026-12-10
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 ---
 
 # Init
@@ -59,7 +59,9 @@ written.
 ### How `init` writes
 
 `init` checks the name, the path and every target before it writes any file. It stages the
-template in a temporary directory and renames it into place. Then it publishes `canon.toml`,
+template in a new temporary directory beneath the standards directory and renames it into
+place. If that directory's name, `.canon-init-<process id>.tmp`, is already taken, `init`
+reports `canon_exists` and keeps what is there. Then it publishes `canon.toml`,
 last, without replacing anything that is there: a declaration another writer placed after
 the check is kept byte-for-byte and `init` reports `canon_exists`.
 
@@ -87,7 +89,7 @@ also keeps the existing entry and triggers the undo described above.
 
 | Code | Cause |
 |---|---|
-| `canon_exists` | A target such as `canon.toml` or `_template/` already exists when `init` checks or publishes it |
+| `canon_exists` | A target such as `canon.toml` or `_template/` already exists when `init` checks or publishes it, or the staging directory's name is taken |
 | `config_invalid` | The name or the path is not one the format accepts ([above](#names-and-paths-init-accepts)) |
 | `path_not_directory` | DIR is a file |
 | `path_link` | DIR, the template directory or a directory on the way to a target is a link, a dangling link included |
