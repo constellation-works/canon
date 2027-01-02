@@ -528,11 +528,13 @@ def settle(ctx, apply=True):
     write to finish is refused too.
     """
     root, saved = ctx.workspace_root, instruction.folder(ctx.state, ctx.workspace_root)
+    fallback_path = saved
     try:
         copy = instruction.load(saved)
         if copy is None:
             return None
         target = instruction_target(root)
+        fallback_path = target
         with open(target, "r+b" if apply else "rb", buffering=0) as handle:
             text = handle.read()
             if os.fsencode(os.path.relpath(target, root)) != copy.target:
@@ -541,6 +543,7 @@ def settle(ctx, apply=True):
             if text in (copy.before, copy.after):
                 if apply:
                     os.fsync(handle.fileno())
+                    fallback_path = saved
                     instruction.discard(saved)
                 return None
             if not instruction.cut_off(text, copy):
@@ -558,7 +561,8 @@ def settle(ctx, apply=True):
             raise
         raise _unfinished(error.message, saved) from error
     except OSError as error:
-        raise io_error("finish an interrupted write of %s" % INSTRUCTION, saved, error) from error
+        raise io_error("finish an interrupted write of %s" % INSTRUCTION, fallback_path,
+                       error) from error
     return redact("an earlier write of %s was cut off and has now been finished; look at it with "
                   "`git diff`" % os.path.relpath(target, root))
 
