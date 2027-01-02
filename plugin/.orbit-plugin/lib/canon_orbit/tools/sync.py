@@ -6,8 +6,9 @@ instruction file and its vendored directory. When `canon.toml` may declare a pro
 also holds an empty file for each other file name in the workspace, because canon detects profile
 keys from names; no contents are read. The adapter then writes back only what changed: the
 vendored directory (a write root) and the instruction file in place (a write-files grant, through
-an in-workspace link when it is one). Nothing else in the workspace is written, and nothing is
-written when canon refuses. A second call with no canon change writes nothing.
+an in-workspace link when it is one; `instruction.py` makes that write safe to cut off). Nothing
+else in the workspace is written, and nothing is written when canon refuses. A second call with no
+canon change writes nothing.
 
 The vendored copy must exist already, at the default `docs/standards` with `AGENTS.md`: the first
 vendoring of a repository is `canon sync` run by its owner.
@@ -33,7 +34,7 @@ import stat
 import tempfile
 import unicodedata
 
-from .. import durable
+from .. import durable, instruction
 from ..errors import ToolError, inside, io_error, io_failed, redact
 
 VENDORED = "docs/standards"
@@ -101,14 +102,16 @@ IO_ROUTES = {
     errno.EROFS: IO_READ_ONLY,
 }
 # What a real sync's write-back error adds. Each file is compared again by the next sync, so it
-# finishes the job, except in an instruction file that stopped half written: canon keeps every
-# byte outside its block, so the next sync would keep the damage there.
+# finishes the job. An instruction file whose write was cut off is finished from its saved texts.
 PARTLY_CHANGED = (". The workspace may be partly changed. Clear the cause, then run canon.sync "
                   "again to finish it.")
-DAMAGED = (". This file may be damaged, also outside canon's block, and other files may be "
-           "changed. Another sync may not repair it: it can answer ok and keep the damage, or "
-           "refuse block_malformed. First compare the file with its last commit and restore it; edits "
-           "that were not committed can be lost. Then clear the cause and run canon.sync again.")
+CUT_OFF = (". The write of this file was cut off. Its old and new text are saved as `before` and "
+           "`after` in %s. Clear the cause, then run canon.sync again before you edit the file: "
+           "it finishes the write.")
+UNFINISHED = "instruction_write_unfinished"
+ROUTES[UNFINISHED] = (
+    "Owner: run canon.sync once in this workspace. It finishes the interrupted write, or refuses "
+    "and names the saved texts to compare. Then run canon.drift again.")
 # A shallow clone when `canon_mirrors` is set: the commit is confirmed in the mirror there, never
 # from canon_root's refs, so a shallow clone that refuses is that mirror. `canon fetch` clones
 # whole, so the source is usually the shallow one, and a fresh fetch helps once it is complete.
@@ -126,7 +129,16 @@ def run(request, ctx):
     if request.get("preflight"):
         return {"preflight": preflight(ctx, canon_root, to)}
     with ctx.lock("sync"):
-        payload, warnings, changed, removed = staged_sync(ctx, root, canon_root, to, apply=True)
+        finished = settle(ctx)
+        try:
+            payload, warnings, changed, removed = staged_sync(
+                ctx, root, canon_root, to, apply=True)
+        except ToolError as refused:
+            if finished:
+                refused.message = refused.message.rstrip(".") + ". Also, " + finished
+            raise
+        if finished:
+            warnings = [finished, *warnings]
     check = _check(ctx, root, canon_root, payload.get("commit") or to)
     return {
         "sync": dict(payload, root="."),
@@ -170,7 +182,8 @@ def staged_sync(ctx, root, canon_root, to, apply, timeout=None):
                     "declaration_not_granted",
                     "sync needs to update canon.toml; run `canon sync` as the workspace owner",
                 )
-        changed, removed = write_back(staging, root, apply=apply)
+        changed, removed = write_back(
+            staging, root, instruction.folder(ctx.state, root), apply=apply)
         warnings = [warning.replace(staging, root) for warning in warnings]
     finally:
         shutil.rmtree(os.path.dirname(staging), ignore_errors=True)
@@ -191,6 +204,7 @@ def preflight(ctx, canon_root, to):
               "hold": None}
     try:
         with ctx.lock("sync"):
+            settle(ctx, apply=False)
             payload, _, changed, removed = staged_sync(
                 ctx, ctx.workspace_root, canon_root, to, apply=False, timeout=PREFLIGHT_TIMEOUT)
     except ToolError as refused:
@@ -383,11 +397,12 @@ def instruction_target(root):
     return target
 
 
-def write_back(staging, root, apply=True):
+def write_back(staging, root, saved, apply=True):
     """Make the workspace's vendored directory and instruction file equal the staging copy's.
 
     Returns the changed and removed paths, relative to the workspace. Without `apply` it only
-    compares, and writes nothing. A filesystem error is `io_failed` and names the workspace's file,
+    compares, and writes nothing. `saved` is the folder that keeps the instruction file's texts
+    while it is written. A filesystem error is `io_failed` and names the workspace's file,
     never a staged one. With `apply` it also says how the owner gets a whole sync.
     """
     changed, removed = [], []
@@ -415,7 +430,7 @@ def write_back(staging, root, apply=True):
         at = instruction_target(root)
         if not _same(source, at):
             if apply:
-                _write_in_place(source, at)
+                _write_in_place(source, at, root, saved)
             changed.append(os.path.relpath(at, root).replace(os.sep, "/"))
     except OSError as error:
         refused = io_error("write this file back" if apply else "compare this file", at, error,
@@ -426,22 +441,91 @@ def write_back(staging, root, apply=True):
     return changed, removed
 
 
-def _write_in_place(source, target):
-    """Rewrite `target` with `source`'s bytes through its single-file grant: no rename. An error
-    once it is open can leave it half written, which the `io_failed` then says."""
+def _write_in_place(source, target, root, saved):
+    """Rewrite `target` with `source`'s bytes through its single-file grant: no rename. Its old and
+    new text stand in the folder `saved` from before the first byte changes until the last one is
+    flushed. The old text is read from the file as opened, so that it is what the write replaces."""
     with open(source, "rb") as handle:
-        data = handle.read()
-    handle = open(target, "r+b")
+        after = handle.read()
+    with open(target, "r+b", buffering=0) as handle:
+        before = handle.read()
+        copy = instruction.Saved(before, after, os.fsencode(os.path.relpath(target, root)))
+        try:
+            instruction.save(saved, copy)
+        except OSError as error:
+            refused = io_error("save a copy of %s" % INSTRUCTION, saved, error, named=False)
+            refused.message += PARTLY_CHANGED
+            raise refused from error
+        _rewrite(handle, copy, target, saved)
+
+
+def _rewrite(handle, copy, target, saved):
+    """Write the new text of `copy` to the open `target`, then remove the folder `saved`."""
     try:
-        with handle:
-            handle.write(data)
-            handle.truncate()
-            handle.flush()
-            os.fsync(handle.fileno())
+        instruction.rewrite(handle, copy)
     except OSError as error:
         refused = io_error("finish writing this file", target, error, named=False)
-        refused.message += DAMAGED
+        refused.message += redact(CUT_OFF % saved)
         raise refused from error
+    try:
+        instruction.discard(saved)
+    except OSError as error:
+        refused = io_error("remove the saved copy of %s" % INSTRUCTION, saved, error, named=False)
+        refused.message += PARTLY_CHANGED
+        raise refused from error
+
+
+def settle(ctx, apply=True):
+    """Deal with an instruction file whose write an earlier sync did not finish, before this one
+    reads it. Returns a warning when it finished the write, else None.
+
+    A file that holds the old or the new text needs nothing but the copy's removal, once it is
+    flushed: until then those bytes may be in the system's cache only. A cut-off write is finished.
+    Anything else may be the owner's edit, so it is refused. Without `apply` nothing changes, and a
+    write to finish is refused too.
+    """
+    root, saved = ctx.workspace_root, instruction.folder(ctx.state, ctx.workspace_root)
+    try:
+        copy = instruction.load(saved)
+        if copy is None:
+            return None
+        target = instruction_target(root)
+        with open(target, "r+b" if apply else "rb", buffering=0) as handle:
+            text = handle.read()
+            if os.fsencode(os.path.relpath(target, root)) != copy.target:
+                raise _unfinished("%s now leads to %s, and the write was to %s" % (
+                    INSTRUCTION, target, os.path.join(root, os.fsdecode(copy.target))), saved)
+            if text in (copy.before, copy.after):
+                if apply:
+                    os.fsync(handle.fileno())
+                    instruction.discard(saved)
+                return None
+            if not instruction.cut_off(text, copy):
+                raise _unfinished("%s holds neither its old text, its new text nor a cut-off "
+                                  "mix of both, so it may have been edited since" % target, saved)
+            if not apply:
+                raise ToolError(UNFINISHED, redact(
+                    "an earlier write of %s was cut off; canon.sync finishes it from the copy in "
+                    "%s" % (target, saved)))
+            _rewrite(handle, copy, target, saved)
+    except instruction.NotACopy:
+        raise _unfinished("the saved folder is not as canon.sync wrote it", saved) from None
+    except ToolError as error:
+        if error.code not in ("instruction_file_missing", "path_outside_workspace"):
+            raise
+        raise _unfinished(error.message, saved) from error
+    except OSError as error:
+        raise io_error("finish an interrupted write of %s" % INSTRUCTION, saved, error) from error
+    return redact("an earlier write of %s was cut off and has now been finished; look at it with "
+                  "`git diff`" % os.path.relpath(target, root))
+
+
+def _unfinished(reason, saved):
+    """The refusal that leaves the instruction file and its saved copy to the owner."""
+    return ToolError(UNFINISHED, redact(
+        "an earlier write of %s was cut off, and canon.sync does not overwrite it now: %s. Compare "
+        "the file with `before` and `after` in %s, put the right text in it, delete that folder, "
+        "then run canon.sync again" % (INSTRUCTION, reason, saved)))
 
 
 def _raise(error):

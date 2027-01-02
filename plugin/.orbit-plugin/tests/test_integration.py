@@ -9,8 +9,11 @@ import datetime
 import errno
 import json
 import os
+import re
 import shutil
+import signal
 import subprocess
+import sys
 import unittest
 from unittest import mock
 
@@ -247,6 +250,66 @@ class Adapter(support.Sandbox):
         self.canon("sync", "--dir=" + app, "--canon=" + canon, "--to=agent-main")
         self.assertNotIn('"STD-02"', self.read(app, "canon.toml"))
         self.assertNotEqual(git(app, "status", "--porcelain"), "")
+
+    # Runs one sync as the backend does, but is killed after `count` bytes of AGENTS.md.
+    KILLED = """
+import json, os, signal, sys
+sys.path.insert(0, sys.argv[1])
+from canon_orbit import cli, instruction
+whole = instruction.write_all
+def write_all(handle, text):
+    whole(handle, text[:int(sys.argv[2])])
+    os.kill(os.getpid(), signal.SIGKILL)
+instruction.write_all = write_all
+cli.respond("sync", {}, json.loads(sys.argv[3]), {"workspace_root": sys.argv[4]})
+"""
+
+    def test_a_sync_killed_in_the_instruction_file_is_finished_by_the_next_one(self):
+        """With the real canon, whose block grows and shrinks with a standard's title; the result is
+        compared with an undisturbed sync of the same workspace."""
+        owner = "".join("Owner line %03d.\n" % line for line in range(40))
+        self.write(self.app, "AGENTS.md", self.read(self.app, "AGENTS.md") + "\n" + owner)
+        before = self.read(self.app, "AGENTS.md").encode()
+        standard = "standards/STD-01-todo-comments/STD-01.md"
+        text = self.read(self.canon_dir, standard)
+        title = re.search(r"(?m)^title: (.+)$", text).group(1)
+        kept = self.mkdir("kept")
+        shutil.copytree(self.app, os.path.join(kept, "app"))
+        for name, other in (("grows", title + ", and what it says"), ("shrinks", "TODO")):
+            self.write(self.canon_dir, standard, text.replace(title, other))
+            git(self.canon_dir, "commit", "-qam", name)
+            self.assertEqual(self.ok(self.app, "sync")["check"]["ok"], True)
+            wanted = self.tree()
+            after = wanted["AGENTS.md"]
+            self.assertNotEqual(len(after), len(before))
+            differs = next(at for at, (one, two) in enumerate(zip(before, after)) if one != two)
+            # Inside the block, in the owner's text, and before the cut to length.
+            for count in (differs + 3, len(after) - 100, len(after)):
+                with self.subTest(name, count=count):
+                    shutil.rmtree(self.app)
+                    shutil.copytree(os.path.join(kept, "app"), self.app)
+                    done = self.run_hosted(
+                        [sys.executable, "-B", "-c", self.KILLED,
+                         os.path.join(support.PLUGIN, "lib"), str(count), json.dumps(self.config),
+                         self.app], cwd=self.app)
+                    self.assertEqual(done.returncode, -signal.SIGKILL, done.stderr)
+                    size = max(len(before), len(after)) + 1
+                    self.assertEqual(self.tree()["AGENTS.md"],
+                                     after[:count] + before.ljust(size, b"\0")[count:])
+                    out = self.ok(self.app, "sync")
+                    self.assertEqual(self.tree(), wanted)
+                    self.assertTrue(any("git diff" in line for line in out["warnings"]), out)
+
+    def tree(self):
+        """The adopter's files and their bytes, without git's own."""
+        found = {}
+        for directory, dirs, names in os.walk(self.app):
+            dirs[:] = [name for name in dirs if name != ".git"]
+            for name in names:
+                path = os.path.join(directory, name)
+                with open(path, "rb") as handle:
+                    found[os.path.relpath(path, self.app)] = handle.read()
+        return found
 
     def test_sync_refuses_a_workspace_that_has_not_adopted(self):
         bare = self.mkdir("bare")
