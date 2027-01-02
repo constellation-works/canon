@@ -845,6 +845,35 @@ exec '%s' "$@"
             out = self.ok(self.app, "misses", request)
             self.assertEqual((out["reports"], out["filed"], out["failed"]), (0, [], []))
 
+    def test_misses_rejects_malformed_successful_reports_in_single_mode(self):
+        for report in ([], {"findings": 7}):
+            task_id = self.add_task(status="review", context_files=["file:src/main.rs"])
+            self.db["artifacts"][task_id + "/review-report.json"] = json.dumps(report)
+            self.save_db()
+            error = self.refused(self.app, "misses", {"task_id": task_id})
+            self.assertEqual(error["code"], "review_report_invalid")
+
+    def test_misses_isolates_malformed_reports_and_processes_later_sweep_tasks(self):
+        malformed_object = self.add_task(status="review", context_files=["file:src/main.rs"])
+        malformed_findings = self.add_task(status="review", context_files=["file:src/main.rs"])
+        valid = self.add_task(status="review", context_files=["file:src/main.rs"])
+        absent = self.add_task(status="review", context_files=["file:src/main.rs"])
+        self.db["artifacts"].update({
+            malformed_object + "/review-report.json": json.dumps([]),
+            malformed_findings + "/review-report.json": json.dumps({"findings": 7}),
+            valid + "/review-report.json": json.dumps({"findings": []}),
+        })
+        self.save_db()
+
+        error = self.refused(self.app, "misses", {})
+        self.assertEqual(error["code"], "misses_incomplete")
+        detail = error["detail"]
+        self.assertEqual(detail["reports"], 1)
+        self.assertEqual([row["task_id"] for row in detail["failed"]],
+                         [malformed_object, malformed_findings])
+        self.assertTrue(all(row["code"] == "review_report_invalid" for row in detail["failed"]))
+        self.assertNotIn(absent, [row["task_id"] for row in detail["failed"]])
+
     def long_artifact_warning(self):
         """A tracing line longer than the stderr excerpt `Orbit.call` keeps."""
         return ("2026-12-09T04:18:03.163449Z  WARN orbit.core.actor: "

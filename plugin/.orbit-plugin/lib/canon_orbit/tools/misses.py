@@ -104,7 +104,13 @@ def _report(ctx, task_id):
     except (TypeError, ValueError):
         raise ToolError("review_report_unreadable",
                         "%s of %s is not JSON" % (REPORT, task_id)) from None
-    return report if isinstance(report, dict) else None
+    if not isinstance(report, dict):
+        raise ToolError("review_report_invalid",
+                        "%s of %s must be a JSON object" % (REPORT, task_id))
+    if not isinstance(report.get("findings"), list):
+        raise ToolError("review_report_invalid",
+                        "%s of %s must contain an array of findings" % (REPORT, task_id))
+    return report
 
 
 def _report_absent(error, task_id):

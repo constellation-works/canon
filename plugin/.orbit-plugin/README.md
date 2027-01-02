@@ -31,7 +31,7 @@ Each tool's input and output are in `schemas/`. A refusal keeps canon's own code
 `canon_unavailable`, `path_outside_workspace`, `not_synced`, `layout_not_granted`,
 `declaration_not_granted`, `commit_mismatch` (a preflight hold only),
 `workspace_not_an_adopter`, `workspace_not_canon`, `task_terminal`, `already_recorded`,
-`misses_incomplete` and `orbit_callback_failed`.
+`misses_incomplete`, `review_report_invalid` and `orbit_callback_failed`.
 
 ## Config
 
