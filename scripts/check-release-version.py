@@ -281,6 +281,28 @@ def route_pins(rel, text, names):
     return pins, problems
 
 
+def _has_git_metadata(root):
+    """Whether `root` or an ancestor carries a Git metadata marker."""
+    directory = root.resolve()
+    return any(
+        (candidate / ".git").exists() or (candidate / ".git").is_symlink()
+        for candidate in (directory, *directory.parents)
+    )
+
+
+def _local_tag_commit(root, tag):
+    """The commit of the full ref `tag`, or None when it is absent or `root` is in no checkout."""
+    def run(*args):
+        return bounded_run.git_run(*args, root=root, timeout=GIT_TIMEOUT)
+
+    try:
+        return bounded_run.ref_commit(run, tag)
+    except bounded_run.GitError:
+        if _has_git_metadata(root):
+            raise
+        return None
+
+
 def install_pin_problems(root, expected):
     """`(problems, notes)` for the install pins; a note is not a failure."""
     values = re.findall(r'(?m)^CANON_COMMIT = "([^"]*)"$', read(root, ADAPTER_PIN))
@@ -317,12 +339,9 @@ def install_pin_problems(root, expected):
             "(RELEASING.md, Move the install pins)"
         )
     tag = f"refs/tags/v{version}"
-    done = bounded_run.git_run(
-        "rev-parse", "--verify", "--quiet", tag + "^{commit}", root=root, timeout=GIT_TIMEOUT
-    )
-    if done.returncode != 0:
+    tagged = _local_tag_commit(root, tag)
+    if tagged is None:
         return [], [*notes, f"skipped comparing commit {commit} with {tag}: not in this checkout"]
-    tagged = done.stdout.decode("ascii", "replace").strip()
     if tagged != commit:
         files = ", ".join(dict.fromkeys(rel for rel, _ in commits))
         return [f"{files}: install commit {commit}, but {tag} is {tagged}"], []

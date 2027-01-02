@@ -15,13 +15,14 @@ a command runs stops the group the same way and raises `Cancelled`; the
 calling script exits 128 plus the signal number.
 
 `positive_int_env` shares positive-integer limit parsing (including the
-float-convertible deadline check before a child starts), and `git_output` and
-`base_commit` share the fail-closed nonzero-exit check and
-comparison-base lookup across gate scripts: each script passes a `run`
-callable wrapping `git_run` with its own root, timeout, output limits and
-environment, and `base_commit` resolves the merge base of `HEAD` with the
-first ref in `BASE_REFS` that exists (skipping an absent ref, failing closed
-on a broken ref or an empty merge base).
+float-convertible deadline check before a child starts), and `git_output`,
+`ref_commit` and `base_commit` share the fail-closed nonzero-exit check, ref
+lookup and comparison-base lookup across gate scripts: each script passes a
+`run` callable wrapping `git_run` with its own root, timeout, output limits and
+environment. `ref_commit` tells an absent ref from a broken one, and
+`base_commit` resolves the merge base of `HEAD` with the first ref in
+`BASE_REFS` that exists (skipping an absent ref, failing closed on a broken ref
+or an empty merge base).
 
 `scripts/check-script-spawns.py` rejects process creation in the other gate
 scripts. A script adds its own directory to `sys.path` before importing this
@@ -284,16 +285,14 @@ def git_output(run, *args, **kwargs):
     return done.stdout
 
 
-def _ref_exists(run, full_ref):
-    """True when the full ref name `full_ref` names a commit, False when it is absent.
+def ref_commit(run, full_ref):
+    """The ID of the commit `full_ref`, a full ref name, leads to, or None when it is absent.
 
-    Enumerating the full ref name distinguishes an absent ref from one that
-    exists but has malformed contents. Once present, it must also resolve to
-    a commit; a missing or invalid target is a Git failure, not absence.
+    `run` is as for `base_commit`. Enumerating the full ref name distinguishes
+    an absent ref from one that exists but has malformed contents. Once present,
+    it must also resolve to a commit; a missing or invalid target is a Git
+    failure, not absence, and raises `GitError`.
     """
-    if full_ref not in BASE_REFS:
-        raise GitError(f"unsupported base ref `{full_ref}`")
-
     listed = run("for-each-ref", "--format=%(refname)", full_ref)
     if listed.returncode != 0:
         raise GitError(
@@ -308,7 +307,7 @@ def _ref_exists(run, full_ref):
             # and symbolic-ref reports it as not symbolic; only show-ref's 1 means absent.
             probe = run("show-ref", "--verify", "--quiet", full_ref)
             if probe.returncode == 1:
-                return False
+                return None
             raise GitError(
                 f"`git show-ref --verify {full_ref}` exited {probe.returncode}: {_stderr_detail(probe)}"
             )
@@ -319,7 +318,7 @@ def _ref_exists(run, full_ref):
 
     done = run("rev-parse", "--verify", "--quiet", f"{full_ref}^{{commit}}")
     if done.returncode == 0:
-        return True
+        return done.stdout.decode("ascii", "replace").strip()
     detail = _stderr_detail(done, "the ref does not resolve to a commit")
     raise GitError(
         f"`git rev-parse --verify {full_ref}^{{commit}}` exited {done.returncode}: {detail}"
@@ -335,7 +334,7 @@ def base_commit(run):
     when a ref is broken or `merge-base` fails or produces no commit.
     """
     for ref in BASE_REFS:
-        if _ref_exists(run, ref):
+        if ref_commit(run, ref) is not None:
             out = git_output(run, "merge-base", "HEAD", ref).decode("utf-8", "replace").strip()
             if not out:
                 raise GitError(f"`git merge-base HEAD {ref}` produced no merge base")

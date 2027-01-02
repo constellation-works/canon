@@ -146,6 +146,21 @@ impl Checkout {
         );
     }
 
+    fn initialize_git(&self) {
+        let run = |args: &[&str]| git(&self.temp, &self.root, args);
+        run(&["init", "-q"]);
+        for (key, value) in [
+            ("user.name", "test"),
+            ("user.email", "test@example.invalid"),
+            ("commit.gpgsign", "false"),
+            ("tag.gpgsign", "false"),
+        ] {
+            run(&["config", key, value]);
+        }
+        run(&["add", "-A"]);
+        run(&["commit", "-qm", "release"]);
+    }
+
     /// The gate's exit status and all it printed.
     fn check(&self) -> (Option<i32>, String) {
         let out = self
@@ -172,7 +187,7 @@ fn link(at: &str) -> String {
 }
 
 #[test]
-fn pins_of_this_or_the_last_release_pass() {
+fn pins_of_this_or_the_last_release_pass_without_a_git_checkout() {
     for (version, moved) in [("0.3.0", false), ("0.4.0", true)] {
         let checkout = Checkout::new();
         checkout.pin(version, &commit('a'));
@@ -184,6 +199,18 @@ fn pins_of_this_or_the_last_release_pass() {
         );
         assert_eq!(text.contains("move them once 0.4.0"), !moved, "{text}");
     }
+}
+
+#[test]
+fn an_absent_tag_is_skipped_in_a_git_checkout() {
+    let checkout = Checkout::new();
+    checkout.initialize_git();
+    let (status, text) = checkout.check();
+    assert_eq!(status, Some(0), "{text}");
+    assert!(
+        text.contains("refs/tags/v0.3.0: not in this checkout"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -394,19 +421,12 @@ fn the_pinned_version_must_be_one_the_changelog_allows() {
 #[test]
 fn a_local_tag_settles_the_commit() {
     let checkout = Checkout::new();
-    let run = |args: &[&str]| git(&checkout.temp, &checkout.root, args);
-    run(&["init", "-q"]);
-    for (key, value) in [
-        ("user.name", "test"),
-        ("user.email", "test@example.invalid"),
-        ("commit.gpgsign", "false"),
-        ("tag.gpgsign", "false"),
-    ] {
-        run(&["config", key, value]);
-    }
-    run(&["add", "-A"]);
-    run(&["commit", "-qm", "release"]);
-    run(&["tag", "-am", "v0.3.0", "v0.3.0"]);
+    checkout.initialize_git();
+    git(
+        &checkout.temp,
+        &checkout.root,
+        &["tag", "-am", "v0.3.0", "v0.3.0"],
+    );
     let (status, text) = checkout.check();
     assert_eq!(status, Some(1), "{text}");
     assert!(text.contains("but refs/tags/v0.3.0 is "), "{text}");
@@ -423,5 +443,60 @@ fn a_local_tag_settles_the_commit() {
     checkout.pin("0.3.0", &tagged);
     let (status, text) = checkout.check();
     assert_eq!(status, Some(0), "{text}");
+    assert!(!text.contains("skipped"), "{text}");
+}
+
+#[test]
+fn a_non_commit_local_tag_fails_closed() {
+    let checkout = Checkout::new();
+    checkout.initialize_git();
+    git(
+        &checkout.temp,
+        &checkout.root,
+        &["update-ref", "refs/tags/v0.3.0", "HEAD^{tree}"],
+    );
+
+    let (status, text) = checkout.check();
+    assert_eq!(status, Some(1), "{text}");
+    assert!(
+        text.contains("rev-parse --verify refs/tags/v0.3.0"),
+        "{text}"
+    );
+    assert!(!text.contains("skipped"), "{text}");
+}
+
+#[test]
+fn a_broken_local_tag_ref_fails_closed() {
+    let checkout = Checkout::new();
+    checkout.initialize_git();
+    git(
+        &checkout.temp,
+        &checkout.root,
+        &["update-ref", "refs/tags/v0.3.0", "HEAD"],
+    );
+    fs::write(
+        checkout.root.join(".git/refs/tags/v0.3.0"),
+        format!("{}\n", "0".repeat(40)),
+    )
+    .unwrap();
+
+    let (status, text) = checkout.check();
+    assert_eq!(status, Some(1), "{text}");
+    assert!(text.contains("refs/tags/v0.3.0"), "{text}");
+    assert!(!text.contains("skipped"), "{text}");
+}
+
+#[test]
+fn a_git_failure_inside_a_checkout_fails_closed() {
+    let checkout = Checkout::new();
+    checkout.initialize_git();
+    support::write_executable(
+        &checkout.temp.bin().join("git"),
+        "#!/bin/sh\necho 'fatal: detected dubious ownership in repository' >&2\nexit 128\n",
+    );
+
+    let (status, text) = checkout.check();
+    assert_eq!(status, Some(1), "{text}");
+    assert!(text.contains("detected dubious ownership"), "{text}");
     assert!(!text.contains("skipped"), "{text}");
 }
