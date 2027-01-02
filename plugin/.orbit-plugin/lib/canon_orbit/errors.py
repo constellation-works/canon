@@ -59,9 +59,13 @@ def io_failed(message, detail):
         key: redact(value) if isinstance(value, str) else value for key, value in detail.items()})
 
 
-def io_error(action, fallback_path, error, holder=None):
-    """Wrap an `OSError` as a typed `io_failed` `ToolError` with resolved path and errno."""
-    raw_name = error.filename
+def io_error(action, fallback_path, error, holder=None, named=True):
+    """Wrap an `OSError` as a typed `io_failed` `ToolError` with resolved path and errno.
+
+    The path is the one the error names, or `fallback_path` when it names none, when that one is
+    inside `holder`, or when `named` is false because the error may name a temporary file.
+    """
+    raw_name = error.filename if named else None
     path = os.fsdecode(raw_name) if isinstance(raw_name, (str, bytes, os.PathLike)) else fallback_path
     if inside(path, holder):
         # `holder` is removed on cleanup, so point the owner at its surviving parent directory.

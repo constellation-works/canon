@@ -8,7 +8,7 @@ import time
 from contextlib import contextmanager
 
 from .canon_cli import Canon
-from .errors import ToolError
+from .errors import ToolError, io_error
 from .orbit_cli import Orbit
 
 # The manifest default for a root it grants: a grant must name a directory, so "unset" is a
@@ -46,11 +46,16 @@ class Context:
     @contextmanager
     def lock(self, name):
         """A per-workspace lock under plugin state, so a manual call and a routine's never
-        interleave a list-then-write."""
+        interleave a list-then-write. A lock file that cannot be opened is `io_failed`; a lock
+        another call holds is `<name>_locked`, to retry."""
         directory = os.path.join(self.state, "locks")
-        os.makedirs(directory, mode=0o700, exist_ok=True)
         key = hashlib.sha256(self.workspace_root.encode("utf-8")).hexdigest()[:16]
-        handle = open(os.path.join(directory, "%s-%s.lock" % (name, key)), "a+")
+        path = os.path.join(directory, "%s-%s.lock" % (name, key))
+        try:
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            handle = open(path, "a+")
+        except OSError as error:
+            raise io_error("open the lock file", path, error) from error
         try:
             deadline = time.monotonic() + LOCK_WAIT_SECONDS
             while True:

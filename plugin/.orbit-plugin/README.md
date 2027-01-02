@@ -31,7 +31,7 @@ Each tool's input and output are in `schemas/`. A refusal keeps canon's own code
 `canon_unavailable`, `path_outside_workspace`, `not_synced`, `layout_not_granted`,
 `declaration_not_granted`, `commit_mismatch` (a preflight hold only),
 `workspace_not_an_adopter`, `workspace_not_canon`, `task_terminal`, `already_recorded`,
-`misses_incomplete`, `review_report_invalid` and `orbit_callback_failed`.
+`misses_incomplete`, `review_report_invalid`, `io_failed` and `orbit_callback_failed`.
 
 ## Config
 
@@ -130,7 +130,22 @@ check. It answers `{"preflight": {...}}`:
   shapes replaced by `***`), `route` (what the owner does on the host) and `retryable`.
 
 A real sync that cannot build its staging copy is refused `io_failed`, with the same replacements in
-its message and detail.
+its message and detail. So is every tool that cannot open its lock file, and a sync that fails while
+it compares or copies back.
+
+There is no rollback, so a copy back that fails may leave the workspace partly changed, and the
+message says so:
+
+- A file under `docs/standards/` is never half written. Clear the cause and run `canon.sync` again,
+  which finishes the rest.
+- `AGENTS.md` (or the file it links to) is rewritten in place and can stop half written. When the
+  managed block changes its length, the text after it moves, so the damage can reach text that is
+  not canon's. Another sync keeps that text as it finds it: it can answer ok, or refuse
+  `block_malformed`. First compare the file with its last commit and restore it. Edits that were
+  not committed can be lost. Then run `canon.sync` again.
+
+A sync that is killed in this step can leave the same state and gives no answer at all, so check
+`git diff` before the next one.
 
 The `canon sync` child of a preflight has a 60-second deadline, inside the backend's 120-second
 call budget. Some of the preflight's time is outside that deadline: the wait for the workspace's

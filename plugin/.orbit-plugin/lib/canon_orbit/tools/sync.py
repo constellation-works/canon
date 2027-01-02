@@ -100,6 +100,15 @@ IO_ROUTES = {
     errno.EPERM: IO_PERMISSION,
     errno.EROFS: IO_READ_ONLY,
 }
+# What a real sync's write-back error adds. Each file is compared again by the next sync, so it
+# finishes the job, except in an instruction file that stopped half written: canon keeps every
+# byte outside its block, so the next sync would keep the damage there.
+PARTLY_CHANGED = (". The workspace may be partly changed. Clear the cause, then run canon.sync "
+                  "again to finish it.")
+DAMAGED = (". This file may be damaged, also outside canon's block, and other files may be "
+           "changed. Another sync may not repair it: it can answer ok and keep the damage, or "
+           "refuse block_malformed. First compare the file with its last commit and restore it; edits "
+           "that were not committed can be lost. Then clear the cause and run canon.sync again.")
 # A shallow clone when `canon_mirrors` is set: the commit is confirmed in the mirror there, never
 # from canon_root's refs, so a shallow clone that refuses is that mirror. `canon fetch` clones
 # whole, so the source is usually the shallow one, and a fresh fetch helps once it is complete.
@@ -378,44 +387,61 @@ def write_back(staging, root, apply=True):
     """Make the workspace's vendored directory and instruction file equal the staging copy's.
 
     Returns the changed and removed paths, relative to the workspace. Without `apply` it only
-    compares, and writes nothing.
+    compares, and writes nothing. A filesystem error is `io_failed` and names the workspace's file,
+    never a staged one. With `apply` it also says how the owner gets a whole sync.
     """
     changed, removed = [], []
     source_dir, target_dir = os.path.join(staging, VENDORED), os.path.join(root, VENDORED)
-    wanted = _files(source_dir)
-    present = _files(target_dir)
-    for relative in sorted(wanted):
-        source, target = os.path.join(source_dir, relative), os.path.join(target_dir, relative)
-        if relative in present and _same(source, target):
-            continue
+    at = target_dir
+    try:
+        wanted = _files(source_dir)
+        present = _files(target_dir)
+        for relative in sorted(wanted):
+            source, at = os.path.join(source_dir, relative), os.path.join(target_dir, relative)
+            if relative in present and _same(source, at):
+                continue
+            if apply:
+                _replace(source, at, target_dir)
+            changed.append(VENDORED + "/" + relative)
+        for relative in sorted(set(present) - set(wanted), reverse=True):
+            at = os.path.join(target_dir, relative)
+            if apply and os.path.isfile(at):
+                os.remove(at)
+            removed.append(VENDORED + "/" + relative)
+        at = target_dir
         if apply:
-            _replace(source, target, target_dir)
-        changed.append(VENDORED + "/" + relative)
-    for relative in sorted(set(present) - set(wanted), reverse=True):
-        path = os.path.join(target_dir, relative)
-        if apply and os.path.isfile(path):
-            os.remove(path)
-        removed.append(VENDORED + "/" + relative)
-    if apply:
-        _prune(target_dir)
-    source = os.path.join(staging, INSTRUCTION)
-    target = instruction_target(root)
-    if not _same(source, target):
+            _prune(target_dir)
+        source = os.path.join(staging, INSTRUCTION)
+        at = instruction_target(root)
+        if not _same(source, at):
+            if apply:
+                _write_in_place(source, at)
+            changed.append(os.path.relpath(at, root).replace(os.sep, "/"))
+    except OSError as error:
+        refused = io_error("write this file back" if apply else "compare this file", at, error,
+                           holder=os.path.dirname(staging), named=False)
         if apply:
-            _write_in_place(source, target)
-        changed.append(os.path.relpath(target, root).replace(os.sep, "/"))
+            refused.message += PARTLY_CHANGED
+        raise refused from error
     return changed, removed
 
 
 def _write_in_place(source, target):
-    """Rewrite `target` with `source`'s bytes through its single-file grant: no rename."""
+    """Rewrite `target` with `source`'s bytes through its single-file grant: no rename. An error
+    once it is open can leave it half written, which the `io_failed` then says."""
     with open(source, "rb") as handle:
         data = handle.read()
-    with open(target, "r+b") as handle:
-        handle.write(data)
-        handle.truncate()
-        handle.flush()
-        os.fsync(handle.fileno())
+    handle = open(target, "r+b")
+    try:
+        with handle:
+            handle.write(data)
+            handle.truncate()
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError as error:
+        refused = io_error("finish writing this file", target, error, named=False)
+        refused.message += DAMAGED
+        raise refused from error
 
 
 def _files(top):
