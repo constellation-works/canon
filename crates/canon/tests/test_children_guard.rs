@@ -17,6 +17,7 @@ mod support;
 use std::path::Path;
 use std::process::Output;
 
+use support::script::copy_script;
 use support::{CommandDeadline, Fixture, text};
 
 fn write(root: &Path, name: &str, contents: &str) {
@@ -38,9 +39,7 @@ fn guard(fixture: &Fixture, root: &Path) -> Output {
 fn rejects_unbounded_calls_and_stale_baseline() {
     let fixture = Fixture::new();
     let root = fixture.elsewhere("tree");
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check-test-children.py");
-    std::fs::create_dir_all(root.join("scripts")).unwrap();
-    std::fs::copy(script, root.join("scripts/check-test-children.py")).unwrap();
+    copy_script("check-test-children.py", &root);
     write(&root, "scripts/test-children.baseline", "");
     let rust = "crates/canon/tests/zz_plant.rs";
     let unit = "crates/canon-core/src/git/tests/zz_plant.rs";
@@ -122,9 +121,7 @@ fn rejects_unbounded_calls_and_stale_baseline() {
 fn rejects_python_children_without_an_effective_timeout() {
     let fixture = Fixture::new();
     let root = fixture.elsewhere("tree");
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check-test-children.py");
-    std::fs::create_dir_all(root.join("scripts")).unwrap();
-    std::fs::copy(script, root.join("scripts/check-test-children.py")).unwrap();
+    copy_script("check-test-children.py", &root);
     write(&root, "scripts/test-children.baseline", "");
     let python = "plugin/.orbit-plugin/tests/zz_plant.py";
     write(
@@ -166,9 +163,7 @@ fn rejects_python_children_without_an_effective_timeout() {
 fn python_aliases_respect_lexical_scope() {
     let fixture = Fixture::new();
     let root = fixture.elsewhere("tree");
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check-test-children.py");
-    std::fs::create_dir_all(root.join("scripts")).unwrap();
-    std::fs::copy(script, root.join("scripts/check-test-children.py")).unwrap();
+    copy_script("check-test-children.py", &root);
     write(&root, "scripts/test-children.baseline", "");
     let python = "plugin/.orbit-plugin/tests/zz_plant.py";
     write(
@@ -193,9 +188,7 @@ def local_module():\n    import subprocess as sp\n    sp.run(['true'], timeout=5
 fn python_global_imports_resolve_in_declaring_and_other_functions() {
     let fixture = Fixture::new();
     let root = fixture.elsewhere("tree");
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check-test-children.py");
-    std::fs::create_dir_all(root.join("scripts")).unwrap();
-    std::fs::copy(script, root.join("scripts/check-test-children.py")).unwrap();
+    copy_script("check-test-children.py", &root);
     write(&root, "scripts/test-children.baseline", "");
     let python = "plugin/.orbit-plugin/tests/zz_plant.py";
     write(
@@ -219,12 +212,53 @@ def test():
 }
 
 #[test]
+fn python_bindings_follow_the_shared_scope_rules() {
+    let fixture = Fixture::new();
+    let root = fixture.elsewhere("tree");
+    copy_script("check-test-children.py", &root);
+    write(&root, "scripts/test-children.baseline", "");
+    let python = "plugin/.orbit-plugin/tests/zz_plant.py";
+    write(
+        &root,
+        python,
+        r#"import subprocess as outer
+from subprocess import run as start
+from subprocess import call as start
+start(['a'])
+def shared(proc):
+    import subprocess as proc
+    proc.run(['b'])
+class Job:
+    outer.run(['c'])
+    outer = None
+def enclosing():
+    late = None
+    def load():
+        nonlocal late
+        import subprocess as late
+    def use():
+        late.run(['d'])
+"#,
+    );
+    let result = guard(&fixture, &root);
+    assert_eq!(result.status.code(), Some(1));
+    let errors = text(&result.stderr);
+    assert_eq!(errors.lines().count(), 4, "{errors}");
+    for expected in [
+        "zz_plant.py:4:call",
+        "zz_plant.py:7:run",
+        "zz_plant.py:9:run",
+        "zz_plant.py:17:run",
+    ] {
+        assert!(errors.contains(expected), "{errors}");
+    }
+}
+
+#[test]
 fn baseline_tracks_call_content_not_line_number() {
     let fixture = Fixture::new();
     let root = fixture.elsewhere("tree");
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check-test-children.py");
-    std::fs::create_dir_all(root.join("scripts")).unwrap();
-    std::fs::copy(script, root.join("scripts/check-test-children.py")).unwrap();
+    copy_script("check-test-children.py", &root);
     let baseline = "scripts/test-children.baseline";
     for (path, original, moved, replaced) in [
         (
@@ -294,9 +328,7 @@ fn baseline_tracks_call_content_not_line_number() {
 fn python_identity_is_the_same_on_every_interpreter() {
     let fixture = Fixture::new();
     let root = fixture.elsewhere("tree");
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check-test-children.py");
-    std::fs::create_dir_all(root.join("scripts")).unwrap();
-    std::fs::copy(script, root.join("scripts/check-test-children.py")).unwrap();
+    copy_script("check-test-children.py", &root);
     let python = "plugin/.orbit-plugin/tests/zz_plant.py";
     // Pinned digest of the call below as Python 3.13+ ast.dump renders it. The
     // nested `str(1)` has no keywords; Python 3.12 would add `keywords=[]`.
