@@ -195,8 +195,13 @@ fn named_flags(text: &str) -> Vec<String> {
 fn a_call_the_server_cannot_route_runs_nothing() {
     let fx = Fixture::new();
     let mut session = Session::start(&fx);
-    let reply = session.call("lint", &json!({"root": "/elsewhere"}));
-    assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    for (tool, arguments) in [
+        ("lint", json!({"root": "/elsewhere"})),
+        ("status", json!({"report": "/elsewhere"})),
+    ] {
+        let reply = session.call(tool, &arguments);
+        assert_eq!(reply["error"]["code"], -32602, "{tool}: {reply}");
+    }
     session.close();
 }
 
