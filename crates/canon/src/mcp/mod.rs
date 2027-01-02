@@ -19,11 +19,11 @@
 //!
 //! The server runs against the runtime `run` started from the environment
 //! `main` captured; this module reads no environment and never writes to
-//! standard output, which carries the protocol. Command and payload warnings
-//! (`command.warnings()` and `output.warnings`) are logged only, preserving
-//! `--json` payload parity. Only an audit-outcome write warning is attached to
-//! the tool result, under `audit_warnings`, so callers see it whatever the log
-//! level without colliding with a payload's own `warnings` field.
+//! standard output, which carries the protocol. Payload warnings
+//! (`output.warnings`) are logged only, preserving `--json` payload parity.
+//! Only an audit-outcome write warning is attached to the tool result, under
+//! `audit_warnings`, so callers see it whatever the log level without colliding
+//! with a payload's own `warnings` field.
 //!
 //! To add a tool for a new command: give its `Args` the same derives as
 //! `LintArgs`, and add one line to [`tools`].
@@ -130,9 +130,6 @@ fn summary(path: &[&str]) -> String {
 /// warning in `audit_warnings` so the log level cannot hide it and a payload's
 /// own `warnings` field stays untouched (STD-02 R31, R32).
 fn call(runtime: &Runtime, origin: &Origin, command: Command) -> Result<Value, Error> {
-    for warning in command.warnings() {
-        tracing::warn!(warning = ?warning, "command warning");
-    }
     let (outcome, audit_warning) = command::run(command, runtime, origin, |outcome| outcome);
 
     let audit_warning = audit_warning.map(|warning| {

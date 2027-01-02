@@ -4,7 +4,7 @@ summary: Command reference for canon status, its offline audit of adopter pins, 
 reader: "Someone maintaining a canon who audits adopter pins, integrity or inbox backlog"
 question: "How does canon status audit adopter pins, offline integrity and inbox counts?"
 created_date: 2026-12-10
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 ---
 
 # Status
@@ -88,7 +88,7 @@ Because this audit reads local refs as of the canon repository's last fetch and 
 
 Each adopter with `published: false` prints a stderr warning naming the commit and shows `no` in the `PUBLISHED` column. The Orbit plugin's `canon.status` lists these adopters under `unpublished`.
 
-`status --report <DIR>` once wrote pages. 0.2.0 still accepts the flag, ignores it and says so on stderr; the next release refuses it. Build pages from `--json`.
+`status --report <DIR>` once wrote pages. 0.2.0 was the last release to accept the flag: it is now a usage error (exit 2), and the `status` MCP tool refuses a `report` argument. Build pages from `--json`.
 
 ## Check scripts and baselines
 
