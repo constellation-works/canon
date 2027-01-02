@@ -175,7 +175,7 @@ A schema change adds a named step to its table's module under [`crates/canon-sto
 
 `scripts/check-script-spawns.py` runs in `make structure` and rejects `subprocess` and `os` process creation, aliased imports included, in other `scripts/**/*.py` files.
 
-- It resolves each module name in its lexical scope, where a parameter or local assignment hides an outer import and every import that binds the name in one scope counts.
+- It resolves each module name in its lexical scope with `scripts/python_scope/`, where a parameter or local assignment hides an outer import and every import that binds the name in one scope counts.
 - It does not follow `getattr`, a dynamic import or a module bound to another name.
 - The template's `check-source-style.py` and the `scripts/test-*.py` tests are exempt.
 
@@ -187,7 +187,7 @@ A script imports the package after adding its own directory to `sys.path`, which
 
 `scripts/check-test-children.py` runs in `make structure` and guards direct test child calls against a shrinking baseline. It scans Rust integration tests under `crates/*/tests/` and Rust unit tests under `crates/*/src/**/tests/`, and Python plugin tests.
 
-- **Python:** Imports are resolved in their lexical scope, with parameters and other local assignments shadowing outer imports; the guard does not track the order of reassignments.
+- **Python:** Imports are resolved by the scope rules of `scripts/python_scope/`, which the script subprocess guard shares: a parameter or local assignment hides an outer import, every import that binds a name in one scope counts, and the order of reassignments is not tracked. A call is reported once, under the function its last such import names.
 - **Rust:** Method matching is conservative; it cannot verify reaping, descendant cleanup, or helper correctness.
 - **Baseline identities:** They use the path, method and a hash of the normalized Rust statement or Python call AST, with repeated entries for identical sites; diagnostics report current source lines for new calls. Editing a call requires resolving its stale baseline entry.
 

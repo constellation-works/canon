@@ -5,16 +5,23 @@ Rust is scanned conservatively: any zero-argument output/status/spawn method
 is a possible Command call. Rust test files are the integration tests under
 crates/*/tests and the unit tests under crates/*/src/**/tests. Comments and
 literals are ignored. Python uses its AST, including multiline calls, module
-aliases and names imported from subprocess; a missing or None timeout is
-unbounded. This is not a process lifecycle verifier.
+aliases and names imported from subprocess, each resolved in its lexical scope
+by `scripts/python_scope/`; a missing or None timeout is unbounded. This is not
+a process lifecycle verifier.
 """
 import ast
 from collections import Counter
 import hashlib
 from pathlib import Path
 import re
-import symtable
 import sys
+
+# `python3 -I` leaves the script's directory off sys.path, so add it for the package,
+# and write no bytecode cache into the repository.
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from python_scope import Bindings  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "scripts/test-children.baseline"
@@ -62,144 +69,28 @@ def mask_rust(source):
 RUST_TEST_GLOBS = ("*/tests/**/*.rs", "*/src/**/tests/**/*.rs")
 
 
-class PythonCalls(ast.NodeVisitor):
-    """Collect imports and calls by Python lexical scope, then resolve bindings."""
+class Calls(Bindings):
+    """Also collect each call, with its scope."""
 
-    def __init__(self, source, filename):
-        self.root = symtable.symtable(source, filename, 'exec')
-        self.scope = self.root
-        self.parents = {self.root: None}
-        self.imports = {}
+    def __init__(self):
+        super().__init__(("subprocess",))
         self.calls = []
-        self.used_scopes = set()
-        self.comprehension_bindings = []
-
-    def visit_Import(self, node):
-        for alias in node.names:
-            if alias.name == 'subprocess':
-                self.record_import(alias.asname or alias.name, 'module')
-
-    def visit_ImportFrom(self, node):
-        if node.module == 'subprocess' and not node.level:
-            for alias in node.names:
-                if alias.name in PYTHON_CALLS:
-                    self.record_import(alias.asname or alias.name, alias.name)
-
-    def record_import(self, name, value):
-        scope = self.scope
-        if scope.lookup(name).is_declared_global():
-            scope = self.root
-        self.imports[(scope, name)] = value
 
     def visit_Call(self, node):
-        self.calls.append((node, self.scope, set().union(*self.comprehension_bindings)))
+        self.calls.append((self.scope, node))
         self.generic_visit(node)
 
-    def scoped(self, node, name, body):
-        outer = self.scope
-        child = next(scope for scope in outer.get_children()
-                     if scope not in self.used_scopes and scope_name(scope) == name
-                     and scope.get_lineno() == node.lineno)
-        self.used_scopes.add(child)
-        self.parents[child] = outer
-        self.scope = child
-        for item in body:
-            self.visit(item)
-        self.scope = outer
 
-    def visit_FunctionDef(self, node):
-        args = node.args
-        for item in [*node.decorator_list, *node.args.defaults,
-                     *(value for value in node.args.kw_defaults if value), node.returns,
-                     *(arg.annotation for arg in [*args.posonlyargs, *args.args,
-                                                   *args.kwonlyargs, args.vararg,
-                                                   args.kwarg] if arg)]:
-            if item:
-                self.visit(item)
-        self.scoped(node, node.name, node.body)
-
-    visit_AsyncFunctionDef = visit_FunctionDef
-
-    def visit_ClassDef(self, node):
-        for item in [*node.decorator_list, *node.bases, *(k.value for k in node.keywords)]:
-            self.visit(item)
-        self.scoped(node, node.name, node.body)
-
-    def visit_Lambda(self, node):
-        for item in [*node.args.defaults, *(value for value in node.args.kw_defaults if value)]:
-            self.visit(item)
-        self.scoped(node, 'lambda', [node.body])
-
-    def comprehension(self, node, name, values):
-        self.visit(node.generators[0].iter)
-        body = [node.generators[0].target, *node.generators[0].ifs]
-        body.extend(node.generators[1:])
-        # Python 3.12+ may inline comprehensions in the symbol table.
-        if any(scope_name(scope) == name and scope.get_lineno() == node.lineno
-               and scope not in self.used_scopes for scope in self.scope.get_children()):
-            self.scoped(node, name, [*body, *values])
-        else:
-            names = {target.id for generator in node.generators
-                     for target in ast.walk(generator.target) if isinstance(target, ast.Name)}
-            self.comprehension_bindings.append(names)
-            for item in [*body, *values]:
-                self.visit(item)
-            self.comprehension_bindings.pop()
-
-    def visit_ListComp(self, node):
-        self.comprehension(node, 'listcomp', [node.elt])
-
-    def visit_SetComp(self, node):
-        self.comprehension(node, 'setcomp', [node.elt])
-
-    def visit_GeneratorExp(self, node):
-        self.comprehension(node, 'genexpr', [node.elt])
-
-    def visit_DictComp(self, node):
-        self.comprehension(node, 'dictcomp', [node.key, node.value])
-
-    def binding(self, scope, name):
-        while scope:
-            if scope == self.root:
-                imported = self.imports.get((scope, name))
-                if imported:
-                    return imported
-            try:
-                symbol = scope.lookup(name)
-            except KeyError:
-                symbol = None
-            if scope != self.root and symbol and symbol.is_declared_global():
-                scope = self.root
-                continue
-            if symbol and (symbol.is_local() or symbol.is_parameter()):
-                if symbol.is_parameter():
-                    return None
-                return self.imports.get((scope, name))
-            scope = self.parents[scope]
-            # Methods and nested functions do not close over class locals.
-            while scope and scope.get_type() == 'class':
-                scope = self.parents[scope]
-        return None
-
-    def subprocess_call(self, func, scope):
-        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-            if func.attr in PYTHON_CALLS and self.binding(scope, func.value.id) == 'module':
-                return func.attr
-        if isinstance(func, ast.Name):
-            name = self.binding(scope, func.id)
-            if name in PYTHON_CALLS:
-                return name
-        return None
-
-
-def scope_name(scope):
-    """Name an anonymous scope as Python 3.14 and earlier do.
-
-    Python 3.15 renamed the symbol tables of lambdas and comprehensions from
-    `lambda`, `genexpr`, ... to `<lambda>`, `<genexpr>`, ...
-    """
-    name = scope.get_name()
-    return name[1:-1] if name.startswith("<") and name.endswith(">") else name
+def subprocess_call(func, scope):
+    """Name the `PYTHON_CALLS` function that `func` may be when read in `scope`, or None."""
+    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+        if func.attr in PYTHON_CALLS and ("subprocess", None) in scope.bindings(func.value.id):
+            return func.attr
+    if isinstance(func, ast.Name):
+        members = [member for _, member in scope.bindings(func.id) if member in PYTHON_CALLS]
+        if members:
+            return members[-1]
+    return None
 
 
 def has_effective_timeout(call):
@@ -304,15 +195,12 @@ def sites():
                     and node.name == "run_native"
                 ):
                     exempt.update(ast.walk(node))
-        calls = PythonCalls(source, str(relative))
-        calls.visit(tree)
-        for node, scope, shadows in calls.calls:
+        calls = Calls()
+        calls.read(tree)
+        for scope, node in calls.calls:
             if node in exempt:
                 continue
-            target = node.func.value if isinstance(node.func, ast.Attribute) else node.func
-            if isinstance(target, ast.Name) and target.id in shadows:
-                continue
-            name = calls.subprocess_call(node.func, scope)
+            name = subprocess_call(node.func, scope)
             if name and not has_effective_timeout(node):
                 found.append((identity(relative, name, canonical_dump(node)),
                               f"{relative}:{node.lineno}:{name}"))
