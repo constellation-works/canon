@@ -4,7 +4,7 @@ summary: Operator procedure for validating and tagging a canon release, which CI
 reader: "An operator validating, tagging, and publishing a canon release"
 question: "How do you validate a release candidate, tag it for publication, promote it to main, and publish and smoke-test npm?"
 created_date: 2026-12-08
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 ---
 
 # Releasing canon
@@ -60,6 +60,8 @@ Canon disables crates.io publication (`publish = false`). A release consists of 
 | `plugin/plugin.json`, `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Manifest and marketplace `version` | `make release-version-check`, `make plugin-check`, `make plugin-validate` |
 | `plugin/.orbit-plugin/plugin.yaml` | `metadata.version` | `make release-version-check`, `make orbit-plugin-check` |
 | `README.md` | Version badge | `make docs-check` |
+| `skills/canon/SKILL.md`, `plugin/skills/canon/SKILL.md`, `plugin/README.md`, `wiki/Home.md` | The install pins: one version, and except in `wiki/Home.md` one commit. They name the proposed version or the release before it, so they do not change here but in [Move the install pins](#move-the-install-pins) | `make release-version-check` |
+| `plugin/.orbit-plugin/lib/canon_orbit/canon_cli.py`, `plugin/.orbit-plugin/README.md`, `plugin/README.md` | The Orbit adapter's own pin, `CANON_COMMIT`: one commit in all three | `make release-version-check`, `make orbit-plugin-check` |
 | `docs/reference/install.md`, `npm/README.md` | No "No published release carries `canon-release.txt` yet" notice above version 0.2.0 | `make release-version-check` |
 | `crates/canon/tests/goldens/version/with-commit.txt`, `without-commit.txt` | The printed version | `make goldens` (the first only; the second is checked when built without a commit) |
 | `release-signing.pub`, `install.sh`, `npm/scripts/install-binary.js` | Both installers' embedded release signing public keys match the committed public key | `make release-key-check` |
@@ -268,6 +270,29 @@ Do these steps in order after the GitHub Release is public:
 ### Tag collisions and broken releases
 
 Do not move an existing tag; resolve a tag collision with Daniel. Fix a broken release forward with a patch release, and mark the broken release as such in its notes. A draft left by an older workflow blocks the publish job for its tag; delete it by hand before re-running.
+
+## Move the install pins
+
+The skill, the plugin README and the wiki tell a user without `canon` which version to install, and the first two also which source commit. A release cannot name itself: its commit ID is not known before the commit, and npm has the version only after step 4 of [Publish to npm](#publish-to-npm). So the files inside a release name the one before it, and the pins move afterwards.
+
+Do this once the GitHub release is public and step 6 there has passed, in one pull request into `agent-main`:
+
+1. Set the new version, and the commit that `git rev-parse 'vX.Y.Z^{commit}'` prints, in `skills/canon/SKILL.md` and `plugin/README.md`. Set the version in `wiki/Home.md`, its links included. Run `make plugin-sync` for the copy in `plugin/skills/canon/SKILL.md`.
+2. Read the sentences around the pins again. Those about signed checksums and the installer guide were written for v0.2.0. Later releases also carry `canon-release.txt`, which the installers check.
+3. Look at the Orbit adapter's pin, `CANON_COMMIT` in `plugin/.orbit-plugin/lib/canon_orbit/canon_cli.py`. It names a commit that is no release, because v0.2.0 lacks a flag the adapter passes. In the first release that has every flag the adapter passes, set it to that release's commit there and in both plugin READMEs, and rewrite the sentences that say no release matches.
+4. Fetch the tags and run `make release-version-check`. It must print no note: a note says that the pins still name the release before, or that the tag is not in the checkout and the commit was not compared.
+
+If this step is forgotten, the next version bump fails `make release-version-check`.
+
+A change that adds, removes or reorders an install command or a link to this repository's releases or files in those files also changes `INSTALL_ROUTES` in `scripts/check-release-version.py`.
+
+The pins never move to a version that was tagged but not published, or that was published broken. If such a version has a section in `CHANGELOG.md`, the change that prepares the patch makes this the first line of that section, under its unchanged heading:
+
+```md
+**Do not install this version:** <the reason, and the version to use>
+```
+
+The check passes over a section that starts so and expects the release before it. If the pins had already moved to that version, set them back in the same change.
 
 ## A dry run
 

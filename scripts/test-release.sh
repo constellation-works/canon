@@ -113,7 +113,9 @@ candidate() {
     rm -rf "$dir" && mkdir -p "$dir/dist" "$dir/gh"
     printf '# Changelog\n\n## Unreleased\n\n## 1.2.3 - 2026-12-13\n\n- The notes.\n\n' \
         >"$dir/CHANGELOG.md"
-    printf '## 1.2.2 - 2026-12-01\n\n- Older.\n' >>"$dir/CHANGELOG.md"
+    # A version nobody should install keeps its heading; its section opens with the mark.
+    printf '## 1.2.2 - 2026-12-01\n\n%s\n\n- Older.\n' \
+        '**Do not install this version:** use 1.2.3.' >>"$dir/CHANGELOG.md"
     echo 'echo install' >"$dir/install.sh"
     openssl genrsa -out "$dir/key.pem" 2048 >/dev/null 2>&1
     openssl rsa -in "$dir/key.pem" -pubout -out "$dir/release-signing.pub" >/dev/null 2>&1
@@ -162,7 +164,7 @@ fresh_tag_publishes_every_asset_with_its_notes() {
         grep -qx dist/canon-checksums.txt.sig "$dir/gh/create" &&
         ! grep -qx -- --draft "$dir/gh/create" &&
         grep -qx -- '- The notes.' "$dir/gh/notes" &&
-        ! grep -q Older "$dir/gh/notes"
+        ! grep -q 'Older\|Do not install' "$dir/gh/notes"
 }
 
 # The signed list covers every asset but itself and its signature, install.sh

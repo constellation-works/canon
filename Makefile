@@ -51,7 +51,7 @@ help:
 	@echo "  make plugin-check     Check the plugin's skill mirror, versions and MCP entries"
 	@echo "  make plugin-sync      Mirror skills/canon/ into plugin/skills/canon/"
 	@echo "  make plugin-validate  Validate plugin/ with Claude Code (needs claude; local, before a release)"
-	@echo "  make release-version-check  Check Cargo.lock, npm and plugin versions match Cargo.toml"
+	@echo "  make release-version-check  Check shipped versions match Cargo.toml and the install pins agree"
 	@echo "  make release-key-check    Check install.sh and the npm installer trust exactly release-signing.pub"
 	@echo "  make release-test         The release publish and promotion scripts, offline"
 	@echo "  make orbit-plugin-check  The Orbit adapter's unit tests (python3, git, ps; no compile)"
