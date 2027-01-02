@@ -16,7 +16,9 @@
 
 mod support;
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use support::CommandDeadline;
@@ -192,9 +194,9 @@ impl Checkout {
         self.check_with_ceiling(None)
     }
 
-    fn check_with_ceiling(&self, ceiling: Option<&Path>) -> (Option<i32>, String) {
+    fn check_with_ceiling(&self, ceiling: Option<&OsStr>) -> (Option<i32>, String) {
         let mut command = self.temp.command("python3");
-        command.arg("-I").arg(&self.script);
+        command.current_dir(&self.root).arg("-I").arg(&self.script);
         if let Some(ceiling) = ceiling {
             command.env("GIT_CEILING_DIRECTORIES", ceiling);
         }
@@ -245,12 +247,118 @@ fn an_absent_tag_is_skipped_in_a_git_checkout() {
 #[test]
 fn a_git_ceiling_hides_an_outer_checkout() {
     let (checkout, ceiling) = Checkout::below_git_ceiling();
-    let (status, text) = checkout.check_with_ceiling(Some(&ceiling));
+    let (status, text) = checkout.check_with_ceiling(Some(ceiling.as_os_str()));
     assert_eq!(status, Some(0), "{text}");
     assert!(
         text.contains("refs/tags/v0.3.0: not in this checkout"),
         "{text}"
     );
+}
+
+#[test]
+fn git_ceiling_discovery_matches_git_for_malformed_local_tag() {
+    let (checkout, ceiling) = Checkout::below_git_ceiling();
+    let outer = ceiling.parent().unwrap();
+    let ceiling_link = checkout.temp.path().join("ceiling-link");
+    symlink(&ceiling, &ceiling_link).unwrap();
+    let outer_link = checkout.temp.path().join("outer-link");
+    symlink(outer, &outer_link).unwrap();
+    let tags_dir = outer.join(".git/refs/tags");
+    fs::create_dir_all(&tags_dir).unwrap();
+    fs::write(tags_dir.join("v0.3.0"), format!("{}\n", "0".repeat(40))).unwrap();
+
+    let join = |parts: &[&OsStr]| {
+        let mut value = OsString::new();
+        for (index, part) in parts.iter().enumerate() {
+            if index > 0 {
+                value.push(":");
+            }
+            value.push(part);
+        }
+        value
+    };
+    let with_suffix = |path: &Path, suffix: &str| {
+        let mut value = OsString::from(path);
+        value.push(suffix);
+        value
+    };
+
+    let dot_segment = outer.join(".").join("ceiling");
+    let alias_parent = outer_link.join("ceiling");
+    let ceiling_trailing = with_suffix(&ceiling, "/");
+    let ceiling_double_trailing = with_suffix(&ceiling, "//");
+    let link_trailing = with_suffix(&ceiling_link, "/");
+    let empty_and_ceiling = join(&[OsStr::new(""), ceiling.as_os_str()]);
+    let empty_and_trailing = join(&[OsStr::new(""), ceiling_trailing.as_os_str()]);
+    let empty_and_double_trailing = join(&[OsStr::new(""), ceiling_double_trailing.as_os_str()]);
+    let empty_and_dot = join(&[OsStr::new(""), dot_segment.as_os_str()]);
+    let empty_and_link = join(&[OsStr::new(""), ceiling_link.as_os_str()]);
+    let empty_and_link_trailing = join(&[OsStr::new(""), link_trailing.as_os_str()]);
+    let empty_and_alias_parent = join(&[OsStr::new(""), alias_parent.as_os_str()]);
+    let rel_empty_and_link = join(&[OsStr::new(".."), OsStr::new(""), ceiling_link.as_os_str()]);
+    let rel_and_ceiling = join(&[OsStr::new(".."), ceiling.as_os_str()]);
+    let link_and_empty = join(&[ceiling_link.as_os_str(), OsStr::new("")]);
+
+    for (case, value, hidden) in [
+        ("ordinary absolute ceiling", ceiling.as_os_str(), true),
+        (
+            "symlink before empty element",
+            link_and_empty.as_os_str(),
+            true,
+        ),
+        (
+            "empty then ordinary absolute",
+            empty_and_ceiling.as_os_str(),
+            true,
+        ),
+        (
+            "empty then single trailing slash",
+            empty_and_trailing.as_os_str(),
+            true,
+        ),
+        (
+            "relative then ordinary absolute",
+            rel_and_ceiling.as_os_str(),
+            true,
+        ),
+        ("relative entry", OsStr::new(".."), false),
+        ("empty then symlink", empty_and_link.as_os_str(), false),
+        (
+            "empty then symlink trailing slash",
+            empty_and_link_trailing.as_os_str(),
+            false,
+        ),
+        (
+            "empty then symlink parent alias",
+            empty_and_alias_parent.as_os_str(),
+            false,
+        ),
+        (
+            "relative then empty then symlink",
+            rel_empty_and_link.as_os_str(),
+            false,
+        ),
+        ("empty then dot segment", empty_and_dot.as_os_str(), false),
+        (
+            "empty then double trailing slash",
+            empty_and_double_trailing.as_os_str(),
+            false,
+        ),
+        ("empty ceiling", OsStr::new(""), false),
+    ] {
+        let (status, text) = checkout.check_with_ceiling(Some(value));
+        if hidden {
+            assert_eq!(status, Some(0), "{case}: {text}");
+            assert!(
+                text.contains("refs/tags/v0.3.0: not in this checkout"),
+                "{case}: {text}"
+            );
+        } else {
+            assert_eq!(status, Some(1), "{case}: {text}");
+            assert!(text.contains("refs/tags/v0.3.0"), "{case}: {text}");
+            assert!(!text.contains("skipped"), "{case}: {text}");
+        }
+    }
 }
 
 #[test]
