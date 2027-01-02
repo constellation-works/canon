@@ -50,6 +50,9 @@ class Orbit:
             code, out, err = process.run(argv, cwd=self.workspace_root, timeout=self.timeout,
                                          pass_fds=callback_fds())
         if code != 0:
+            # A caller that classifies the failure reads the message, which holds the refusal
+            # alone. `stderr` is a diagnostic: its first STDERR_LIMIT characters can miss the
+            # refusal behind a long warning, or hold a warning that says something else.
             raise ToolError(
                 "orbit_callback_failed",
                 "%s failed: %s" % (tool, refusal(out, err, code)),

@@ -91,14 +91,12 @@ def _sweep(ctx, pins, ids, single, limit):
 
 
 def _report(ctx, task_id):
-    """The task's review report, or None when it has none."""
+    """The task's review report, or None when the callback says it has none."""
     try:
         got = ctx.orbit.call("orbit.task.artifact", {"action": "get", "id": task_id,
                                                      "path": REPORT})
     except ToolError as error:
-        stderr = str((error.detail or {}).get("stderr", ""))
-        if ("not_found: artifact %s of %s" % (REPORT, task_id) in stderr
-                or "task artifact not found: %s/%s" % (task_id, REPORT) in stderr):
+        if _report_absent(error, task_id):
             return None
         raise
     try:
@@ -107,6 +105,24 @@ def _report(ctx, task_id):
         raise ToolError("review_report_unreadable",
                         "%s of %s is not JSON" % (REPORT, task_id)) from None
     return report if isinstance(report, dict) else None
+
+
+def _report_absent(error, task_id):
+    """True when Orbit refused the call because this task has no review report.
+
+    Only the refusal decides: `Orbit.call` picks it out of the whole callback and puts it in the
+    message. The stderr excerpt may hold a warning that names the missing report ahead of another
+    failure, so it is not read. The refusal has to open with one of the two forms, for exactly
+    this report; Orbit may add a hint after `;`, and `Orbit.call` the code in parentheses.
+    """
+    refusal = error.message
+    for prefix in ("orbit.task.artifact failed: ", "error: "):
+        if refusal.startswith(prefix):
+            refusal = refusal[len(prefix):]
+    forms = ("task artifact not found: %s/%s" % (task_id, REPORT),
+             "not_found: artifact %s of %s" % (REPORT, task_id))
+    return any(refusal == form or refusal.startswith((form + ";", form + " ("))
+               for form in forms)
 
 
 def not_cited(report):
