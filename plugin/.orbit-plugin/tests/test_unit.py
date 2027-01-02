@@ -1985,6 +1985,60 @@ class CallbackRefusal(unittest.TestCase):
     def test_only_log_lines_name_the_exit_status(self):
         self.assertEqual(self.call(self.WARN + "\n").message, "orbit.friction failed: exit 1")
 
+    def test_multiline_json_refusal_is_parsed_whole_with_structured_detail(self):
+        payload = json.dumps({
+            "code": "plugin_broker_call_failed",
+            "message": "task artifact not found: T-1/review-report.json; absent",
+            "retryable": False,
+        }, indent=2)
+        nested = json.dumps({"detail": {"message": "ignored nested"}}, indent=2)
+        for name, stderr, stdout in (
+            ("no warning", payload + "\n", ""),
+            ("after warnings", self.WARN + "\n" + nested + "\n" + payload + "\n", ""),
+            ("after malformed brace", "{not json\n" + payload + "\n", ""),
+            ("indented crlf", "\r\n".join("  " + line for line in payload.splitlines()) + "\r\n", ""),
+            ("on stdout", self.WARN + "\n", payload + "\n"),
+            ("trailing log line", payload + "\n" + self.WARN + "\n", ""),
+        ):
+            with self.subTest(name):
+                error = self.call(stderr, stdout)
+                self.assertEqual(error.code, "orbit_callback_failed")
+                self.assertEqual(
+                    error.message,
+                    "orbit.friction failed: task artifact not found: T-1/review-report.json; "
+                    "absent (plugin_broker_call_failed)",
+                )
+                self.assertEqual(error.detail["refusal"], {
+                    "message": "task artifact not found: T-1/review-report.json; absent",
+                    "code": "plugin_broker_call_failed",
+                })
+
+    def test_structured_refusal_keeps_message_and_code_separate(self):
+        payload = json.dumps({
+            "error": "task artifact not found: T-1/review-report.json (archived)",
+            "retryable": False,
+        }, indent=2)
+        error = self.call(payload + "\n")
+        self.assertEqual(error.detail["refusal"], {
+            "message": "task artifact not found: T-1/review-report.json (archived)",
+            "code": None,
+        })
+        long_msg = "task artifact not found: T-1/review-report.json; " + ("x" * 350)
+        error = self.call(json.dumps({"code": "plugin_broker_call_failed", "message": long_msg}))
+        self.assertEqual(len(error.message), len("orbit.friction failed: ") + 300)
+        self.assertEqual(error.detail["refusal"], {
+            "message": long_msg,
+            "code": "plugin_broker_call_failed",
+        })
+        # Embedded JSON on a tracing line or prose line with trailing text is ignored.
+        log_with_json = self.WARN + ' {"code":"stale","message":"wrong"}'
+        real = json.dumps({"code": "denied", "message": "real"}, indent=2)
+        error = self.call(log_with_json + "\n" + real + "\n")
+        self.assertEqual(error.detail["refusal"], {"message": "real", "code": "denied"})
+        error = self.call('{"code":"stale","message":"wrong"} trailing prose\nerror: real\n')
+        self.assertNotIn("refusal", error.detail)
+        self.assertEqual(error.message, "orbit.friction failed: error: real")
+
 
 class MissRegression(unittest.TestCase):
     def test_unrelated_artifact_error_is_not_ignored(self):
@@ -1994,6 +2048,41 @@ class MissRegression(unittest.TestCase):
                                                    detail={"stderr": stderr})
             with self.assertRaises(ToolError):
                 misses._report(ctx, "T-1")
+
+    def test_report_absent_checks_exact_structured_and_plain_messages(self):
+        task_id = "T-1"
+        current = "task artifact not found: %s/review-report.json" % task_id
+        legacy = "not_found: artifact review-report.json of %s" % task_id
+        for name, error, expected in (
+            ("json exact", ToolError("orbit_callback_failed", "x", detail={
+                "refusal": {"message": current, "code": None}}), True),
+            ("json hint", ToolError("orbit_callback_failed", "x", detail={
+                "refusal": {"message": current + "; absent",
+                            "code": "plugin_broker_call_failed"}}), True),
+            ("json legacy exact", ToolError("orbit_callback_failed", "x", detail={
+                "refusal": {"message": legacy, "code": "not_found"}}), True),
+            ("json paren suffix", ToolError("orbit_callback_failed", "x", detail={
+                "refusal": {"message": current + " (archived).json",
+                            "code": "plugin_broker_call_failed"}}), False),
+            ("json paren end no code", ToolError("orbit_callback_failed", "x", detail={
+                "refusal": {"message": current + " (archived)", "code": None}}), False),
+            ("json paren code name", ToolError("orbit_callback_failed", "x", detail={
+                "refusal": {"message": current + " (plugin_broker_call_failed)",
+                            "code": "plugin_broker_call_failed"}}), False),
+            ("plain exact", ToolError("orbit_callback_failed",
+                                      "orbit.task.artifact failed: error: " + legacy), True),
+            ("plain hint", ToolError("orbit_callback_failed",
+                                     "orbit.task.artifact failed: error: " + current + "; absent"),
+             True),
+            ("plain paren suffix", ToolError(
+                "orbit_callback_failed",
+                "orbit.task.artifact failed: " + current + " (not_found)"), False),
+            ("plain paren end", ToolError(
+                "orbit_callback_failed",
+                "orbit.task.artifact failed: error: " + current + " (archived)"), False),
+        ):
+            with self.subTest(name):
+                self.assertIs(misses._report_absent(error, task_id), expected)
 
     def test_the_limit_counts_a_filing_that_fails_and_not_one_that_is_skipped(self):
         """A seam for one filing that fails between others (STD-04 §R23)."""

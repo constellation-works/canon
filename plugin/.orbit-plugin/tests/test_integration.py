@@ -1049,18 +1049,21 @@ exec '%s' "$@"
         task_id = self.add_task(status="review", context_files=["file:src/main.rs"])
         warning = self.long_artifact_warning()
         legacy = "not_found: artifact review-report.json of %s" % task_id
-        for preamble, message in (
-            (warning, None),
-            (warning, legacy),
-            (warning + "error: " + legacy + "\n", False),
+        for preamble, message, indent in (
+            (warning, None, None),
+            (warning, legacy, None),
+            (warning + "error: " + legacy + "\n", False, None),
+            ("", None, 2),
+            (warning, None, 2),
         ):
             self.load_db()
-            self.db.update(artifact_preamble=preamble, artifact_message=message)
+            self.db.update(artifact_preamble=preamble, artifact_message=message,
+                           artifact_indent=indent)
             self.save_db()
             for request in ({"task_id": task_id}, {}):
                 out = self.ok(self.app, "misses", request)
                 self.assertEqual((out["reports"], out["filed"], out["failed"]), (0, [], []),
-                                 message)
+                                 (message, indent))
 
     def test_misses_fails_when_the_refusal_is_not_the_absent_report(self):
         # Only the final refusal decides. A warning that names the missing report, or another
@@ -1071,18 +1074,30 @@ exec '%s' "$@"
         log = "2026-12-09T04:18:03.163449Z  WARN orbit.core.task: retrying: "
         warnings = [log + text % task_id + "\n" for text in (current, legacy)]
         denied = "permission denied: artifact get"
-        for name, preamble, message in (
-            ("current warning", warnings[0], denied),
-            ("legacy warning", warnings[1], denied),
-            ("plain refusal", warnings[0] + "error: " + denied + "\n", False),
-            ("no refusal", warnings[0], False),
-            ("current quoted", "", "gave up after: " + current % task_id),
-            ("legacy quoted", "", "gave up after: " + legacy % task_id),
-            ("current, longer path", "", current % task_id + ".old"),
-            ("legacy, longer task id", "", legacy % (task_id + "0")),
+        long_warning = self.long_artifact_warning()
+        for name, preamble, message, indent in (
+            ("current warning", warnings[0], denied, None),
+            ("legacy warning", warnings[1], denied, None),
+            ("plain refusal", warnings[0] + "error: " + denied + "\n", False, None),
+            ("no refusal", warnings[0], False, None),
+            ("current quoted", "", "gave up after: " + current % task_id, None),
+            ("legacy quoted", "", "gave up after: " + legacy % task_id, None),
+            ("current, longer path", "", current % task_id + ".old", None),
+            ("legacy, longer task id", "", legacy % (task_id + "0"), None),
+            ("compact paren artifact", "", current % task_id + " (archived).json; absent", None),
+            ("compact paren end", "", current % task_id + " (archived)", None),
+            ("multiline paren artifact", "", current % task_id + " (archived).json; absent", 2),
+            ("multiline paren end", "", current % task_id + " (archived)", 2),
+            ("multiline paren long warning", long_warning,
+             current % task_id + " (archived).json; absent", 2),
+            ("plain paren artifact",
+             "error: " + current % task_id + " (archived).json\n", False, None),
+            ("plain paren end",
+             "error: " + current % task_id + " (archived)\n", False, None),
         ):
             self.load_db()
-            self.db.update(artifact_preamble=preamble, artifact_message=message)
+            self.db.update(artifact_preamble=preamble, artifact_message=message,
+                           artifact_indent=indent)
             self.save_db()
             with self.subTest(name, mode="single"):
                 error = self.refused(self.app, "misses", {"task_id": task_id})
