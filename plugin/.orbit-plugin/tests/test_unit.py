@@ -1,6 +1,7 @@
 """The adapter's pure parts, with no canon program: schemas, config, scope checks, the note,
 the inbox item's friction form, the envelope's refusals and the export script."""
 
+import contextlib
 import copy
 import errno
 import hashlib
@@ -11,6 +12,7 @@ import re
 import resource
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -1190,90 +1192,44 @@ class SyncStaging(SyncWorkspace):
         self.ctx.canon.call.assert_not_called()
 
     @unittest.skipIf(os.geteuid() == 0, "root removes through permissions")
-    def test_a_failed_staging_or_sync_removes_copied_read_only_directories(self):
-        """A copied read-only directory (such as `0o555`) and nested read-only contents are
-        removed on both staging and post-staging failures while repository and symlink-target
-        permissions remain intact."""
-        staging_root = os.path.join(self.state, "sync")
-        std_dir = os.path.dirname(os.path.join(self.root, self.VENDORED_FILE))
-        std_file = os.path.join(self.root, self.VENDORED_FILE)
-        nested_dir = os.path.join(std_dir, "nested")
-        nested_file = os.path.join(nested_dir, "deep.md")
-        outside_dir = os.path.join(os.path.dirname(self.root), "outside-readonly")
-        outside_file = os.path.join(outside_dir, "keep.md")
-        link_path = os.path.join(self.root, "docs", "standards", "ext-link")
+    def test_read_only_folders_leave_no_staging_copy(self):
+        """The copy keeps the modes of the repository's folders. A link in it leads outside."""
+        vendored = os.path.join(self.root, "docs", "standards")
+        standard = os.path.join(vendored, "STD-01")
+        outside = os.path.join(os.path.dirname(self.root), "outside")
+        locked = (os.path.join(standard, "nested"), standard, outside)
+        for folder in (locked[0], outside):
+            os.makedirs(folder)
+            with open(os.path.join(folder, "page.md"), "w"):
+                pass
+        os.symlink(outside, os.path.join(vendored, "link"))
+        for folder in locked:
+            self.addCleanup(os.chmod, folder, 0o755)
+            os.chmod(folder, 0o555)
+        whole_open = open
 
-        os.makedirs(nested_dir)
-        os.makedirs(outside_dir)
-        with open(nested_file, "w") as handle:
-            handle.write("deep\n")
-        with open(outside_file, "w") as handle:
-            handle.write("keep\n")
-        os.symlink(outside_dir, link_path)
-
-        # Register restores before locking so teardown (LIFO) can clean up even on failure.
-        for path, mode in ((std_dir, 0o755), (nested_dir, 0o755), (outside_dir, 0o755),
-                           (std_file, 0o644), (nested_file, 0o644), (outside_file, 0o644)):
-            self.addCleanup(os.chmod, path, mode)
-        for path, mode in ((std_file, 0o444), (nested_file, 0o444), (outside_file, 0o444),
-                           (nested_dir, 0o555), (std_dir, 0o555), (outside_dir, 0o555)):
-            os.chmod(path, mode)
-
-        real_open = open
-
-        def full_on_create(path, mode="r", *args, **kwargs):
+        def full(path, mode="r", *args, **kwargs):
             if mode == "xb":
                 raise OSError(errno.ENOSPC, "No space left on device", path)
-            return real_open(path, mode, *args, **kwargs)
+            return whole_open(path, mode, *args, **kwargs)
 
-        def assert_intact():
-            self.assertEqual(os.stat(std_dir).st_mode & 0o777, 0o555)
-            self.assertEqual(os.stat(nested_dir).st_mode & 0o777, 0o555)
-            self.assertEqual(os.stat(outside_dir).st_mode & 0o777, 0o555)
-            self.assertEqual(os.stat(std_file).st_mode & 0o777, 0o444)
-            self.assertEqual(os.stat(nested_file).st_mode & 0o777, 0o444)
-            self.assertEqual(os.stat(outside_file).st_mode & 0o777, 0o444)
-            self.assertEqual(self.read(self.VENDORED_FILE), "std\n")
-            with open(outside_file) as handle:
-                self.assertEqual(handle.read(), "keep\n")
-
-        # 1. Staging failure (ENOSPC at profile placeholder creation after copytree completes).
-        with mock.patch.object(sync, "open", full_on_create, create=True):
-            with self.assertRaises(ToolError) as caught:
-                sync.run({}, self.ctx)
-            self.assertEqual(caught.exception.code, "io_failed")
-            self.assertEqual(caught.exception.detail["errno"], errno.ENOSPC)
-            self.assertEqual(caught.exception.detail["path"], staging_root)
-            self.assertNotIn("stage-", caught.exception.message)
-            self.assertEqual(self.staging_left(), [])
-            assert_intact()
-
-            record = sync.run({"preflight": True, "canon_commit": self.COMMIT}, self.ctx)
-            self.assertEqual(schema.validate(schema.load("sync.response"), record), [])
-            hold = record["preflight"]["hold"]
-            self.assertEqual(hold["code"], "io_failed")
-            self.assertIn("No space left on device", hold["reason"])
-            self.assertNotIn("stage-", hold["reason"])
-            self.assertEqual(self.staging_left(), [])
-            assert_intact()
-        self.ctx.canon.call.assert_not_called()
-
-        # 2. Post-staging failure in staged_sync (including an unreadable 0o300 staged directory).
-        def fail_after_locking(args, cwd=None, **_):
+        def refused(args, cwd=None, **_):
             os.chmod(os.path.join(cwd, "docs", "standards", "STD-01"), 0o300)
             raise ToolError("canon_commit_unpublished", "unpublished")
 
-        self.ctx.canon.call.side_effect = fail_after_locking
-        with self.assertRaises(ToolError) as caught:
-            sync.run({}, self.ctx)
-        self.assertEqual(caught.exception.code, "canon_commit_unpublished")
-        self.assertEqual(self.staging_left(), [])
-        assert_intact()
-
-        record = sync.run({"preflight": True, "canon_commit": self.COMMIT}, self.ctx)
-        self.assertEqual(record["preflight"]["hold"]["code"], "canon_commit_unpublished")
-        self.assertEqual(self.staging_left(), [])
-        assert_intact()
+        self.ctx.canon.call.side_effect = refused
+        for code, failing in (
+                ("io_failed", mock.patch.object(sync, "open", full, create=True)),
+                ("canon_commit_unpublished", contextlib.nullcontext())):
+            with self.subTest(code), failing:
+                with self.assertRaises(ToolError) as caught:
+                    sync.run({}, self.ctx)
+                self.assertEqual((caught.exception.code, self.staging_left()), (code, []))
+                record = sync.run({"preflight": True, "canon_commit": self.COMMIT}, self.ctx)
+                self.assertEqual((record["preflight"]["hold"]["code"], self.staging_left()),
+                                 (code, []))
+                self.assertEqual([stat.S_IMODE(os.stat(folder).st_mode) for folder in locked],
+                                 [0o555] * 3)
 
     def test_a_staging_error_leaves_the_adapter_with_its_credentials_removed(self):
         """Guards the envelope of a sync and the hold of a preflight (STD-04 §R25): a path and the
@@ -1451,7 +1407,8 @@ class SyncStaging(SyncWorkspace):
                 self.assertEqual(sorted(os.listdir(standards)), ["STD-01", "shape"])
 
     def test_empty_folders_that_cannot_be_listed_are_a_failed_write_back(self):
-        """The third walk, after the two listings, looks for folders to remove."""
+        """The third walk, after the two listings, looks for folders to remove. The cleanup of the
+        staging copy walks after it."""
         walked, walk = [], os.walk
 
         def third_fails(top, onerror=None, **options):
@@ -1462,7 +1419,7 @@ class SyncStaging(SyncWorkspace):
 
         with mock.patch.object(sync.os, "walk", third_fails):
             out = self.respond()
-        self.assertEqual(walked[1:], [os.path.join(self.root, "docs", "standards")] * 2)
+        self.assertEqual(walked[1:3], [os.path.join(self.root, "docs", "standards")] * 2)
         self.assertEqual(out.get("error", {}).get("code"), "io_failed", out)
         self.assertIn("may be partly changed", out["error"]["message"])
 

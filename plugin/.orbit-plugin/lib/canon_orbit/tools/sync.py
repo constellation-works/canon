@@ -25,6 +25,7 @@ mirror that `canon fetch` last filled on this host, outside any task, and refuse
 does not show. Without it, canon asks the declared source, which only a local one can answer here.
 """
 
+import contextlib
 import datetime
 import errno
 import os
@@ -334,81 +335,20 @@ def _stage(ctx, root):
 
 
 def _remove_staging(holder):
-    """Remove one attempt's private staging directory, restoring owner permissions on it first.
+    """Remove the staging directory `holder` as far as possible; no error here replaces the one
+    that led to it.
 
-    Copied vendored directories keep their original modes, so a read-only directory such as
-    `0o555` must gain owner `rwx` before `rmtree` can unlink its contents. Only real directories
-    under `holder` are adjusted; symlinks are never followed.
+    The copy keeps the modes of the repository's folders, and `rmtree` cannot empty one that its
+    owner may not read, write and enter. The walk lists a folder only after it handed out the
+    parent, so each folder is opened up first. A link is left alone: `chmod` would follow it.
     """
-    root = _open_dir_writable(None, holder)
-    if root is None:
-        return
-    try:
-        stack = [(root, iter(os.listdir(root)))]
-    except OSError:
-        os.close(root)
-        shutil.rmtree(holder, ignore_errors=True)
-        return
-    try:
-        while stack:
-            current, names = stack[-1]
-            try:
-                name = next(names)
-            except StopIteration:
-                stack.pop()
-                os.close(current)
-                continue
-            child = _open_dir_writable(current, name)
-            if child is None:
-                continue
-            try:
-                stack.append((child, iter(os.listdir(child))))
-            except OSError:
-                os.close(child)
-    finally:
-        while stack:
-            os.close(stack.pop()[0])
+    for folder, names, _ in os.walk(holder):
+        for name in names:
+            path = os.path.join(folder, name)
+            if not os.path.islink(path):
+                with contextlib.suppress(OSError):
+                    os.chmod(path, 0o700)
     shutil.rmtree(holder, ignore_errors=True)
-
-
-def _open_dir_writable(parent_fd, name):
-    """Open real directory `name` (relative to `parent_fd` when given) with owner `rwx`.
-
-    Returns the open directory descriptor, or `None` if `name` is missing, unreadable, or not a
-    real directory. Never follows symlinks.
-    """
-    try:
-        st = (os.lstat(name) if parent_fd is None
-              else os.stat(name, dir_fd=parent_fd, follow_symlinks=False))
-    except OSError:
-        return None
-    if not stat.S_ISDIR(st.st_mode):
-        return None
-    mode = stat.S_IMODE(st.st_mode)
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    try:
-        fd = os.open(name, flags) if parent_fd is None else os.open(name, flags, dir_fd=parent_fd)
-    except OSError as error:
-        if error.errno not in (errno.EACCES, errno.EPERM) or (mode & 0o700) == 0o700:
-            return None
-        try:
-            if parent_fd is None:
-                os.chmod(name, mode | 0o700)
-                fd = os.open(name, flags)
-            else:
-                os.chmod(name, mode | 0o700, dir_fd=parent_fd)
-                fd = os.open(name, flags, dir_fd=parent_fd)
-        except OSError:
-            return None
-    try:
-        opened = os.fstat(fd)
-        opened_mode = stat.S_IMODE(opened.st_mode)
-        if (opened_mode & 0o700) != 0o700:
-            os.fchmod(fd, opened_mode | 0o700)
-    except OSError:
-        os.close(fd)
-        return None
-    return fd
 
 
 def _copytree_error(action, fallback_path, error, holder=None):
