@@ -405,7 +405,7 @@ def write_back(staging, root, apply=True):
             changed.append(VENDORED + "/" + relative)
         for relative in sorted(set(present) - set(wanted), reverse=True):
             at = os.path.join(target_dir, relative)
-            if apply and os.path.isfile(at):
+            if apply and _is_file(at):
                 os.remove(at)
             removed.append(VENDORED + "/" + relative)
         at = target_dir
@@ -444,12 +444,27 @@ def _write_in_place(source, target):
         raise refused from error
 
 
+def _raise(error):
+    """`os.walk` leaves out a directory it cannot list; here that is an error."""
+    raise error
+
+
+def _is_file(path):
+    """Whether a regular file, not a link, stands at `path`. Unlike `os.path.isfile`, a path that
+    cannot be looked at is an error, never a missing file."""
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
 def _files(top):
+    """Every file under `top`, complete or an error: a file that is not listed here is removed."""
     found = {}
-    for directory, dirs, names in os.walk(top):
+    for directory, dirs, names in os.walk(top, onerror=_raise):
         for name in dirs + names:
             path = os.path.join(directory, name)
-            if os.path.islink(path):
+            if stat.S_ISLNK(os.lstat(path).st_mode):
                 raise ToolError("vendored_link", "%s is a link; a vendored copy holds none" % path)
         for name in names:
             path = os.path.join(directory, name)
@@ -458,7 +473,7 @@ def _files(top):
 
 
 def _same(left, right):
-    if not os.path.isfile(right) or os.path.islink(right):
+    if not _is_file(right):
         return False
     if (os.stat(left).st_mode & 0o777) != (os.stat(right).st_mode & 0o777):
         return False
@@ -490,7 +505,7 @@ def _make_dirs(parent, top):
 
 
 def _prune(top):
-    for directory, _, _ in sorted(os.walk(top), key=lambda item: -len(item[0])):
+    for directory, _, _ in sorted(os.walk(top, onerror=_raise), key=lambda item: -len(item[0])):
         if directory != top and not os.listdir(directory):
             os.rmdir(directory)
 
