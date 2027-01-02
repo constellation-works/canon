@@ -449,20 +449,20 @@ def _write_in_place(source, target, root, saved):
         after = handle.read()
     with open(target, "r+b", buffering=0) as handle:
         before = handle.read()
+        copy = instruction.Saved(before, after, os.fsencode(os.path.relpath(target, root)))
         try:
-            instruction.save(saved, instruction.Saved(
-                before, after, os.fsencode(os.path.relpath(target, root))))
+            instruction.save(saved, copy)
         except OSError as error:
             refused = io_error("save a copy of %s" % INSTRUCTION, saved, error, named=False)
             refused.message += PARTLY_CHANGED
             raise refused from error
-        _rewrite(handle, after, target, saved)
+        _rewrite(handle, copy, target, saved)
 
 
-def _rewrite(handle, after, target, saved):
-    """Write `after` to the open `target`, then remove its saved copy."""
+def _rewrite(handle, copy, target, saved):
+    """Write the new text of `copy` to the open `target`, then remove the folder `saved`."""
     try:
-        instruction.rewrite(handle, after)
+        instruction.rewrite(handle, copy)
     except OSError as error:
         refused = io_error("finish writing this file", target, error, named=False)
         refused.message += redact(CUT_OFF % saved)
@@ -479,9 +479,10 @@ def settle(ctx, apply=True):
     """Deal with an instruction file whose write an earlier sync did not finish, before this one
     reads it. Returns a warning when it finished the write, else None.
 
-    A file that holds the old or the new text needs nothing but the copy's removal. One that holds
-    the start of the new and the rest of the old is finished. Anything else may be the owner's edit,
-    so it is refused. Without `apply` nothing changes, and a write to finish is refused too.
+    A file that holds the old or the new text needs nothing but the copy's removal, once it is
+    flushed: until then those bytes may be in the system's cache only. A cut-off write is finished.
+    Anything else may be the owner's edit, so it is refused. Without `apply` nothing changes, and a
+    write to finish is refused too.
     """
     root, saved = ctx.workspace_root, instruction.folder(ctx.state, ctx.workspace_root)
     try:
@@ -496,6 +497,7 @@ def settle(ctx, apply=True):
                     INSTRUCTION, target, os.path.join(root, os.fsdecode(copy.target))), saved)
             if text in (copy.before, copy.after):
                 if apply:
+                    os.fsync(handle.fileno())
                     instruction.discard(saved)
                 return None
             if not instruction.cut_off(text, copy):
@@ -505,7 +507,7 @@ def settle(ctx, apply=True):
                 raise ToolError(UNFINISHED, redact(
                     "an earlier write of %s was cut off; canon.sync finishes it from the copy in "
                     "%s" % (target, saved)))
-            _rewrite(handle, copy.after, target, saved)
+            _rewrite(handle, copy, target, saved)
     except instruction.NotACopy:
         raise _unfinished("the saved folder is not as canon.sync wrote it", saved) from None
     except ToolError as error:

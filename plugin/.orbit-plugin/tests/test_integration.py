@@ -256,12 +256,11 @@ class Adapter(support.Sandbox):
 import json, os, signal, sys
 sys.path.insert(0, sys.argv[1])
 from canon_orbit import cli, instruction
-def rewrite(handle, text):
-    handle.seek(0)
-    handle.write(text[:int(sys.argv[2])])
-    handle.flush()
+whole = instruction.write_all
+def write_all(handle, text):
+    whole(handle, text[:int(sys.argv[2])])
     os.kill(os.getpid(), signal.SIGKILL)
-instruction.rewrite = rewrite
+instruction.write_all = write_all
 cli.respond("sync", {}, json.loads(sys.argv[3]), {"workspace_root": sys.argv[4]})
 """
 
@@ -294,12 +293,12 @@ cli.respond("sync", {}, json.loads(sys.argv[3]), {"workspace_root": sys.argv[4]}
                          os.path.join(support.PLUGIN, "lib"), str(count), json.dumps(self.config),
                          self.app], cwd=self.app)
                     self.assertEqual(done.returncode, -signal.SIGKILL, done.stderr)
-                    self.assertEqual(self.tree()["AGENTS.md"], after[:count] + before[count:])
+                    size = max(len(before), len(after)) + 1
+                    self.assertEqual(self.tree()["AGENTS.md"],
+                                     after[:count] + before.ljust(size, b"\0")[count:])
                     out = self.ok(self.app, "sync")
                     self.assertEqual(self.tree(), wanted)
-                    # A longer text that was written in full needs no cut, so it was complete.
-                    finished = not (count == len(after) > len(before))
-                    self.assertEqual(any("git diff" in line for line in out["warnings"]), finished)
+                    self.assertTrue(any("git diff" in line for line in out["warnings"]), out)
 
     def tree(self):
         """The adopter's files and their bytes, without git's own."""

@@ -1443,14 +1443,14 @@ class InstructionWrite(SyncWorkspace):
 
     def stopped_at(self, count, how=None):
         """Patches the write to stop after `count` bytes: an error, or `how` in its place."""
-        def rewrite(handle, text):
-            handle.seek(0)
-            handle.write(text[:count])
-            handle.flush()
+        whole = instruction.write_all
+
+        def write_all(handle, text):
+            whole(handle, text[:count])
             if how:
                 how()
             raise OSError(errno.ENOSPC, self.SECRET_TEXT)
-        return mock.patch.object(instruction, "rewrite", rewrite)
+        return mock.patch.object(instruction, "write_all", write_all)
 
     def cut(self, count):
         """Cuts a sync's write off after `count` bytes; returns the answer's error."""
@@ -1478,29 +1478,92 @@ class InstructionWrite(SyncWorkspace):
                     self.assertTrue(out["ok"], out)
                     self.assertEqual(self.read("AGENTS.md"), after)
                     warned = [line for line in out["output"]["warnings"] if "git diff" in line]
-                    self.assertEqual(len(warned), 0 if left in (before, after) else 1)
+                    self.assertEqual((len(warned), left[-1]), (1, "\0"))
                     self.assertEqual(os.listdir(os.path.dirname(self.saved)), [])
 
     def test_a_write_the_system_stops_names_the_saved_texts(self):
         """The real write, stopped by a file size limit: closing the file must not fail again."""
-        whole, limits = instruction.rewrite, resource.getrlimit(resource.RLIMIT_FSIZE)
-
-        def limited(handle, text):
-            resource.setrlimit(resource.RLIMIT_FSIZE, (len(self.HEAD) + 20, limits[1]))
-            try:
-                whole(handle, text)
-            finally:
-                resource.setrlimit(resource.RLIMIT_FSIZE, limits)
-
+        limits = resource.getrlimit(resource.RLIMIT_FSIZE)
         before = self.read("AGENTS.md")
-        with mock.patch.object(instruction, "rewrite", limited):
-            error = self.respond()["error"]
-        self.assertEqual(error["detail"], {"path": self.target, "errno": errno.EFBIG,
-                                           "code": "EFBIG"})
-        self.assertIn(self.saved, error["message"])
-        self.assertNotIn(self.read("AGENTS.md"), (before, self.spliced(before)))
-        self.assertTrue(self.respond()["ok"])
-        self.assertEqual(self.read("AGENTS.md"), self.spliced(before))
+        # `rewrite` meets the limit before it writes a byte, `write_all` in the middle.
+        for name, begun in (("rewrite", False), ("write_all", True)):
+            whole = getattr(instruction, name)
+
+            def limited(*args, whole=whole):
+                resource.setrlimit(resource.RLIMIT_FSIZE, (len(self.HEAD) + 20, limits[1]))
+                try:
+                    whole(*args)
+                finally:
+                    resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+
+            with self.subTest(name):
+                self.put(before)
+                with mock.patch.object(instruction, name, limited):
+                    error = self.respond()["error"]
+                self.assertEqual(error["detail"], {"path": self.target, "errno": errno.EFBIG,
+                                                   "code": "EFBIG"})
+                self.assertIn(self.saved, error["message"])
+                self.assertEqual(self.read("AGENTS.md") != before, begun)
+                self.assertTrue(self.respond()["ok"])
+                self.assertEqual(self.read("AGENTS.md"), self.spliced(before))
+
+    def test_an_edit_of_a_complete_file_is_never_taken_for_a_cut_off_write(self):
+        """The copy is still there, as when a sync is killed right after the last byte."""
+        for block in ("a longer block", "block.", "bloc", "b"):
+            self.block = block
+            before = self.HEAD + "block" + self.OWNER
+            after = self.spliced(before)
+            lines = after.splitlines(keepends=True)
+            edits = [after[:at] for at in range(len(after))]
+            edits += [after[:at] + after[at + 1:] for at in range(len(after))]
+            edits += [after[:at] + "x" + after[at:] for at in range(len(after) + 1)]
+            edits += [after + "".join(lines[-count:]) for count in range(1, len(lines))]
+            self.put(before)
+            self.cut(3)
+            for edit in {*edits} - {before, after}:
+                self.put(edit)
+                error = self.respond().get("error") or {}
+                self.assertEqual((error.get("code"), self.read("AGENTS.md")),
+                                 ("instruction_write_unfinished", edit), (block, edit))
+            shutil.rmtree(self.saved)
+
+    def test_a_copy_stays_until_a_whole_file_is_flushed(self):
+        """The bytes may be in the system's cache only, so a failed flush keeps the copy."""
+        before = self.read("AGENTS.md")
+        for name, text in (("old", before), ("new", self.spliced(before))):
+            with self.subTest(name):
+                self.put(before)
+                self.cut(3)
+                self.put(text)
+                with mock.patch.object(instruction.os, "fsync",
+                                       side_effect=OSError(errno.EIO, self.SECRET_TEXT)):
+                    error = self.respond()["error"]
+                self.assertEqual((error["code"], error["detail"]["errno"]),
+                                 ("io_failed", errno.EIO))
+                self.assertNotIn("hunter2", json.dumps(error))
+                self.assertEqual(sorted(os.listdir(self.saved)), ["after", "before", "target"])
+                self.assertTrue(self.respond()["ok"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root looks through permissions")
+    def test_a_copy_that_cannot_be_looked_at_is_not_a_missing_one(self):
+        """`0o600` cannot be looked into, `0o300` cannot be listed."""
+        parent = os.path.dirname(self.saved)
+        for folder, mode in ((parent, 0o600), (self.saved, 0o300), (self.saved, 0o600)):
+            with self.subTest(folder=os.path.relpath(folder, self.state), mode=oct(mode)):
+                self.put(self.HEAD + "block" + self.OWNER)
+                self.cut(len(self.HEAD) + 20)
+                left = self.read("AGENTS.md")
+                os.chmod(folder, mode)
+                try:
+                    error = self.respond().get("error") or {}
+                    check = self.respond(preflight=True)["output"]["preflight"]
+                finally:
+                    os.chmod(folder, 0o700)
+                self.assertEqual(error.get("code"), "io_failed")
+                self.assertEqual((check["ready"], (check["hold"] or {}).get("code")),
+                                 (False, "io_failed"))
+                self.assertEqual(self.read("AGENTS.md"), left)
+                self.assertTrue(self.respond()["ok"])
 
     def test_a_file_edited_after_the_stop_is_refused_and_left_alone(self):
         """Every row stands until the owner removes the saved folder, as the refusal says."""

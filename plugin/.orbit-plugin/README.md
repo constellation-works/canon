@@ -149,8 +149,8 @@ to do before anything else:
 
 | `AGENTS.md` holds | `canon.sync` |
 |---|---|
-| The old or the new text | Removes the copy and goes on |
-| The start of the new text, then the rest of the old | Finishes the new text, removes the copy, goes on, and says so in `warnings`: look at `git diff` |
+| The old or the new text | Flushes the file, removes the copy and goes on |
+| The start of the new text, then the rest of the old, then the NUL bytes that only a write in progress adds | Finishes the new text, removes the copy, goes on, and says so in `warnings`: look at `git diff` |
 | Anything else, or it is gone or links elsewhere, or the copy is not as it was saved | Refuses `instruction_write_unfinished` and changes nothing |
 
 After that refusal, compare the file with `before` and `after`, put the right text in it, delete
@@ -161,9 +161,11 @@ What this does not cover:
 
 - A workspace that moves before its next sync has another path, so its copy is not found, and the
   sync can keep the damage and answer ok.
-- If the process is killed after the last byte and before the copy is removed, a later edit of one
-  character can look like a write that stopped, mostly when the block changed its length by one
-  byte. The next sync undoes that edit, with the warning above.
+- Until the next sync, a cut-off file can end in NUL bytes, and `git diff` may call it binary.
+- A whole old or new text to which exactly the missing number of NUL bytes was added counts as cut
+  off. Finishing it drops only those bytes.
+- In a file that is still half written, one byte changed at the place of the stop to what the other
+  saved text has there counts as part of the write. Finishing it gives the new text, with the warning.
 - After a power failure the file can hold the bytes in another order. That is refused, not repaired.
 - The copy of a workspace that was deleted stays until you delete it: nothing else may hold its text.
 

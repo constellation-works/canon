@@ -3,7 +3,11 @@
 Orbit grants that single file, so it cannot be replaced by a rename. Its old and its new text are
 saved under plugin state before the first byte changes, in a folder of their own per workspace, and
 removed after a complete write. A folder that is left over tells the next sync how far the write
-came: one that stopped left the start of the new text followed by the rest of the old.
+came.
+
+A write first makes the file one byte longer than both texts. That byte stays NUL until the last
+step cuts the file to the new text. So a file that holds the start of the new text and the rest of
+the old, up to exactly that size, was cut off, and any other change to a whole file is the owner's.
 """
 
 import hashlib
@@ -27,17 +31,27 @@ def folder(state, workspace_root):
     return os.path.join(state, DIRECTORY, key)
 
 
-def rewrite(handle, text):
-    """Make the open file hold `text`: written from its start, then cut to length and flushed.
+def _size_while_written(saved):
+    return max(len(saved.before), len(saved.after)) + 1
+
+
+def rewrite(handle, saved):
+    """Make the open file hold `saved.after`. It holds `saved.before`, or what an earlier stop left.
 
     `handle` is unbuffered, so that a write that failed is not tried again when the file closes.
     """
+    handle.truncate(_size_while_written(saved))
+    write_all(handle, saved.after)
+    handle.truncate(len(saved.after))
+    os.fsync(handle.fileno())
+
+
+def write_all(handle, text):
+    """Write `text` over the start of the open file."""
     handle.seek(0)
     rest = memoryview(text)
     while rest:
         rest = rest[handle.write(rest):]
-    handle.truncate()
-    os.fsync(handle.fileno())
 
 
 def save(path, saved):
@@ -63,11 +77,14 @@ def save(path, saved):
 
 
 def load(path):
-    """What `save` kept at `path`, or None. `NotACopy` is raised before anything else is read."""
-    if not os.path.lexists(path):
+    """What `save` kept at `path`, or None when nothing stands there. A path that cannot be looked
+    at is an error, never a missing copy. `NotACopy` is raised before anything else is read."""
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
         return None
-    if os.path.islink(os.path.dirname(path)) or not stat.S_ISDIR(
-            os.lstat(path).st_mode) or set(os.listdir(path)) != set(Saved._fields):
+    if (not stat.S_ISDIR(mode) or stat.S_ISLNK(os.lstat(os.path.dirname(path)).st_mode)
+            or set(os.listdir(path)) != set(Saved._fields)):
         raise NotACopy(path)
     texts = []
     for name in Saved._fields:
@@ -88,13 +105,17 @@ def discard(path):
 
 
 def cut_off(text, saved):
-    """Whether `text` is what a write of `saved` leaves when it stops at some point."""
+    """Whether `text` is what a write of `saved` leaves when it stops between its first and its
+    last step."""
+    size = _size_while_written(saved)
+    if len(text) != size:
+        return False
     written = 0
     for one, two in zip(text, saved.after):
         if one != two:
             break
         written += 1
-    return text[written:] == saved.before[written:]
+    return text[written:] == saved.before.ljust(size, b"\0")[written:]
 
 
 def _clear_staged(path):
@@ -102,7 +123,7 @@ def _clear_staged(path):
     parent, prefix = os.path.dirname(path), os.path.basename(path) + "."
     for name in os.listdir(parent):
         if name.startswith(prefix):
-            shutil.rmtree(os.path.join(parent, name), ignore_errors=True)
+            shutil.rmtree(os.path.join(parent, name))
 
 
 def _flush(directory):
