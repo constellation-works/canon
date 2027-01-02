@@ -12,7 +12,7 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 50,
-      "description": "A sweep files at most this many misses (default 20)."
+      "description": "A sweep tries to file at most this many misses (default 20). A skipped miss or a report that cannot be read does not count."
     }
   },
   "additionalProperties": false

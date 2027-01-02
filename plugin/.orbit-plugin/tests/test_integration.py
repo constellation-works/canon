@@ -845,34 +845,79 @@ exec '%s' "$@"
             out = self.ok(self.app, "misses", request)
             self.assertEqual((out["reports"], out["filed"], out["failed"]), (0, [], []))
 
-    def test_misses_rejects_malformed_successful_reports_in_single_mode(self):
-        for report in ([], {"findings": 7}):
-            task_id = self.add_task(status="review", context_files=["file:src/main.rs"])
-            self.db["artifacts"][task_id + "/review-report.json"] = json.dumps(report)
+    def test_misses_refuses_only_a_report_that_is_not_one(self):
+        """Orbit reads a report whose `findings` is missing or null as one with no findings."""
+        task_id = self.add_task(status="review", context_files=["file:src/main.rs"])
+        for report, valid in (
+                ({}, True), ({"findings": None}, True), ({"findings": []}, True),
+                ([], False), (None, False), ("report", False),
+                ({"findings": 7}, False), ({"findings": "STD-01 §R1 (not cited)"}, False),
+                ({"findings": {}}, False), ({"findings": False}, False)):
+            self.load_db()["artifacts"][task_id + "/review-report.json"] = json.dumps(report)
             self.save_db()
-            error = self.refused(self.app, "misses", {"task_id": task_id})
-            self.assertEqual(error["code"], "review_report_invalid")
+            with self.subTest(report=report, mode="single"):
+                if valid:
+                    out = self.ok(self.app, "misses", {"task_id": task_id})
+                    self.assertEqual((out["reports"], out["filed"]), (1, []))
+                else:
+                    error = self.refused(self.app, "misses", {"task_id": task_id})
+                    self.assertEqual(error["code"], "review_report_invalid")
+            with self.subTest(report=report, mode="sweep"):
+                if valid:
+                    out = self.ok(self.app, "misses", {})
+                    self.assertEqual((out["reports"], out["failed"]), (1, []))
+                else:
+                    error = self.refused(self.app, "misses", {})
+                    self.assertEqual(error["code"], "misses_incomplete")
+                    self.assertEqual([(row["task_id"], row["code"])
+                                      for row in error["detail"]["failed"]],
+                                     [(task_id, "review_report_invalid")])
 
     def test_misses_isolates_malformed_reports_and_processes_later_sweep_tasks(self):
-        malformed_object = self.add_task(status="review", context_files=["file:src/main.rs"])
-        malformed_findings = self.add_task(status="review", context_files=["file:src/main.rs"])
-        valid = self.add_task(status="review", context_files=["file:src/main.rs"])
-        absent = self.add_task(status="review", context_files=["file:src/main.rs"])
+        """The malformed reports alone are as many as the limit, which counts filings only."""
+        malformed_object, malformed_findings, valid, absent = (
+            self.add_task(status="review", context_files=["file:src/main.rs"]) for _ in range(4))
         self.db["artifacts"].update({
             malformed_object + "/review-report.json": json.dumps([]),
             malformed_findings + "/review-report.json": json.dumps({"findings": 7}),
-            valid + "/review-report.json": json.dumps({"findings": []}),
+            valid + "/review-report.json": json.dumps({"findings": [
+                {"id": "f1", "summary": "STD-01 §%s (not cited)" % rule}
+                for rule in ("R1", "R2", "R3")]}),
         })
         self.save_db()
 
-        error = self.refused(self.app, "misses", {})
+        error = self.refused(self.app, "misses", {"limit": 2})
         self.assertEqual(error["code"], "misses_incomplete")
         detail = error["detail"]
         self.assertEqual(detail["reports"], 1)
-        self.assertEqual([row["task_id"] for row in detail["failed"]],
-                         [malformed_object, malformed_findings])
-        self.assertTrue(all(row["code"] == "review_report_invalid" for row in detail["failed"]))
-        self.assertNotIn(absent, [row["task_id"] for row in detail["failed"]])
+        self.assertEqual([(row["task_id"], row["code"]) for row in detail["failed"]],
+                         [(malformed_object, "review_report_invalid"),
+                          (malformed_findings, "review_report_invalid")])
+        self.assertEqual([(row["task_id"], row["rule"]) for row in detail["filed"]],
+                         [(valid, "R1"), (valid, "R2")])
+        self.assertEqual([(row["task_id"], row["rule"]) for row in detail["waiting"]],
+                         [(valid, "R3")])
+        self.assertEqual(len(self.load_db()["frictions"]), 2)
+        self.assertNotIn(absent, json.dumps(detail))
+
+    def test_misses_files_a_finding_whose_other_fields_are_odd(self):
+        """Each of these stopped the sweep before the tasks after it, or named its path wrongly."""
+        rows = (({"paths": 7}, "finding f1): STD-01"),
+                ({"paths": {"src/main.rs": 1}}, "finding f1): STD-01"),
+                ({"paths": "src/main.rs"}, "finding f1: src/main.rs): STD-01"),
+                ({"paths": ["src/main.rs", 7]}, "finding f1: src/main.rs): STD-01"),
+                ({"id": "f\0x"}, "finding f?x): STD-01"),
+                ({"summary": "STD-01 §R1 (not cited) \ud800"}, "(not cited) ?"))
+        for fields, _ in rows:
+            task_id = self.add_task(status="review", context_files=["file:src/main.rs"])
+            self.db["artifacts"][task_id + "/review-report.json"] = json.dumps({"findings": [
+                dict({"id": "f1", "summary": "STD-01 §R1 (not cited)"}, **fields)]})
+            self.save_db()
+        out = self.ok(self.app, "misses", {})
+        self.assertEqual(len(out["filed"]), len(rows))
+        for (fields, text), friction in zip(rows, self.load_db()["frictions"]):
+            with self.subTest(fields=fields):
+                self.assertIn(text, friction["body"])
 
     def long_artifact_warning(self):
         """A tracing line longer than the stderr excerpt `Orbit.call` keeps."""

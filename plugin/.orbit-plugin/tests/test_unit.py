@@ -1351,6 +1351,21 @@ class MissRegression(unittest.TestCase):
             with self.assertRaises(ToolError):
                 misses._report(ctx, "T-1")
 
+    def test_the_limit_counts_a_filing_that_fails_and_not_one_that_is_skipped(self):
+        """A seam for one filing that fails between others (STD-04 §R23)."""
+        report = {"findings": [{"summary": "STD-01 §R%d (not cited)" % rule}
+                               for rule in range(1, 5)]}
+        ctx, pins = mock.Mock(), mock.Mock()
+        ctx.orbit.call.return_value = {"content": json.dumps(report)}
+        pins.standard.return_value = (1,)
+        outcomes = [ToolError("already_recorded", "on the note"),
+                    ToolError("orbit_callback_failed", "denied"), {"item": {"id": "FR-1"}}]
+        with mock.patch.object(misses.gap, "file_miss", side_effect=outcomes):
+            result = misses._sweep(ctx, pins, ["T-1"], False, 2)
+        self.assertEqual({name: [row["rule"] for row in result[name]]
+                          for name in ("skipped", "failed", "filed", "waiting")},
+                         {"skipped": ["R1"], "failed": ["R2"], "filed": ["R3"], "waiting": ["R4"]})
+
     def test_miss_check_filing_binding_and_cleanup_share_the_lock(self):
         # The seam proves ordering and the vanished-record interleaving deterministically.
         from contextlib import contextmanager
