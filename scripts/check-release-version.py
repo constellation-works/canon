@@ -281,6 +281,59 @@ def route_pins(rel, text, names):
     return pins, problems
 
 
+def _has_git_metadata(root):
+    """Whether `root` or an ancestor carries a Git metadata marker."""
+    directory = root.resolve()
+    return any(
+        (candidate / ".git").exists() or (candidate / ".git").is_symlink()
+        for candidate in (directory, *directory.parents)
+    )
+
+
+def _local_tag_commit(root, tag):
+    """Return a tag's commit, or `None` only when its checkout or ref is absent."""
+    listed = bounded_run.git_run(
+        "for-each-ref", "--format=%(refname)", tag, root=root, timeout=GIT_TIMEOUT
+    )
+    if listed.returncode != 0:
+        detail = listed.stderr.decode("utf-8", "replace").strip() or "no error output"
+        if "not a git repository" in detail and not _has_git_metadata(root):
+            return None
+        raise bounded_run.GitError(
+            f"`git for-each-ref {tag}` exited {listed.returncode}: {detail}"
+        )
+
+    if tag not in listed.stdout.decode("utf-8", "replace").splitlines():
+        symbolic = bounded_run.git_run(
+            "symbolic-ref", "--quiet", "--no-recurse", tag, root=root, timeout=GIT_TIMEOUT
+        )
+        if symbolic.returncode == 1:
+            probe = bounded_run.git_run(
+                "show-ref", "--verify", "--quiet", tag, root=root, timeout=GIT_TIMEOUT
+            )
+            if probe.returncode == 1:
+                return None
+            detail = probe.stderr.decode("utf-8", "replace").strip() or "no error output"
+            raise bounded_run.GitError(
+                f"`git show-ref --verify {tag}` exited {probe.returncode}: {detail}"
+            )
+        if symbolic.returncode != 0:
+            detail = symbolic.stderr.decode("utf-8", "replace").strip() or "no error output"
+            raise bounded_run.GitError(
+                f"`git symbolic-ref {tag}` exited {symbolic.returncode}: {detail}"
+            )
+
+    done = bounded_run.git_run(
+        "rev-parse", "--verify", "--quiet", tag + "^{commit}", root=root, timeout=GIT_TIMEOUT
+    )
+    if done.returncode != 0:
+        detail = done.stderr.decode("utf-8", "replace").strip() or "the ref does not resolve to a commit"
+        raise bounded_run.GitError(
+            f"`git rev-parse --verify {tag}^{{commit}}` exited {done.returncode}: {detail}"
+        )
+    return done.stdout.decode("ascii", "replace").strip()
+
+
 def install_pin_problems(root, expected):
     """`(problems, notes)` for the install pins; a note is not a failure."""
     values = re.findall(r'(?m)^CANON_COMMIT = "([^"]*)"$', read(root, ADAPTER_PIN))
@@ -317,12 +370,9 @@ def install_pin_problems(root, expected):
             "(RELEASING.md, Move the install pins)"
         )
     tag = f"refs/tags/v{version}"
-    done = bounded_run.git_run(
-        "rev-parse", "--verify", "--quiet", tag + "^{commit}", root=root, timeout=GIT_TIMEOUT
-    )
-    if done.returncode != 0:
+    tagged = _local_tag_commit(root, tag)
+    if tagged is None:
         return [], [*notes, f"skipped comparing commit {commit} with {tag}: not in this checkout"]
-    tagged = done.stdout.decode("ascii", "replace").strip()
     if tagged != commit:
         files = ", ".join(dict.fromkeys(rel for rel, _ in commits))
         return [f"{files}: install commit {commit}, but {tag} is {tagged}"], []
