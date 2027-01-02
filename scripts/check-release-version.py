@@ -291,47 +291,16 @@ def _has_git_metadata(root):
 
 
 def _local_tag_commit(root, tag):
-    """Return a tag's commit, or `None` only when its checkout or ref is absent."""
-    listed = bounded_run.git_run(
-        "for-each-ref", "--format=%(refname)", tag, root=root, timeout=GIT_TIMEOUT
-    )
-    if listed.returncode != 0:
-        detail = listed.stderr.decode("utf-8", "replace").strip() or "no error output"
-        if "not a git repository" in detail and not _has_git_metadata(root):
-            return None
-        raise bounded_run.GitError(
-            f"`git for-each-ref {tag}` exited {listed.returncode}: {detail}"
-        )
+    """The commit of the full ref `tag`, or None when it is absent or `root` is in no checkout."""
+    def run(*args):
+        return bounded_run.git_run(*args, root=root, timeout=GIT_TIMEOUT)
 
-    if tag not in listed.stdout.decode("utf-8", "replace").splitlines():
-        symbolic = bounded_run.git_run(
-            "symbolic-ref", "--quiet", "--no-recurse", tag, root=root, timeout=GIT_TIMEOUT
-        )
-        if symbolic.returncode == 1:
-            probe = bounded_run.git_run(
-                "show-ref", "--verify", "--quiet", tag, root=root, timeout=GIT_TIMEOUT
-            )
-            if probe.returncode == 1:
-                return None
-            detail = probe.stderr.decode("utf-8", "replace").strip() or "no error output"
-            raise bounded_run.GitError(
-                f"`git show-ref --verify {tag}` exited {probe.returncode}: {detail}"
-            )
-        if symbolic.returncode != 0:
-            detail = symbolic.stderr.decode("utf-8", "replace").strip() or "no error output"
-            raise bounded_run.GitError(
-                f"`git symbolic-ref {tag}` exited {symbolic.returncode}: {detail}"
-            )
-
-    done = bounded_run.git_run(
-        "rev-parse", "--verify", "--quiet", tag + "^{commit}", root=root, timeout=GIT_TIMEOUT
-    )
-    if done.returncode != 0:
-        detail = done.stderr.decode("utf-8", "replace").strip() or "the ref does not resolve to a commit"
-        raise bounded_run.GitError(
-            f"`git rev-parse --verify {tag}^{{commit}}` exited {done.returncode}: {detail}"
-        )
-    return done.stdout.decode("ascii", "replace").strip()
+    try:
+        return bounded_run.ref_commit(run, tag)
+    except bounded_run.GitError:
+        if _has_git_metadata(root):
+            raise
+        return None
 
 
 def install_pin_problems(root, expected):
