@@ -187,6 +187,39 @@ fn pins_of_this_or_the_last_release_pass() {
 }
 
 #[test]
+fn cancellation_during_tag_check_exits_cleanly_for_each_signal() {
+    for (name, signum) in [("TERM", 15), ("HUP", 1), ("INT", 2)] {
+        let checkout = Checkout::new();
+        support::write_executable(
+            &checkout.temp.bin().join("git"),
+            format!("#!/bin/sh\nkill -{name} \"$PPID\"\nexec sleep 60\n"),
+        );
+
+        let out = checkout
+            .temp
+            .command("python3")
+            .arg("-I")
+            .arg(&checkout.script)
+            .output_with_deadline()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+
+        assert_eq!(out.status.code(), Some(128 + signum), "{name}: {stderr}");
+        assert_eq!(stdout, "", "{name}: {stdout}");
+        assert!(
+            stderr.contains(&format!("release-versions: cancelled by signal {signum}")),
+            "{name}: {stderr}"
+        );
+        assert!(!stderr.contains("Traceback"), "{name}: {stderr}");
+        assert!(
+            !stderr.contains("bounded_run.Cancelled"),
+            "{name}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn a_pin_that_differs_in_one_place_fails_and_names_it() {
     for (name, from, to) in [
         (SKILL, "canon@0.3.0", "canon@0.2.0"),
