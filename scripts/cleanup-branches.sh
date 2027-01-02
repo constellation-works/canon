@@ -306,26 +306,16 @@ is_merged_commit() {
   return 1
 }
 
-# Runs a reading Git command ($2 and on) in worktree $1 and changes nothing
-# there. `--no-optional-locks` stops status from refreshing and writing back the
-# worktree's index when its stat cache is stale; the dry run changes nothing.
-# Git still freshens the mtime of a split index's `sharedindex.*` file on every
-# read, whatever the options, so the mtimes are recorded first and put back
-# afterwards.
-read_worktree() {
-  local wt_path=$1
+# Runs the command in $2 and on, a read of git directory $1, and returns its
+# status. Git freshens the mtime of a split index's `sharedindex.*` file on
+# every read, whatever the options, so the mtimes are recorded first and put back
+# afterwards. An empty $1 saves nothing.
+keeping_shared_index_times() {
+  local git_dir=$1
   shift
-  local git_dir=""
-  local shared ref
-  local -a shared_files=()
-  local -a shared_refs=()
-  local file_idx rc=0
-
-  if git_dir=$(
-    git -C "$wt_path" rev-parse --absolute-git-dir </dev/null 2>/dev/null && printf '\001'
-  ); then
-    git_dir=${git_dir%$'\001'}
-    git_dir=${git_dir%$'\n'}
+  local shared ref file_idx rc=0
+  local -a shared_files=() shared_refs=()
+  if [[ -n "$git_dir" ]]; then
     for shared in "$git_dir"/sharedindex.*; do
       [[ -f "$shared" ]] || continue
       ref="$inventory_dir/sharedindex-mtime.${#shared_files[@]}"
@@ -336,13 +326,35 @@ read_worktree() {
     done
   fi
 
-  git --no-optional-locks -C "$wt_path" "$@" </dev/null || rc=$?
+  "$@" || rc=$?
 
   for file_idx in ${shared_files[@]+"${!shared_files[@]}"}; do
     touch -m -r "${shared_refs[file_idx]}" "${shared_files[file_idx]}" 2>/dev/null || true
     rm -f "${shared_refs[file_idx]}"
   done
   return "$rc"
+}
+
+# Runs a reading Git command ($2 and on) in worktree $1 and changes nothing
+# there. `--no-optional-locks` stops status from refreshing and writing back the
+# worktree's index when its stat cache is stale; the dry run changes nothing.
+# Shared-index mtimes are put back too.
+read_worktree() {
+  local wt_path=$1
+  shift
+  local git_dir=""
+
+  if git_dir=$(
+    git -C "$wt_path" rev-parse --absolute-git-dir </dev/null 2>/dev/null && printf '\001'
+  ); then
+    git_dir=${git_dir%$'\001'}
+    git_dir=${git_dir%$'\n'}
+  else
+    git_dir=""
+  fi
+
+  keeping_shared_index_times "$git_dir" \
+    git --no-optional-locks -C "$wt_path" "$@" </dev/null
 }
 
 # Sets records to the nonempty NUL-terminated records written by "$@".
@@ -872,21 +884,14 @@ list_ignored() {
 # Appends $1 to held_submodules if it is not already recorded.
 record_held_submodule() {
   local name=$1
-  local existing
-  for existing in ${held_submodules[@]+"${held_submodules[@]}"}; do
-    [[ "$existing" != "$name" ]] || return 0
-  done
-  held_submodules+=("$name")
+  string_in_list "$name" ${held_submodules[@]+"${held_submodules[@]}"} ||
+    held_submodules+=("$name")
 }
 
 # True when $1 was already inspected via a populated submodule checkout.
 gitdir_is_checked() {
   local gd=$1
-  local existing
-  for existing in ${checked_module_gitdirs[@]+"${checked_module_gitdirs[@]}"}; do
-    [[ "$existing" != "$gd" ]] || return 0
-  done
-  return 1
+  string_in_list "$gd" ${checked_module_gitdirs[@]+"${checked_module_gitdirs[@]}"}
 }
 
 # Prints a commit in gitdir $1 that no remote-tracking ref reaches (empty when
@@ -971,6 +976,19 @@ add_held_module_gitdirs() {
       add_held_module_gitdirs "$entry" "$wt_path" "$prefix$name/" || return 1
     fi
   done
+}
+
+# Inspects the `modules/` gitdirs under git directory $1 of worktree $2. Returns
+# 0 when there are none or all are readable and hold nothing, 1 when one cannot
+# be read (named on stderr), and 2 when held_submodules lists unsaved work.
+inspect_module_gitdirs() {
+  local wt_git_dir=$1
+  local wt_path=$2
+  [[ -e "$wt_git_dir/modules" || -L "$wt_git_dir/modules" ]] || return 0
+  checked_module_gitdirs=()
+  held_submodules=()
+  add_held_module_gitdirs "$wt_git_dir/modules" "$wt_path" "" || return 1
+  [[ "${#held_submodules[@]}" -eq 0 ]] || return 2
 }
 
 # Sets status_dirty from populated submodule $1, including ignored files.
@@ -1797,24 +1815,7 @@ head_is_unborn() {
 # The diff includes intent-to-add entries and staged gitlinks regardless of
 # submodule ignore settings. Unmerged entries and Git errors also keep it.
 missing_index_is_clean() {
-  local git_dir=$1 shared ref file_idx rc=0
-  local -a shared_files=() shared_refs=()
-  for shared in "$git_dir"/sharedindex.*; do
-    [[ -f "$shared" ]] || continue
-    ref="$inventory_dir/missing-sharedindex-mtime.${#shared_files[@]}"
-    if touch -r "$shared" "$ref" 2>/dev/null; then
-      shared_files+=("$shared")
-      shared_refs+=("$ref")
-    fi
-  done
-
-  missing_index_is_clean_read "$git_dir" || rc=$?
-
-  for file_idx in ${shared_files[@]+"${!shared_files[@]}"}; do
-    touch -m -r "${shared_refs[file_idx]}" "${shared_files[file_idx]}" 2>/dev/null || true
-    rm -f "${shared_refs[file_idx]}"
-  done
-  return "$rc"
+  keeping_shared_index_times "$1" missing_index_is_clean_read "$1"
 }
 
 missing_index_is_clean_read() {
@@ -1844,7 +1845,7 @@ missing_index_is_clean_read() {
 # git_dir_unmerged to 0 or 1.
 inspect_worktree_git_dir() {
   local wt_path=$1
-  local wt_git_dir wt_head
+  local wt_git_dir wt_head modules_rc=0
   git_dir_unreadable=0
   git_dir_submodule=0
   git_dir_unmerged=0
@@ -1857,15 +1858,11 @@ inspect_worktree_git_dir() {
   if ! missing_index_is_clean "$wt_git_dir"; then
     git_dir_index_kept=1
   fi
-  if [[ -e "$wt_git_dir/modules" || -L "$wt_git_dir/modules" ]]; then
-    checked_module_gitdirs=()
-    held_submodules=()
-    if ! add_held_module_gitdirs "$wt_git_dir/modules" "$wt_path" "" 2>/dev/null; then
-      git_dir_unreadable=1
-    elif [[ "${#held_submodules[@]}" -gt 0 ]]; then
-      git_dir_submodule=1
-    fi
-  fi
+  inspect_module_gitdirs "$wt_git_dir" "$wt_path" 2>/dev/null || modules_rc=$?
+  case "$modules_rc" in
+    1) git_dir_unreadable=1 ;;
+    2) git_dir_submodule=1 ;;
+  esac
   if wt_head=$(
     git --no-optional-locks --git-dir="$wt_git_dir" \
       rev-parse --verify -q "HEAD^{commit}" </dev/null 2>/dev/null
@@ -1967,11 +1964,7 @@ format_marks() {
 # removed worktrees are already gone from Git's worktree list.
 is_simulated_removed() {
   local path=$1
-  local removed
-  for removed in ${simulated_removed_paths[@]+"${simulated_removed_paths[@]}"}; do
-    [[ "$removed" != "$path" ]] || return 0
-  done
-  return 1
+  string_in_list "$path" ${simulated_removed_paths[@]+"${simulated_removed_paths[@]}"}
 }
 
 # True when $1 lies at or below any path in `simulated_removed_paths`. Always
@@ -2179,7 +2172,7 @@ keep_damaged_worktree() {
   local wt_path=$1
   local prunable=$2
   local wt_git_dir held
-  local reported_submodule=0
+  local reported_submodule=0 modules_rc=0
 
   kept_damaged_paths+=("$wt_path")
 
@@ -2190,19 +2183,19 @@ keep_damaged_worktree() {
   fi
   wt_git_dir=$found_wt_git_dir
 
-  if [[ -e "$wt_git_dir/modules" || -L "$wt_git_dir/modules" ]]; then
-    checked_module_gitdirs=()
-    held_submodules=()
-    if ! add_held_module_gitdirs "$wt_git_dir/modules" "$wt_path" ""; then
+  inspect_module_gitdirs "$wt_git_dir" "$wt_path" || modules_rc=$?
+  case "$modules_rc" in
+    1)
       warn "failed to read submodules; keeping: $wt_path"
       reported_submodule=1
-    elif [[ "${#held_submodules[@]}" -gt 0 ]]; then
+      ;;
+    2)
       for held in "${held_submodules[@]}"; do
         warn "keeping worktree for unsaved work in submodule: $wt_path/$held"
       done
       reported_submodule=1
-    fi
-  fi
+      ;;
+  esac
 
   if [[ "$reported_submodule" -eq 0 ]]; then
     if [[ ! -e "$wt_path/.git" && ! -L "$wt_path/.git" ]]; then
@@ -2227,7 +2220,7 @@ prune_missing_worktree() {
   local wt_path=$1
   local branch=$2
   local locked=$3
-  local changed wt_git_dir held wt_base pin_name pin_what
+  local changed wt_git_dir held wt_base pin_name pin_what modules_rc=0
 
   if ! changed=$(selection_unchanged "$wt_path" "$branch"); then
     record_kept_item worktree "$wt_path" \
@@ -2248,21 +2241,20 @@ prune_missing_worktree() {
     return 0
   fi
 
-  if [[ -e "$wt_git_dir/modules" || -L "$wt_git_dir/modules" ]]; then
-    checked_module_gitdirs=()
-    held_submodules=()
-    if ! add_held_module_gitdirs "$wt_git_dir/modules" "$wt_path" ""; then
+  inspect_module_gitdirs "$wt_git_dir" "$wt_path" || modules_rc=$?
+  case "$modules_rc" in
+    1)
       record_kept_item worktree "$wt_path" "failed to read submodules; keeping: $wt_path"
       return 0
-    fi
-    if [[ "${#held_submodules[@]}" -gt 0 ]]; then
+      ;;
+    2)
       for held in "${held_submodules[@]}"; do
         warn "keeping worktree for unsaved work in submodule: $wt_path/$held"
       done
       record_kept_item worktree "$wt_path"
       return 0
-    fi
-  fi
+      ;;
+  esac
 
   if [[ "$locked" -eq 1 || -e "$wt_git_dir/locked" || -L "$wt_git_dir/locked" ]]; then
     record_kept_item worktree "$wt_path" "missing worktree is locked; keeping: $wt_path"
