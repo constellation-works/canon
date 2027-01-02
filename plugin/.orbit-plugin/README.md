@@ -11,7 +11,18 @@ names another workspace, and every callback is bound to the workspace the call r
 The plugin itself is this directory, [`plugin.yaml`](plugin.yaml): Python 3 standard library
 (3.9 or later) behind `bin/canon-orbit`, no network. `canon` itself must be on the backend's
 `PATH`. The plugin's version is the workspace version in `Cargo.toml`, so one commit names both
-the adapter and the binary it was tested with.
+the adapter and the binary it was tested with. This adapter requires a `canon` build with
+`canon status --adopter` and inbox `closed_item` support — `canon 0.2.0` (npm
+`@orbit-tools/canon@0.2.0`, release installer `v0.2.0`, or commit
+`76e8235fc7648d4fb9039dd3a8ede3d184b6a6a5`) lacks both and fails on `canon.drift` with
+`usage_error`. Build a compatible binary from the pinned commit with:
+
+```sh
+cargo install --git https://github.com/constellation-works/canon --rev 45fec1b4645cf039b8f769c131efa2d481d786a5 --locked canon
+```
+
+Contributors inside a trusted canon checkout matching this adapter can run
+`cargo install --path crates/canon --locked`.
 
 ## Tools
 

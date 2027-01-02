@@ -22,7 +22,7 @@ import support
 from canon_orbit import (canon_cli, cli, context, durable, inbox_backend, orbit_cli, process,
                          schema)
 from canon_orbit.errors import ToolError
-from canon_orbit.tools import drift, gap, intake, misses, notes, resolve, sync
+from canon_orbit.tools import amend, drift, gap, intake, misses, notes, resolve, status, sync
 
 
 def load_script(name):
@@ -2145,6 +2145,140 @@ class Envelope(support.Sandbox):
     def test_without_canon_on_path_a_canon_call_is_refused(self):
         self.assertEqual(self.refused(self.tmp, "misses")["code"],
                          "canon_unavailable")
+
+    def test_canon_unavailable_names_a_pinned_canon_supporting_adapter_flags(self):
+        """Checks the missing-canon message against every flag the adapter tools pass at runtime,
+        the inbox `closed_item` protocol field, and both plugin READMEs (STD-05 §R23)."""
+        error = self.refused(self.tmp, "misses")
+        self.assertEqual(error["code"], "canon_unavailable")
+        message = error["message"]
+        self.assertNotIn("npm install", message)
+        self.assertNotIn("version=v", message)
+        git_routes = re.findall(r"cargo install --git [^\n`]+", message)
+        self.assertTrue(git_routes, message)
+        revs = set()
+        for route in git_routes:
+            self.assertIn("--locked", route)
+            match = re.search(r"--rev ([0-9a-f]+)\b", route)
+            self.assertIsNotNone(match, route)
+            rev = match.group(1)
+            self.assertRegex(rev, r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$", route)
+            revs.add(rev)
+        self.assertEqual(len(revs), 1, revs)
+        [rev] = list(revs)
+
+        # Confirm both plugin READMEs name the same pinned commit for the adapter.
+        expected_cmd = (
+            "cargo install --git https://github.com/constellation-works/canon "
+            "--rev %s --locked canon" % rev
+        )
+        for readme in (
+            os.path.join(support.PLUGIN, "README.md"),
+            os.path.join(support.REPO, "plugin", "README.md"),
+        ):
+            with open(readme, encoding="utf-8") as handle:
+                self.assertIn(expected_cmd, handle.read(), readme)
+
+        # Record the exact canon argv passed by every adapter tool.
+        calls = []
+
+        class RecordingCanon:
+            def call(self, args, **_):
+                calls.append(list(args))
+                cmd = args[0]
+                if cmd == "status":
+                    return {"commit": "a" * 40, "standards": [], "adopters": []}, []
+                if cmd == "sync":
+                    return {"path": sync.VENDORED, "instruction_file": sync.INSTRUCTION,
+                            "commit": "a" * 40, "standards": []}, []
+                if cmd == "check":
+                    return {"exit": 0, "lines": [], "standards": []}, [], None
+                if cmd == "inbox" and args[1] == "list":
+                    return {"canon": "example", "items": []}, []
+                if cmd == "gap":
+                    return {"id": "FR-0001"}, []
+                return {}, []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = os.path.realpath(tmp)
+            clones = os.path.join(base, "clones")
+            ws = os.path.join(clones, "app")
+            canon_root = os.path.join(base, "canon")
+            state = os.path.join(base, "state")
+            for path in (ws, canon_root, state):
+                os.makedirs(path)
+            with open(os.path.join(ws, "canon.toml"), "w", encoding="utf-8") as handle:
+                handle.write("profile = []\n")
+            with open(os.path.join(ws, "AGENTS.md"), "w", encoding="utf-8") as handle:
+                handle.write("# A\n")
+            os.makedirs(os.path.join(ws, "docs", "standards"))
+            recorder = RecordingCanon()
+
+            def make_ctx(workspace_root=ws, scribe_source="cli", scribe_root=base,
+                         canon_mirrors=base):
+                ctx = mock.MagicMock(
+                    workspace_root=workspace_root,
+                    state=state,
+                    canon=recorder,
+                    config={
+                        "clones": clones,
+                        "canon_ref": "origin/agent-main",
+                        "canon_mirrors": canon_mirrors,
+                        "scribe_source": scribe_source,
+                        "scribe_program": "scribe",
+                        "scribe_root": scribe_root,
+                        "decision_crew": "owner",
+                        "amend_approval": "decision",
+                    },
+                )
+                ctx.canon_root.return_value = canon_root
+                ctx.now.return_value = 0
+                ctx.orbit.call.return_value = {"status": "review", "comments": [],
+                                               "terminal": False}
+                return ctx
+
+            with self.assertRaises(ToolError) as caught:
+                drift.run({}, make_ctx())
+            self.assertEqual(caught.exception.code, "workspace_not_an_adopter")
+            status.run({}, make_ctx())
+            amend.run({"item": "FR-0001"}, make_ctx())
+            amend.run({"change": {"op": "lint"}}, make_ctx())
+            sync.staged_sync(make_ctx(), ws, canon_root, "a" * 40, False)
+            sync._check(make_ctx(), ws, canon_root, "a" * 40)
+            gap.run({"rule": "STD-01@1 §R1", "text": "t", "at": "T-1",
+                     "correction": {"quote": "q", "source": "s"}}, make_ctx())
+            with mock.patch.object(gap.notes, "require_rule"), \
+                 mock.patch.object(gap.notes, "latest_note", return_value=None), \
+                 mock.patch.object(gap.notes, "bind_one", return_value={}):
+                gap.run({"rule": "STD-01@1 §R1", "text": "t",
+                         "miss": {"task_id": "T-1"}}, make_ctx())
+            resolve.resolve(make_ctx(), tags=["cli"], paths=["src/a.rs"],
+                            text="STD-01 §R1", standard="STD-01")
+            intake.run({}, make_ctx(workspace_root=canon_root, scribe_source="cli"))
+            intake._import(make_ctx(workspace_root=canon_root, scribe_source="relay"), canon_root)
+
+        observed = set()
+        for argv in calls:
+            golden = "%s-%s" % (argv[0], argv[1]) if argv[0] == "inbox" else argv[0]
+            for arg in argv[1:]:
+                if arg.startswith("--"):
+                    observed.add((golden, arg.split("=", 1)[0]))
+        self.assertIn(("status", "--adopter"), observed)
+
+        help_cache = {}
+        for golden, flag in sorted(observed):
+            if golden not in help_cache:
+                help_cache[golden] = support.git(
+                    support.REPO, "show",
+                    "%s:crates/canon/tests/goldens/help/%s.txt" % (rev, golden))
+            pattern = r"(?<![A-Za-z0-9-])%s(?![A-Za-z0-9-])" % re.escape(flag)
+            self.assertRegex(help_cache[golden], pattern,
+                             "canon %s at %s lacks flag %s" % (golden, rev, flag))
+
+        backend_rs = support.git(
+            support.REPO, "show", "%s:crates/canon-core/src/app/inbox/backend.rs" % rev)
+        self.assertIn("closed_item", backend_rs,
+                      "canon inbox backend at %s lacks closed_item" % rev)
 
     def test_without_plugin_state_the_call_is_refused(self):
         env = self.env()

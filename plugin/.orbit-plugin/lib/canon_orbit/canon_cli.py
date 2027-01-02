@@ -70,16 +70,13 @@ class Canon:
         if not self.program:
             raise ToolError(
                 "canon_unavailable",
-                "canon is not on the backend's PATH. Install canon 0.2.0 from a trusted npm "
-                "registry with `npm install -g @orbit-tools/canon@0.2.0` (the package verifies "
-                "the signed release checksums), or follow the release installer guide "
-                "with `version=v0.2.0` and a release signing key you already trust "
-                "(https://github.com/constellation-works/canon/blob/"
-                "76e8235fc7648d4fb9039dd3a8ede3d184b6a6a5/docs/reference/install.md"
-                "#install-from-a-release). To build from source, run `cargo install --git "
-                "https://github.com/constellation-works/canon --rev "
-                "76e8235fc7648d4fb9039dd3a8ede3d184b6a6a5 --locked canon`. "
-                "Contributors inside a trusted canon checkout can run "
+                "canon is not on the backend's PATH. This adapter requires a canon build with "
+                "`canon status --adopter` and inbox `closed_item` support (canon 0.2.0 lacks "
+                "both, so npm `@orbit-tools/canon@0.2.0` and release installer `v0.2.0` do not "
+                "work with this adapter). Build from the pinned compatible commit with "
+                "`cargo install --git https://github.com/constellation-works/canon --rev "
+                "45fec1b4645cf039b8f769c131efa2d481d786a5 --locked canon`. "
+                "Contributors inside a trusted canon checkout matching this adapter can run "
                 "`cargo install --path crates/canon --locked`. Then run "
                 "`orbit plugin enable canon` again so the sandbox grants it",
             )
