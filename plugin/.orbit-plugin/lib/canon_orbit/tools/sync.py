@@ -291,9 +291,10 @@ def _stage(ctx, root):
     instruction = instruction_target(root)
     try:
         with open(config, "rb") as handle:
-            names = file_names(root) if b"profile" in handle.read() else []
+            profiled = b"profile" in handle.read()
     except OSError as error:
         raise io_error("read canon.toml", config, error) from error
+    names = file_names(root) if profiled else []
     parent = os.path.join(ctx.state, "sync")
     try:
         os.makedirs(parent, mode=0o700, exist_ok=True)
@@ -352,7 +353,10 @@ def _remove_staging(holder):
 
 
 def _copytree_error(action, fallback_path, error, holder=None):
-    """Wrap a `shutil.Error` from `copytree` without inferring an errno from message text."""
+    """Wrap a `shutil.Error` from `copytree` without inferring an errno from message text.
+
+    The system's error text comes before the paths, so that a hold's bounded reason keeps it.
+    """
     errors = error.args[0] if error.args and isinstance(error.args[0], list) else []
     if errors and isinstance(errors[0], tuple) and len(errors[0]) == 3:
         src, _, reason = errors[0]
@@ -360,12 +364,12 @@ def _copytree_error(action, fallback_path, error, holder=None):
             reason = reason.replace(holder, fallback_path)
         path = ("%s -> %s" % (src, fallback_path)
                 if isinstance(src, str) and not inside(src, holder) else fallback_path)
-        return io_failed("cannot %s (%s): %s" % (action, path, reason),
+        return io_failed("cannot %s: %s (%s)" % (action, reason, path),
                           {"path": str(fallback_path), "count": len(errors)})
     detail_text = str(error)
     if holder is not None:
         detail_text = detail_text.replace(holder, fallback_path)
-    return io_failed("cannot %s (%s): %s" % (action, fallback_path, detail_text),
+    return io_failed("cannot %s: %s (%s)" % (action, detail_text, fallback_path),
                       {"path": str(fallback_path)})
 
 
@@ -373,25 +377,46 @@ def file_names(root):
     """The regular files canon's own profile detection lists in `root`, relative to it.
 
     As there, `.git` in any case and `.DS_Store` are skipped, and so is a name with a backslash or
-    a control character. A link is never followed and nothing is opened but directories.
+    a control character. A link is never followed and nothing is opened but directories. An
+    `io_failed` names the full path of what could not be read.
     """
-    def failed(error):
-        raise io_error("list the workspace's files", root, error)
-
     def listed(name):
         return (name.lower() != ".git" and name != ".DS_Store" and "\\" not in name
                 and not any(unicodedata.category(char) == "Cc" for char in name))
 
     found = []
-    for directory, dirs, names, handle in os.fwalk(root, onerror=failed, follow_symlinks=False):
-        dirs[:] = [name for name in dirs if listed(name)]
-        for name in filter(listed, names):
+
+    def failed(path, error):
+        # A call through a directory's handle names only the entry, so the path is given here.
+        return io_error("list the workspace's files", path, error, named=False)
+
+    def walk(directory, name, parent=None):
+        """List `directory`, opened as `name` in the open directory `parent`."""
+        try:
+            handle = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        except OSError as error:
+            raise failed(directory, error) from error
+        try:
             try:
-                mode = os.stat(name, dir_fd=handle, follow_symlinks=False).st_mode
-            except FileNotFoundError:
-                continue
-            if stat.S_ISREG(mode):
-                found.append(os.path.relpath(os.path.join(directory, name), root))
+                entries = os.listdir(handle)
+            except OSError as error:
+                raise failed(directory, error) from error
+            for entry in filter(listed, entries):
+                path = os.path.join(directory, entry)
+                try:
+                    mode = os.stat(entry, dir_fd=handle, follow_symlinks=False).st_mode
+                except FileNotFoundError:
+                    continue
+                except OSError as error:
+                    raise failed(path, error) from error
+                if stat.S_ISDIR(mode):
+                    walk(path, entry, handle)
+                elif stat.S_ISREG(mode):
+                    found.append(os.path.relpath(path, root))
+        finally:
+            os.close(handle)
+
+    walk(root, root)
     return found
 
 

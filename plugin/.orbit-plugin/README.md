@@ -139,8 +139,15 @@ check. It answers `{"preflight": {...}}`:
   shapes replaced by `***`), `route` (what the owner does on the host) and `retryable`.
 
 A real sync that cannot build its staging copy is refused `io_failed`, with the same replacements in
-its message and detail. So is every tool that cannot open its lock file, and a sync that fails while
-it compares or copies back.
+its message and detail. A full disk or quota while the staging copy is written names the adapter's
+directory under plugin state. Any other error names the file or folder the system reported (for a
+copy that names both sides, the one being copied), or that directory when the system named none or
+one inside the staging copy. For files in `docs/standards/` that cannot be copied, the system's
+error comes first in the message, then the first such file, and `detail.path` is that directory. A
+preflight's `reason` is cut at 300 characters, which can cut a long path.
+
+Every tool that cannot open its lock file is refused `io_failed` too, and so is a sync that fails
+while it compares or copies back.
 
 There is no rollback, so a copy back that fails may leave the workspace partly changed, and the
 message says so:
