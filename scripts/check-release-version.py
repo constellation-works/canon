@@ -282,19 +282,43 @@ def route_pins(rel, text, names):
     return pins, problems
 
 
+def _git_ceiling_directories():
+    """Absolute `GIT_CEILING_DIRECTORIES` entries parsed as Git does.
+
+    Relative entries are ignored. Before an empty list element, entries are
+    symlink-resolved; once an empty element is seen, later entries are compared
+    literally (with one trailing separator stripped, matching Git's ancestor
+    check) instead of resolving symlinks or dot segments.
+    """
+    raw = os.environ.get("GIT_CEILING_DIRECTORIES", "")
+    if not raw:
+        return set()
+    ceilings = set()
+    resolve = True
+    for value in raw.split(os.pathsep):
+        if not value:
+            resolve = False
+            continue
+        if not os.path.isabs(value):
+            continue
+        if resolve:
+            ceilings.add(str(pathlib.Path(value).resolve()))
+        else:
+            if len(value) > 1 and value.endswith(os.sep):
+                value = value[:-1]
+            ceilings.add(value)
+    return ceilings
+
+
 def _has_git_metadata(root):
     """Whether Git's repository search from `root` can reach a metadata marker."""
     directory = root.resolve()
-    ceilings = {
-        pathlib.Path(value).resolve()
-        for value in os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep)
-        if value
-    }
+    ceilings = _git_ceiling_directories()
     while True:
         if (directory / ".git").exists() or (directory / ".git").is_symlink():
             return True
         parent = directory.parent
-        if parent == directory or parent in ceilings:
+        if parent == directory or str(parent) in ceilings:
             return False
         directory = parent
 
