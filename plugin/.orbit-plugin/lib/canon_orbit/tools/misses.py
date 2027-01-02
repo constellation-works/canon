@@ -124,19 +124,24 @@ def _report(ctx, task_id):
 def _report_absent(error, task_id):
     """True when Orbit refused the call because this task has no review report.
 
-    Only the refusal decides: `Orbit.call` picks it out of the whole callback and puts it in the
-    message. The stderr excerpt may hold a warning that names the missing report ahead of another
-    failure, so it is not read. The refusal has to open with one of the two forms, for exactly
-    this report; Orbit may add a hint after `;`, and `Orbit.call` the code in parentheses.
+    Only the refusal decides: `Orbit.call` picks the complete JSON error object or final plain
+    line out of the whole callback. The stderr excerpt may hold a warning that names the missing
+    report ahead of another failure, so it is not read. A JSON refusal is classified from its own
+    `message` field, without any formatted code suffix; a plain refusal carries no code suffix. In
+    either case the message has to equal one of the two forms for exactly this report, or open
+    with that form followed by `;` for Orbit's hint.
     """
-    refusal = error.message
-    for prefix in ("orbit.task.artifact failed: ", "error: "):
-        if refusal.startswith(prefix):
-            refusal = refusal[len(prefix):]
+    structured = (error.detail or {}).get("refusal")
+    if isinstance(structured, dict) and isinstance(structured.get("message"), str):
+        message = structured["message"]
+    else:
+        message = error.message
+        for prefix in ("orbit.task.artifact failed: ", "error: "):
+            if message.startswith(prefix):
+                message = message[len(prefix):]
     forms = ("task artifact not found: %s/%s" % (task_id, REPORT),
              "not_found: artifact %s of %s" % (REPORT, task_id))
-    return any(refusal == form or refusal.startswith((form + ";", form + " ("))
-               for form in forms)
+    return any(message == form or message.startswith(form + ";") for form in forms)
 
 
 def not_cited(report):

@@ -730,6 +730,17 @@ class SyncPreflight(unittest.TestCase):
         self.assertIn("/srv/mirrors/canons", record["hold"]["route"])
         self.assertNotIn("git -C /srv/canon", record["hold"]["route"])
 
+    def test_a_long_text_is_redacted_in_time_that_grows_with_its_length(self):
+        """A callback's whole output is redacted. Each shape takes a few milliseconds; a pattern
+        that starts again at every word needs over 20 seconds for the first two."""
+        for unit in ("a.", "a-", "://a", "://a@", "token ", "token: ", "token", "gho_a", " ",
+                     "authorization ", "authorization: a\n b\n"):
+            with self.subTest(unit):
+                text = unit * (100_000 // len(unit))
+                start = time.monotonic()
+                sync.redact(text)
+                self.assertLess(time.monotonic() - start, 5)
+
     def test_a_multiline_refusal_is_one_redacted_line(self):
         ctx = mock.MagicMock(config={"canon_mirrors": ""}, workspace_root="/srv/repo")
         ctx.now.return_value = 0
@@ -1982,8 +1993,79 @@ class CallbackRefusal(unittest.TestCase):
         error = self.call(self.WARN + "\nerror: the store is locked\n")
         self.assertEqual(error.message, "orbit.friction failed: error: the store is locked")
 
+    def test_no_part_of_the_answer_holds_a_credential(self):
+        """The message ends at 300 characters, the structured refusal and the stderr excerpt at
+        2000. A text that is cut before it is redacted can end in half a token."""
+        token = "ghp_" + "Ab1" * 8
+        for before in (290, 310, 1990, 2100):
+            warning = "%s url=https://reader:hunter2@host.example/ %s" % (self.WARN, "w" * before)
+            text = ("m" * before)[:-1] + " " + token
+            for name, refusal in (
+                    ("json", json.dumps({"code": "denied", "message": text})),
+                    ("code", json.dumps({"code": text, "message": "denied"})),
+                    ("plain", "error: " + text)):
+                for stderr in (refusal, warning[:before - 1] + " " + token + "\n" + refusal):
+                    with self.subTest(name, before=before, warned=stderr != refusal):
+                        answer = json.dumps(self.call(stderr + "\n").envelope())
+                        for secret in ("ghp_", "Ab1", "hunter2"):
+                            self.assertNotIn(secret, answer)
+
     def test_only_log_lines_name_the_exit_status(self):
         self.assertEqual(self.call(self.WARN + "\n").message, "orbit.friction failed: exit 1")
+
+    def test_multiline_json_refusal_is_parsed_whole_with_structured_detail(self):
+        payload = json.dumps({
+            "code": "plugin_broker_call_failed",
+            "message": "task artifact not found: T-1/review-report.json; absent",
+            "retryable": False,
+        }, indent=2)
+        nested = json.dumps({"detail": {"message": "ignored nested"}}, indent=2)
+        for name, stderr, stdout in (
+            ("no warning", payload + "\n", ""),
+            ("after warnings", self.WARN + "\n" + nested + "\n" + payload + "\n", ""),
+            ("after malformed brace", "{not json\n" + payload + "\n", ""),
+            ("indented crlf", "\r\n".join("  " + line for line in payload.splitlines()) + "\r\n", ""),
+            ("on stdout", self.WARN + "\n", payload + "\n"),
+            ("trailing log line", payload + "\n" + self.WARN + "\n", ""),
+        ):
+            with self.subTest(name):
+                error = self.call(stderr, stdout)
+                self.assertEqual(error.code, "orbit_callback_failed")
+                self.assertEqual(
+                    error.message,
+                    "orbit.friction failed: task artifact not found: T-1/review-report.json; "
+                    "absent (plugin_broker_call_failed)",
+                )
+                self.assertEqual(error.detail["refusal"], {
+                    "message": "task artifact not found: T-1/review-report.json; absent",
+                    "code": "plugin_broker_call_failed",
+                })
+
+    def test_structured_refusal_keeps_message_and_code_separate(self):
+        payload = json.dumps({
+            "error": "task artifact not found: T-1/review-report.json (archived)",
+            "retryable": False,
+        }, indent=2)
+        error = self.call(payload + "\n")
+        self.assertEqual(error.detail["refusal"], {
+            "message": "task artifact not found: T-1/review-report.json (archived)",
+            "code": None,
+        })
+        long_msg = "task artifact not found: T-1/review-report.json; " + ("x" * 350)
+        error = self.call(json.dumps({"code": "plugin_broker_call_failed", "message": long_msg}))
+        self.assertEqual(len(error.message), len("orbit.friction failed: ") + 300)
+        self.assertEqual(error.detail["refusal"], {
+            "message": long_msg,
+            "code": "plugin_broker_call_failed",
+        })
+        # Embedded JSON on a tracing line or prose line with trailing text is ignored.
+        log_with_json = self.WARN + ' {"code":"stale","message":"wrong"}'
+        real = json.dumps({"code": "denied", "message": "real"}, indent=2)
+        error = self.call(log_with_json + "\n" + real + "\n")
+        self.assertEqual(error.detail["refusal"], {"message": "real", "code": "denied"})
+        error = self.call('{"code":"stale","message":"wrong"} trailing prose\nerror: real\n')
+        self.assertNotIn("refusal", error.detail)
+        self.assertEqual(error.message, "orbit.friction failed: error: real")
 
 
 class MissRegression(unittest.TestCase):
@@ -1994,6 +2076,41 @@ class MissRegression(unittest.TestCase):
                                                    detail={"stderr": stderr})
             with self.assertRaises(ToolError):
                 misses._report(ctx, "T-1")
+
+    def test_report_absent_checks_exact_structured_and_plain_messages(self):
+        task_id = "T-1"
+        current = "task artifact not found: %s/review-report.json" % task_id
+        legacy = "not_found: artifact review-report.json of %s" % task_id
+        for name, error, expected in (
+            ("json exact", ToolError("orbit_callback_failed", "x", detail={
+                "refusal": {"message": current, "code": None}}), True),
+            ("json hint", ToolError("orbit_callback_failed", "x", detail={
+                "refusal": {"message": current + "; absent",
+                            "code": "plugin_broker_call_failed"}}), True),
+            ("json legacy exact", ToolError("orbit_callback_failed", "x", detail={
+                "refusal": {"message": legacy, "code": "not_found"}}), True),
+            ("json paren suffix", ToolError("orbit_callback_failed", "x", detail={
+                "refusal": {"message": current + " (archived).json",
+                            "code": "plugin_broker_call_failed"}}), False),
+            ("json paren end no code", ToolError("orbit_callback_failed", "x", detail={
+                "refusal": {"message": current + " (archived)", "code": None}}), False),
+            ("json paren code name", ToolError("orbit_callback_failed", "x", detail={
+                "refusal": {"message": current + " (plugin_broker_call_failed)",
+                            "code": "plugin_broker_call_failed"}}), False),
+            ("plain exact", ToolError("orbit_callback_failed",
+                                      "orbit.task.artifact failed: error: " + legacy), True),
+            ("plain hint", ToolError("orbit_callback_failed",
+                                     "orbit.task.artifact failed: error: " + current + "; absent"),
+             True),
+            ("plain paren suffix", ToolError(
+                "orbit_callback_failed",
+                "orbit.task.artifact failed: " + current + " (not_found)"), False),
+            ("plain paren end", ToolError(
+                "orbit_callback_failed",
+                "orbit.task.artifact failed: error: " + current + " (archived)"), False),
+        ):
+            with self.subTest(name):
+                self.assertIs(misses._report_absent(error, task_id), expected)
 
     def test_the_limit_counts_a_filing_that_fails_and_not_one_that_is_skipped(self):
         """A seam for one filing that fails between others (STD-04 §R23)."""

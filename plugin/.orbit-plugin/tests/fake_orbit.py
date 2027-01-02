@@ -17,7 +17,8 @@ then fail with no answer, as a call whose reply is lost after Orbit wrote does.
 `db["artifact_preamble"]`, when set, is written to stderr ahead of a missing artifact's refusal,
 the way Orbit prints a tracing line before the error object. `db["artifact_message"]` replaces
 that refusal's message; unset, the message is the broker's missing-artifact text. False prints
-no error object, so the preamble is all the call says.
+no error object, so the preamble is all the call says. `db["artifact_indent"]`, when set, is
+passed as `indent` to `json.dumps` for that refusal object.
 """
 
 import json
@@ -180,7 +181,7 @@ def artifact(db, request):
         if not isinstance(message, str):
             message = "task artifact not found: %s/%s; absent" % (request["id"], request["path"])
         print(json.dumps({"code": "plugin_broker_call_failed", "message": message,
-                          "retryable": False}), file=sys.stderr)
+                          "retryable": False}, indent=db.get("artifact_indent")), file=sys.stderr)
         sys.exit(1)
     return {"content": content}
 
