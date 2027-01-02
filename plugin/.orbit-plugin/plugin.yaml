@@ -133,9 +133,10 @@ spec:
         Keep the calling workspace's one sync task matched to the canon. Reads the workspace's pins
         at its clone under config.clones through `canon status`; when a pin is behind (or
         unreadable) it files a task tagged standards-sync requiring canon.sync, or refreshes the
-        open one that has not started, unless that one was written for a newer canon commit; when
-        nothing is behind it files nothing. Before filing or
-        refreshing, it runs canon.sync's preflight at the target and records its proof in the
+        open one that has not started; when nothing is behind it files nothing. A task written for
+        another canon commit is refreshed only for a newer one: an older read keeps it, and an
+        unknown order keeps it, tags it canon-order-unknown and answers `unordered`. Before filing
+        or refreshing, it runs canon.sync's preflight at the target and records its proof in the
         task; a preflight hold files nothing, holds an unstarted task (Orbit's no-drain hold, its
         description unchanged) and answers `held` with the route; a ready preflight releases it.
       execution_kind: mutating

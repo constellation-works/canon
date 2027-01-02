@@ -257,6 +257,12 @@ class DriftPreflight(unittest.TestCase):
     HELD = dict(READY, ready=False, commit=None, url=None, changed=[], hold={
         "code": "canon_source_unreadable", "reason": "r", "route": "o", "retryable": False})
 
+    def setUp(self):
+        # These commits are in no repository. A read is newer unless a test says otherwise.
+        self.patched = mock.patch.object(drift, "read_order", return_value=drift.NEWER)
+        self.read_order = self.patched.start()
+        self.addCleanup(mock.patch.stopall)
+
     def ctx(self, tasks=()):
         return mock.Mock(orbit=FakeOrbit(tasks))
 
@@ -367,13 +373,12 @@ class DriftPreflight(unittest.TestCase):
 
     def test_a_superseded_target_keeps_its_text_and_releases_its_hold(self):
         """A target ahead of the canon's, or a task written for a newer commit than this read."""
-        for target, order in ((3, None), (2, lambda proof: drift.OLDER),
-                              (1, lambda proof: drift.OLDER)):
+        for target, order in ((3, drift.NEWER), (2, drift.OLDER), (1, drift.OLDER)):
+            self.read_order.return_value = order
             with self.subTest(target=target):
                 ctx = self.ctx([self.task(record=self.record(target=target),
                                           tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
-                action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND,
-                                               lambda: self.READY, order=order)
+                action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
                 update = ctx.orbit.updates()[0]
                 self.assertEqual(action, "refreshed")
                 self.assertNotIn("description", update)
@@ -381,32 +386,62 @@ class DriftPreflight(unittest.TestCase):
                 self.assertEqual(update["tags"], [drift.TAG_SYNC, *self.record(target=target)])
 
     def test_the_order_is_asked_for_one_full_proof_of_another_commit(self):
-        """Each row's task lists a standard this read does not have, so it is rewritten."""
-        def refused(proof):
-            raise AssertionError("asked for %s" % proof)
+        """Each row's task lists a standard this read does not have, so it is rewritten, and a
+        mark left by an earlier unknown order goes with it."""
+        self.read_order.side_effect = AssertionError("asked for the order")
         two = drift.record_tags(self.OLDER, [*self.BEHIND, {"id": "STD-02", "canon": 1}])
         targets, [proof] = two[:-1], two[-1:]
         other = drift.record_tags("b" * 40, [])
-        for name, tags, untold in (
+        for name, tags, unnamed in (
                 ("same commit", [*targets, *drift.record_tags(self.COMMIT, [])], False),
-                ("no proof", targets, True),
+                ("no proof", targets, False),
                 ("short proof", [*targets, proof.replace("a" * 40, "a" * 12)], True),
                 ("two proofs", [*targets, proof, *other], True)):
             with self.subTest(name):
-                ctx = self.ctx([self.task(record=tags)])
+                ctx = self.ctx([self.task(record=tags, tags=[drift.ORDER_TAG, "operator-note"])])
                 action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY,
-                                               {"STD-01": 2}, refused)
+                                               {"STD-01": 2})
                 update = ctx.orbit.updates()[0]
                 self.assertEqual(action, "refreshed")
-                self.assertEqual(update["tags"],
-                                 [drift.TAG_SYNC, *self.record(commit=self.COMMIT)])
-                self.assertEqual("could not tell whether that commit is newer"
-                                 in update["comment"], untold)
+                self.assertEqual(update["tags"], [drift.TAG_SYNC, "operator-note",
+                                                  *self.record(commit=self.COMMIT)])
+                self.assertEqual("named no single commit" in update["comment"], unnamed)
 
-    def test_an_order_git_cannot_give_rewrites_the_task_and_says_so(self):
+    def test_an_unknown_order_keeps_the_task_and_marks_it_once(self):
+        self.read_order.return_value = None
+        held = [drift.HOLD_TAG, drift.NO_DRAIN]
+        for name, tags, wanted in (
+                ("first", ["operator-note"], ["operator-note", drift.ORDER_TAG]),
+                ("with an operator's hold", [drift.NO_DRAIN], [drift.NO_DRAIN, drift.ORDER_TAG]),
+                ("with this tool's hold", held, [drift.ORDER_TAG]),
+                ("marked", [drift.ORDER_TAG], None),
+                ("marked, with this tool's hold", [drift.ORDER_TAG, *held], [drift.ORDER_TAG])):
+            with self.subTest(name):
+                ctx = self.ctx([self.task(tags=tags)])
+                action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND,
+                                                  lambda: self.READY)
+                self.assertEqual((action, task["id"]), ("unordered", "T-1"))
+                updates = ctx.orbit.updates()
+                self.assertEqual([update["tags"] for update in updates],
+                                 [[drift.TAG_SYNC, *self.record(), *wanted]] if wanted else [])
+                for update in updates:
+                    self.assertFalse({"title", "description"} & set(update))
+                    self.assertEqual("hold" in update, drift.HOLD_TAG in tags)
+                    self.assertEqual("could not tell" in update["comment"],
+                                     drift.ORDER_TAG not in tags)
+        # An order read again takes the mark off a task it leaves as it is.
+        self.read_order.return_value = drift.OLDER
+        ctx = self.ctx([self.task(tags=[drift.ORDER_TAG, "operator-note"])])
+        drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        [update] = ctx.orbit.updates()
+        self.assertEqual(update["tags"], [drift.TAG_SYNC, *self.record(), "operator-note"])
+        self.assertNotIn("description", update)
+
+    def test_git_that_gives_no_order_is_an_unknown_order(self):
         """A drift call cannot reach this: `canon status` needs git first (STD-04 §R23). Guards the
         sealed call too: the program sees the fixed settings and nothing of this process's own
         environment but PATH."""
+        self.patched.stop()
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root)
         programs = {"missing": None, "cannot start": os.path.join(root, "absent")}
@@ -417,17 +452,10 @@ class DriftPreflight(unittest.TestCase):
                              'exit %d\n' % code)
             os.chmod(programs[name], 0o700)
         for name, program in programs.items():
-            ctx = self.ctx([self.task()])
             with self.subTest(name), mock.patch.object(drift.shutil, "which",
                                                        return_value=program), \
                     mock.patch.dict(os.environ, {"GIT_DIR": "/elsewhere", "SECRET": "s"}):
-                action, _, _ = drift.reconcile(
-                    ctx, self.COMMIT, self.BEHIND, lambda: self.READY,
-                    order=lambda proof: drift.read_order(root, self.COMMIT, proof))
-                self.assertEqual(action, "refreshed")
-                update = ctx.orbit.updates()[0]
-                self.assertEqual(update["description"], self.current())
-                self.assertIn("could not tell whether that commit is newer", update["comment"])
+                self.assertIsNone(drift.read_order(root, self.COMMIT, self.OLDER))
         with open(programs["answers no both ways"] + ".calls", encoding="utf-8") as handle:
             calls = handle.read().splitlines()
         sealed = ("--no-pager -C %s -c core.hooksPath=/dev/null -c core.fsmonitor=false "

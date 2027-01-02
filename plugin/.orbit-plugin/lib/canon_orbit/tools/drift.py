@@ -18,8 +18,10 @@ with the description (`canon-target:`, `canon-proof:`), never from the descripti
 may quote another task's.
 
 A read can be older than the one a waiting task was written for, when `canon_ref` or the clone
-behind it went back. An older read never rewrites that task: a standard it does not have yet looks
-the same as one the canon removed. `read_order` tells the two apart.
+behind it went back. A standard an older canon does not have yet looks the same as one the canon
+removed, so a task whose proof tag names another commit is rewritten only for a read `read_order`
+proves newer. When it cannot tell, the call answers `unordered` and the task stays as it is, marked
+once with the `canon-order-unknown` tag and a comment. That tag holds nothing: the task can start.
 """
 
 import hashlib
@@ -44,6 +46,7 @@ HOLD_UNTIL = "canon.drift releases this hold on the first ready preflight of the
 HOLD_REASON_WIDTH = 240
 TARGET_TAG = "canon-target:"
 PROOF_TAG = "canon-proof:"
+ORDER_TAG = "canon-order-unknown"
 # Orbit stores tags in lower case.
 _TARGET = re.compile(re.escape(TARGET_TAG) + r"(std-\d+)@(\d+)")
 _COMMIT = r"[0-9a-f]{40}|[0-9a-f]{64}"
@@ -121,8 +124,7 @@ def run(request, ctx):
                if isinstance(item.get("version"), int)}
     with ctx.lock("drift"):
         action, task, check = reconcile(
-            ctx, commit, behind, lambda: sync.preflight(ctx, canon_root, commit), current,
-            lambda proof: read_order(canon_root, commit, proof))
+            ctx, commit, behind, lambda: sync.preflight(ctx, canon_root, commit), current)
     return {
         "canon_commit": commit,
         "adopter": adopter.get("name"),
@@ -190,7 +192,7 @@ def _started(tasks):
     return [task for task in tasks if task["status"] not in REFRESHABLE]
 
 
-def reconcile(ctx, commit, behind, preflight, current=None, order=None):
+def reconcile(ctx, commit, behind, preflight, current=None):
     """The decision table. Returns `(action, task or None, preflight record or None)`.
 
     `preflight` runs only when work is behind and no task has started. A hold answers `held`:
@@ -198,9 +200,15 @@ def reconcile(ctx, commit, behind, preflight, current=None, order=None):
     its description left alone. A ready check files a task, or moves or refreshes an unstarted
     one, and releases the hold this tool set.
 
-    `order` is `read_order` for this read, given the commit a task was written for. It is asked only
-    when a task written for another commit is about to be rewritten. An older read then leaves the
-    task's text and record alone. An order that cannot be read rewrites it, and the comment says so.
+    What a rewrite may replace depends on the task's proof tags:
+
+    - One that names this commit: the task is rewritten.
+    - One that names another commit: only a read `read_order` proves newer rewrites the task. An
+      older read leaves it, and so does an unknown order, which answers `unordered` on every call
+      and marks the task once.
+    - None: a task from before the tags is rewritten once.
+    - Several, or one in another form: they name no single commit to protect, so the task is
+      rewritten and the comment says so.
 
     The preflight can take a minute. When a task was open before it, the open tasks are listed again
     after it and that listing decides: a write sends the tag list Orbit holds then, so a tag written
@@ -234,11 +242,11 @@ def reconcile(ctx, commit, behind, preflight, current=None, order=None):
                      for std_id, version in held.items())
     moved = held != target and not superseded
     rewrite = moved or (held == target and not _current(task, commit))
-    proof, unread = proof_of(task), False
-    if rewrite and proof != commit:
-        found = order(proof) if proof and order else None
-        rewrite, unread = found != OLDER, found is None
     tags = list(task.get("tags") or ())
+    proof, unordered = proof_of(task), False
+    if rewrite and proof and proof != commit:
+        order = read_order(ctx.canon_root(), commit, proof)
+        rewrite, unordered = order == NEWER, order is None
     wanted = tags
     changes, notes = {}, []
     if rewrite:
@@ -252,9 +260,18 @@ def reconcile(ctx, commit, behind, preflight, current=None, order=None):
         else:
             notes.append("canon.drift refreshed this task's instructions and proof at canon %s."
                          % commit)
-        if unread:
-            notes.append("It could not tell whether that commit is newer than the one this task "
-                         "was written for.")
+        if not proof and any(tag.startswith(PROOF_TAG) for tag in tags):
+            notes.append("Its proof tags named no single commit, so there was nothing to compare.")
+    if unordered and ORDER_TAG not in tags:
+        wanted = wanted + [ORDER_TAG]
+        notes.append("canon.drift kept this task as it is: it could not tell whether canon %s is "
+                     "newer than %s, which the task was written for. To have the task rewritten, "
+                     "remove its `%s` tag." % (commit, proof, PROOF_TAG))
+    elif not unordered and ORDER_TAG in tags:
+        wanted = [tag for tag in wanted if tag != ORDER_TAG]
+        if not rewrite:
+            notes.append("canon.drift no longer needs the order of the two commits, so it removed "
+                         "`%s`." % ORDER_TAG)
     if HOLD_TAG in tags:
         wanted = [tag for tag in wanted if tag not in (HOLD_TAG, NO_DRAIN)]
         if NO_DRAIN in tags:
@@ -263,11 +280,12 @@ def reconcile(ctx, commit, behind, preflight, current=None, order=None):
     if wanted != tags:
         changes["tags"] = wanted
     if not changes:
-        return "none", task, check
+        return "unordered" if unordered else "none", task, check
     updated = ctx.orbit.call("orbit.task.update", dict(changes, id=task["id"],
                                                        comment=" ".join(notes)))
-    return "refreshed", dict(task, **{key: value for key, value in updated.items()
-                                      if key in ("id", "title", "status")}), check
+    task = dict(task, **{key: value for key, value in updated.items()
+                         if key in ("id", "title", "status")})
+    return "unordered" if unordered else "refreshed", task, check
 
 
 def _file(ctx, commit, behind, check):

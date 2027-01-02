@@ -20,7 +20,7 @@ the adapter and the binary it was tested with.
 | `canon.status` | read-only | `canon status` of `canon_root` at `canon_ref` (adopters under `clones` when set), plus `bind_reports`, any adopter report a former `canon.bind` sweep left in plugin state (`[]` when none; nothing writes new ones), and `unpublished`: each adopter whose `canon.lock` pins a commit not reachable from the canon's locally stored origin-tracking refs, as `{name, commit}`; this offline audit does not check tags or the current remote |
 | `canon.amend` | mutating | `canon amend` in the calling canon checkout: a `change` object or an inbox `item`'s drafted change |
 | `canon.sync` | mutating, agent-callable | Re-vendors `docs/standards/` and the `AGENTS.md` block at a canon commit, then runs `canon check`; with `preflight: true`, proves this adapter reads the commit from the canon's declared source and writes nothing ([Private canons](#private-canons)) |
-| `canon.drift` | mutating | Keeps the workspace's one sync task (tag `standards-sync`, requires `canon.sync`) matched to the canon; files or refreshes it only after a ready preflight, holds an unstarted one on a hold, and answers `held` |
+| `canon.drift` | mutating | Keeps the workspace's one sync task (tag `standards-sync`, requires `canon.sync`) matched to the canon; files or refreshes it only after a ready preflight, holds an unstarted one on a hold, and answers `held`; keeps one written for a canon commit it cannot prove older, and answers `unordered` when the order is unknown |
 | `canon.misses` | mutating | Files each `STD-nn §Rn (not cited)` finding of a review report as a miss and adds the rule to the task's standards note with source `review` |
 | `canon.gap` | mutating | `canon gap`: a gap, a correction (`correction: {quote, source}`) or a miss (`miss: {task_id}`) |
 | `canon.intake` | mutating | In the canon's own workspace, imports scribe corrections, then files a decision task and an amend task for each open correction; any other workspace is refused `workspace_not_canon` |
@@ -141,8 +141,9 @@ A held worktree lock (`sync_locked`) is still a refusal: retry it.
 `canon.drift` runs the preflight at the target commit whenever a pin is behind and no sync task
 has started. Ready: it files the task. For an unstarted task, a changed target moves it; an
 unchanged target gets the current instructions and the proof of this commit when its tags do not
-record both; a held target that is ahead of the canon's, or a task written for a newer canon
-commit than this read, keeps its text. A rewrite ends with a
+record both; a held target that is ahead of the canon's keeps its text, and so does a task written
+for a canon commit that this read is not proved newer than ([below](#order-of-two-reads)). A rewrite
+ends with a
 `Source proof:` line naming the commit, the source and the time. A ready call releases only a hold
 that carries the tag `canon-preflight-hold`, so an operator's own `no-drain` hold stays. Not ready:
 it files nothing. An unstarted task gets Orbit's `no-drain` hold, with a reason and that tag, which
@@ -156,7 +157,7 @@ With the description it writes, `canon.drift` sets one `canon-target:std-nn@v` t
 targets and one `canon-proof:<commit>:<digest of the instructions>` tag. It reads the target and
 whether the text is current from those tags alone, so a line quoted in a description does not
 count, and a hand edit of the description stays until the target, the commit or the instructions
-change. An unstarted task with no target tag is rewritten once, with the tags.
+change.
 
 | Hold code | Owner's route |
 |---|---|
@@ -175,21 +176,38 @@ Each route ends by running `canon.drift` again.
 
 A read can be older than the one a waiting task was written for, for example when `canon_ref`
 names an older commit. The older canon may not have a standard the task targets, which looks the
-same as a standard the canon removed. So before a rewrite, when the `canon-proof:` tag names another
-commit than this read, `canon.drift` asks git in `canon_root` which one is an ancestor of the other:
+same as a standard the canon removed. So before a rewrite, when the task's `canon-proof:` tag names
+another commit than this read, `canon.drift` asks git in `canon_root` which one is an ancestor of
+the other:
 
-| This read is | The task |
-|---|---|
-| Older | Keeps its description, targets and proof |
-| Newer | Is rewritten |
-| Neither, or git cannot say | Is rewritten, and its comment says that the order could not be read |
+| This read is | The task | `action` |
+|---|---|---|
+| Newer | Is rewritten | `refreshed` |
+| Older | Keeps its description, targets and proof | `none`, or `refreshed` when the call only released this tool's hold or removed its mark |
+| Neither, or git cannot say | Keeps its description, targets and proof, and is marked | `unordered` |
 
 git cannot say when a commit is not in the clone, a shallow clone cuts off the history between
-them, the task does not have exactly one well-formed proof tag, or git is missing, refuses or takes
-longer than 10 seconds. The call reads the local clone only, with the sealed settings `canon` uses
-for its own local git calls: no system or global configuration, no hooks, no replace objects and no
-fetch. Those settings also drop any `safe.directory`, so git refuses a clone that another user owns,
-for `canon status` as well.
+them, or git is missing, refuses or takes longer than 10 seconds.
+
+Every call answers `unordered` while the order stays unknown. The first one also marks the task,
+with the tag `canon-order-unknown` and a comment that names both commits; later calls write nothing
+more. The tag holds nothing: the task is still valid work for the commit it names, and Orbit can
+start it. `canon.drift` removes the tag when it rewrites the task or no longer needs the order.
+
+When the order will never be known, as after the canon's history was rewritten, the owner removes
+the `canon-proof:` tag from the task, and the next ready call rewrites it. Or the owner closes the
+task, and the next ready call files a new one.
+
+A task without one usable proof tag has no commit to compare, so git is not asked:
+
+- No `canon-proof:` tag: the task is rewritten once, with the tags.
+- Several, or one in another form: the task is rewritten, and its comment says that its proof tags
+  named no single commit.
+
+The call reads the local clone only, with the sealed settings `canon` uses for its own local git
+calls: no system or global configuration, no hooks, no replace objects and no fetch. Those settings
+also drop any `safe.directory`, so git refuses a clone that another user owns, for `canon status` as
+well.
 
 ### A task already blocked on the source
 
