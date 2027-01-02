@@ -363,8 +363,9 @@ def _proof_tag(commit):
 
 
 def _current(task, commit):
-    """Whether a task was rendered with the current instructions and the proof of `commit`."""
-    return _proof_tag(commit) in (task.get("tags") or ())
+    """Whether its only proof tag is the current proof of `commit`."""
+    proofs = [tag for tag in task.get("tags") or () if tag.startswith(PROOF_TAG)]
+    return proofs == [_proof_tag(commit)]
 
 
 def _line(text):
