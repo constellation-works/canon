@@ -93,7 +93,7 @@ def _last_json_refusal(text):
         if start < next_min:
             continue
         stripped = line.lstrip()
-        if not stripped.startswith("{") or LOG_LINE.match(stripped):
+        if not stripped.startswith("{"):
             continue
         brace = start + len(line) - len(stripped)
         try:
@@ -119,10 +119,12 @@ def _format_refusal(message, code_name):
 
 
 def parse_refusal(out, err, code):
-    """Return `(message, code, is_json)` for what `orbit tool run` refused with.
+    """Return `(message, code, is_json)` for what `orbit tool run` refused with: its JSON error, not
+    a log line printed before it.
 
     Orbit writes tracing lines (`<time>  WARN ...`) to stderr ahead of the `{"error", "code"}` or
-    `{"message", "code"}` object, which may be compact or formatted across multiple lines.
+    `{"message", "code"}` object, so the first line is often a warning and not the refusal. The
+    object may be compact or formatted across multiple lines.
     """
     found = _last_json_refusal(err) or _last_json_refusal(out)
     if found is not None:
@@ -130,13 +132,3 @@ def parse_refusal(out, err, code):
     lines = [line.strip() for line in (out + "\n" + err).splitlines() if line.strip()]
     plain = [line for line in lines if not LOG_LINE.match(line)]
     return (plain[-1] if plain else "exit %d" % code), None, False
-
-
-def refusal(out, err, code):
-    """What `orbit tool run` refused with: its JSON error, not a log line printed before it.
-
-    Orbit writes tracing lines (`<time>  WARN ...`) to stderr ahead of the `{"error", "code"}`
-    object, so the first line is often a warning and not the refusal.
-    """
-    message, code_name, _ = parse_refusal(out, err, code)
-    return _format_refusal(message, code_name)
