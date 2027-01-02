@@ -14,7 +14,7 @@ import tempfile
 
 from . import process
 from .canon_cli import callback_fds
-from .errors import ToolError
+from .errors import ToolError, redact
 
 CALL_TIMEOUT_SECONDS = 30
 STDERR_LIMIT = 2000
@@ -55,9 +55,13 @@ class Orbit:
             # A caller that classifies the failure reads `detail["refusal"]` for JSON refusals or
             # the message for plain refusals. `stderr` is a diagnostic: its first STDERR_LIMIT
             # characters can miss the refusal behind a long warning, or hold a warning that says
-            # something else.
+            # something else. Each text is redacted before it is cut: a cut can leave half a
+            # token, which `redact` no longer knows.
             parsed_message, parsed_code, is_json = parse_refusal(out, err, code)
-            detail = {"tool": tool, "exit_code": code, "stderr": (err or out)[:STDERR_LIMIT]}
+            parsed_message = redact(parsed_message)
+            parsed_code = redact(parsed_code) if parsed_code is not None else None
+            detail = {"tool": tool, "exit_code": code,
+                      "stderr": redact(err or out)[:STDERR_LIMIT]}
             if is_json:
                 detail["refusal"] = {
                     "message": parsed_message[:STDERR_LIMIT],

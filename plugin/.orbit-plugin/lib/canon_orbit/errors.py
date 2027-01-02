@@ -6,8 +6,9 @@ import os
 import re
 
 # What a reason must not carry: a URL's user information, a credential-looking assignment and
-# the shapes of GitHub tokens.
-_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s]+@")
+# the shapes of GitHub tokens. `redact` meets whole outputs, so no pattern may start over at
+# every word of a long text; the first one starts at `://` and leaves the scheme out.
+_USERINFO = re.compile(r"://[^/\s]+@")
 # A header value ends at the first line break without a continuation.
 _AUTHORIZATION = re.compile(
     r"(?i)\b(authorization[ \t]*[:=][ \t]*)[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*")
@@ -37,7 +38,7 @@ class ToolError(Exception):
 
 def redact(text):
     """`text` with a URL's user information, credential assignments and tokens replaced."""
-    text = _USERINFO.sub(r"\1***@", text)
+    text = _USERINFO.sub("://***@", text)
     text = _AUTHORIZATION.sub(r"\1***", text)
     text = _ASSIGNED.sub(lambda match: match.group(1) + match.group(2) + "***", text)
     return _TOKEN.sub("***", text)

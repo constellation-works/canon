@@ -730,6 +730,17 @@ class SyncPreflight(unittest.TestCase):
         self.assertIn("/srv/mirrors/canons", record["hold"]["route"])
         self.assertNotIn("git -C /srv/canon", record["hold"]["route"])
 
+    def test_a_long_text_is_redacted_in_time_that_grows_with_its_length(self):
+        """A callback's whole output is redacted. Each shape takes a few milliseconds; a pattern
+        that starts again at every word needs over 20 seconds for the first two."""
+        for unit in ("a.", "a-", "://a", "://a@", "token ", "token: ", "token", "gho_a", " ",
+                     "authorization ", "authorization: a\n b\n"):
+            with self.subTest(unit):
+                text = unit * (100_000 // len(unit))
+                start = time.monotonic()
+                sync.redact(text)
+                self.assertLess(time.monotonic() - start, 5)
+
     def test_a_multiline_refusal_is_one_redacted_line(self):
         ctx = mock.MagicMock(config={"canon_mirrors": ""}, workspace_root="/srv/repo")
         ctx.now.return_value = 0
@@ -1981,6 +1992,23 @@ class CallbackRefusal(unittest.TestCase):
     def test_a_plain_error_line_after_a_warning_is_the_message(self):
         error = self.call(self.WARN + "\nerror: the store is locked\n")
         self.assertEqual(error.message, "orbit.friction failed: error: the store is locked")
+
+    def test_no_part_of_the_answer_holds_a_credential(self):
+        """The message ends at 300 characters, the structured refusal and the stderr excerpt at
+        2000. A text that is cut before it is redacted can end in half a token."""
+        token = "ghp_" + "Ab1" * 8
+        for before in (290, 310, 1990, 2100):
+            warning = "%s url=https://reader:hunter2@host.example/ %s" % (self.WARN, "w" * before)
+            text = ("m" * before)[:-1] + " " + token
+            for name, refusal in (
+                    ("json", json.dumps({"code": "denied", "message": text})),
+                    ("code", json.dumps({"code": text, "message": "denied"})),
+                    ("plain", "error: " + text)):
+                for stderr in (refusal, warning[:before - 1] + " " + token + "\n" + refusal):
+                    with self.subTest(name, before=before, warned=stderr != refusal):
+                        answer = json.dumps(self.call(stderr + "\n").envelope())
+                        for secret in ("ghp_", "Ab1", "hunter2"):
+                            self.assertNotIn(secret, answer)
 
     def test_only_log_lines_name_the_exit_status(self):
         self.assertEqual(self.call(self.WARN + "\n").message, "orbit.friction failed: exit 1")
