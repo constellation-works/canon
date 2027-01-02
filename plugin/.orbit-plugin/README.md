@@ -375,9 +375,12 @@ it imports or files anything.
   on a later call, so a lookup problem on one is reported then. Exactly two matching tasks for
   either part report `ambiguous_intake_tasks`; three or more exceed the two-task lookup limit and
   report `too_many_intake_tasks` because the listing is truncated. Other ambiguous matches also
-  report `ambiguous_intake_tasks`. A lookup error stops the call before it creates tasks; resolve
-  the affected records before retrying. Unrelated task history does not count toward that lookup
-  limit.
+  report `ambiguous_intake_tasks`. A lookup error stops the call before it creates tasks. Its
+  `detail` names the inbox item, the part (`decide`, `amend` or `both`), the item tag (`tag`, or
+  `tags` for `both`) and the matching `task_ids` read, which is not all of them when the listing
+  is truncated. Closing or archiving a duplicate does not clear the error; do what its message
+  says, which for a duplicate is to remove the item tag from every task but the one to keep.
+  Unrelated task history does not count toward that lookup limit.
 - Whether the plugin's sandbox reaches a private canon's host depends on the host and its
   grants; the preflight reports what this adapter's path can read, not why the sandbox allows
   it. Orbit's own admission does not read the preflight: only `canon.drift`'s filing does, and an

@@ -1411,20 +1411,54 @@ exec '%s' "$@"
                          [{"type": "blocked_by", "target": pair["decision_task"]}])
 
     def test_intake_refuses_ambiguous_or_truncated_item_lookup(self):
-        self.ok(self.app, "gap", {"rule": "STD-01@1 §R1", "text": "Ids may be URLs.",
-                                  "correction": {"quote": "a URL is fine", "source": "chat"}})
-        pair = self.ok(self.canon_dir, "intake")["filed"][0]
-        db = self.load_db()
-        original = list(db["tasks"])
+        items = [self.ok(self.app, "gap", {
+            "rule": "STD-01@1 §R1", "text": text,
+            "correction": {"quote": "a URL is fine", "source": "chat"},
+        })["item"]["id"] for text in ("Ids may be URLs.", "Ids may be paths.")]
+        pairs = self.ok(self.canon_dir, "intake")["filed"]
+        self.assertEqual(sorted(pair["item"] for pair in pairs), sorted(items))
+        # Only the item canon lists second gets duplicates; the first has no task yet.
+        second = pairs[1]
+        original = self.task(second["decision_task"])
+        [tag] = [tag for tag in original["tags"] if tag.startswith("canon-item:")]
         for count, code in ((2, "ambiguous_intake_tasks"), (3, "too_many_intake_tasks")):
             with self.subTest(count=count):
                 db = self.load_db()
-                db["tasks"] = [dict(original[0], id="duplicate-%d" % i) for i in range(count)]
+                db["tasks"] = [dict(original, id="duplicate-%d" % i, status="archived")
+                               for i in range(count)]
                 self.save_db()
                 shutil.rmtree(os.path.join(self.state, "intake"), ignore_errors=True)
-                self.assertEqual(self.refused(self.canon_dir, "intake")["code"], code)
+                refusal = self.refused(self.canon_dir, "intake")
+                self.assertEqual(refusal["code"], code)
+                self.assertEqual(refusal["detail"], {
+                    "item": second["item"], "part": "decide", "tag": tag,
+                    "task_ids": ["duplicate-0", "duplicate-1"]})
+                self.assertIn("decide tag", refusal["message"])
+                self.assertIn("orbit.task.update", refusal["message"])
                 self.assertEqual(len(self.load_db()["tasks"]), count)
-        self.assertEqual(original[0]["id"], pair["decision_task"])
+        with self.subTest("one task for both parts"):
+            amend_tag = tag.replace(":decide:", ":amend:")
+            db = self.load_db()
+            listed = db["tasks"]
+            db["tasks"] = [dict(original, id="both", tags=original["tags"] + [amend_tag])]
+            self.save_db()
+            refusal = self.refused(self.canon_dir, "intake")
+            self.assertEqual(refusal["code"], "ambiguous_intake_tasks")
+            self.assertEqual(refusal["detail"], {
+                "item": second["item"], "part": "both", "tags": [tag, amend_tag],
+                "task_ids": ["both"]})
+            self.assertEqual(len(self.load_db()["tasks"]), 1)
+            db = self.load_db()
+            db["tasks"] = listed
+            self.save_db()
+        # The step the refusal names clears it: one task keeps the tag.
+        db = self.load_db()
+        for task in db["tasks"][1:]:
+            task["tags"].remove(tag)
+        self.save_db()
+        filed = self.ok(self.canon_dir, "intake")["filed"]
+        self.assertEqual([pair["item"] for pair in filed], [pair["item"] for pair in pairs])
+        self.assertEqual(filed[1]["decision_task"], "duplicate-0")
 
     def test_intake_holds_the_amend_task_when_the_owner_approves_the_text(self):
         correction = {"rule": "STD-01@1 §R1", "correction": {"quote": "a URL is fine",
