@@ -18,6 +18,9 @@ from . import durable, process
 from .errors import ToolError
 
 PROGRAM = "canon"
+# The published canon commit that a user without canon is told to build, here and in both plugin
+# READMEs. It has to have every flag the adapter passes, so move it when a call gets a newer one.
+CANON_COMMIT = "45fec1b4645cf039b8f769c131efa2d481d786a5"
 DEFAULT_TIMEOUT = 120
 # A refusal another attempt can clear: a writer that overtook this one, or a backend that stalled.
 RETRYABLE = {"concurrent_edit", "item_changed", "inbox_backend_timeout", "program_timeout"}
@@ -70,15 +73,12 @@ class Canon:
         if not self.program:
             raise ToolError(
                 "canon_unavailable",
-                "canon is not on the backend's PATH. This adapter requires a canon build with "
-                "`canon status --adopter` and inbox `closed_item` support (canon 0.2.0 lacks "
-                "both, so npm `@orbit-tools/canon@0.2.0` and release installer `v0.2.0` do not "
-                "work with this adapter). Build from the pinned compatible commit with "
-                "`cargo install --git https://github.com/constellation-works/canon --rev "
-                "45fec1b4645cf039b8f769c131efa2d481d786a5 --locked canon`. "
-                "Contributors inside a trusted canon checkout matching this adapter can run "
-                "`cargo install --path crates/canon --locked`. Then run "
-                "`orbit plugin enable canon` again so the sandbox grants it",
+                "canon is not on the backend's PATH. This adapter passes `canon status --adopter`, "
+                "which canon 0.2.0 does not have, and npm and the release installer have no "
+                "matching version yet. Build the commit this adapter names, which is not a "
+                "release, with `cargo install --git https://github.com/constellation-works/canon "
+                "--rev %s --locked canon`. Then run `orbit plugin enable canon` again so the "
+                "sandbox grants it" % CANON_COMMIT,
             )
         prepare_data_root(self.data_root)
         env = dict(os.environ)

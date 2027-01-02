@@ -18,7 +18,11 @@ cargo install --git https://github.com/constellation-works/canon --rev 76e8235fc
 
 Contributors working in a trusted local canon checkout can run `cargo install --path crates/canon --locked`.
 
-The commands above are for the canon skill and MCP server. The Orbit adapter under `.orbit-plugin/` requires a `canon` build with `canon status --adopter` and inbox `closed_item` support, which `0.2.0` lacks (it fails on `canon.drift` with `usage_error`). To use the Orbit adapter, build from its pinned compatible commit (`cargo install --git https://github.com/constellation-works/canon --rev 45fec1b4645cf039b8f769c131efa2d481d786a5 --locked canon`) or from a trusted canon checkout matching the adapter (`cargo install --path crates/canon --locked`); see [.orbit-plugin/README.md](.orbit-plugin/README.md).
+The commands above are for the canon skill and MCP server. The Orbit adapter in [`.orbit-plugin/`](.orbit-plugin/README.md) passes `canon status --adopter`, which 0.2.0 does not have, and npm and the release installer have no matching version yet. For the adapter, build this commit, which is not a release:
+
+```sh
+cargo install --git https://github.com/constellation-works/canon --rev 45fec1b4645cf039b8f769c131efa2d481d786a5 --locked canon
+```
 
 ## What it adds
 

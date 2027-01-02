@@ -251,6 +251,35 @@ class Adapter(support.Sandbox):
         bare = self.mkdir("bare")
         self.assertEqual(self.refused(bare, "sync")["code"], "not_synced")
 
+    def test_the_canon_commit_a_user_is_told_to_build_has_every_flag_drift_passes(self):
+        """Compares with that commit's own help, so the checkout has to hold it."""
+        commit = canon_cli.CANON_COMMIT
+        known = subprocess.run(["git", "cat-file", "-e", commit + "^{commit}"], cwd=support.REPO,
+                               capture_output=True, check=False, timeout=support.CHILD_TIMEOUT)
+        if known.returncode != 0:
+            missing = "this checkout lacks commit %s (canon_cli.CANON_COMMIT)" % commit
+            if os.environ.get("CI"):
+                self.fail(missing + "; CI needs the full history")
+            self.skipTest(missing + "; fetch the full history to run this test")
+        log, program = os.path.join(self.tmp, "argv"), os.path.join(self.bin_dir, "canon")
+        os.remove(program)
+        with open(program, "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> '%s'\nexec '%s' \"$@\"\n"
+                         % (log, CANON))
+        os.chmod(program, 0o755)
+        self.bump_canon()
+        self.assertEqual(self.ok(self.app, "drift")["action"], "filed")
+        passed = set()
+        for line in self.read(self.tmp, "argv").splitlines():
+            command, *rest = line.split(" --json ", 1)[1].split()
+            passed.update((command, word.split("=")[0]) for word in rest if word.startswith("--"))
+        self.assertLessEqual({("status", "--adopter"), ("sync", "--to")}, passed)
+        for command, flag in sorted(passed):
+            with self.subTest(command=command, flag=flag):
+                helped = git(support.REPO, "show",
+                             "%s:crates/canon/tests/goldens/help/%s.txt" % (commit, command))
+                self.assertRegex(helped, r"(?<![\w-])%s(?![\w-])" % flag)
+
     def test_drift_files_one_task_then_holds_it(self):
         out = self.ok(self.app, "drift")
         self.assertEqual((out["action"], out["behind"]), ("none", []))
