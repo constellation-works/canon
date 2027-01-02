@@ -1696,9 +1696,58 @@ class InstructionWrite(SyncWorkspace):
                     error = self.respond()["error"]
                 self.assertEqual((error["code"], error["detail"]["errno"]),
                                  ("io_failed", errno.EIO))
+                self.assertEqual(error["detail"]["path"], self.target)
+                self.assertIn(self.target, error["message"])
                 self.assertNotIn("hunter2", json.dumps(error))
                 self.assertEqual(sorted(os.listdir(self.saved)), ["after", "before", "target"])
                 self.assertTrue(self.respond()["ok"])
+
+    def test_a_copy_read_failure_names_the_workspace_instruction_file(self):
+        before = self.read("AGENTS.md")
+        self.cut(3)
+        self.put(before)
+        original_open = open
+
+        class FailedRead:
+            def __init__(self, handle, failure_text):
+                self.handle = handle
+                self.failure_text = failure_text
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return self.handle.__exit__(*args)
+
+            def read(self, *args, **kwargs):
+                raise OSError(errno.EIO, self.failure_text)
+
+            def __getattr__(self, name):
+                return getattr(self.handle, name)
+
+        def failed_read(path, mode="r", *args, **kwargs):
+            handle = original_open(path, mode, *args, **kwargs)
+            return FailedRead(handle, self.SECRET_TEXT) if path == self.target else handle
+
+        with mock.patch.object(sync, "open", failed_read, create=True):
+            error = self.respond()["error"]
+        self.assertEqual(error["detail"]["path"], self.target)
+        self.assertIn(self.target, error["message"])
+
+    def test_saved_copy_load_and_discard_failures_keep_the_saved_path(self):
+        before = self.read("AGENTS.md")
+        for operation in ("load", "discard"):
+            with self.subTest(operation=operation):
+                if os.path.isdir(self.saved):
+                    shutil.rmtree(self.saved)
+                self.put(before)
+                self.cut(3)
+                self.put(before)
+                with mock.patch.object(instruction, operation,
+                                       side_effect=OSError(errno.EIO, self.SECRET_TEXT)):
+                    error = self.respond()["error"]
+                self.assertEqual(error["detail"]["path"], self.saved)
+                self.assertIn(self.saved, error["message"])
 
     @unittest.skipIf(os.geteuid() == 0, "root looks through permissions")
     def test_a_copy_that_cannot_be_looked_at_is_not_a_missing_one(self):
