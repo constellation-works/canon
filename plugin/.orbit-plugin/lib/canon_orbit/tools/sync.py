@@ -34,7 +34,7 @@ import tempfile
 import unicodedata
 
 from .. import durable
-from ..errors import ToolError
+from ..errors import ToolError, inside, io_error, io_failed, redact
 
 VENDORED = "docs/standards"
 INSTRUCTION = "AGENTS.md"
@@ -109,17 +109,6 @@ SHALLOW_MIRROR = (
     "there first with `git fetch --unshallow`. Then remove that mirror's directory, the one the "
     "reason names, and run `canon fetch` as the account whose data directory [plugins.canon] "
     "canon_mirrors names. Then run canon.drift again.")
-# What a reason must not carry: a URL's user information, a credential-looking assignment and
-# the shapes of GitHub tokens.
-_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s]+@")
-# A header value ends at the first line break without a continuation.
-_AUTHORIZATION = re.compile(
-    r"(?i)\b(authorization[ \t]*[:=][ \t]*)[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*")
-_ASSIGNED = re.compile(
-    r"(?i)\b(token|password|passwd|secret|authorization|bearer|access_token|private_token)"
-    r"(\s*[:=]\s*|\s+)(?:(?:bearer|basic|token)\s+)?\S+")
-_TOKEN = re.compile(r"\b(gh[opsur]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})\b")
-
 
 def run(request, ctx):
     canon_root = ctx.canon_root()
@@ -257,14 +246,6 @@ def owner_route(code, mirrors, detail=None):
     return ROUTES.get(code, DEFAULT_ROUTE)
 
 
-def redact(text):
-    """`text` with a URL's user information, credential assignments and tokens replaced."""
-    text = _USERINFO.sub(r"\1***@", text)
-    text = _AUTHORIZATION.sub(r"\1***", text)
-    text = _ASSIGNED.sub(lambda match: match.group(1) + match.group(2) + "***", text)
-    return _TOKEN.sub("***", text)
-
-
 def _utc(seconds):
     moment = datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc)
     return moment.replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -288,14 +269,14 @@ def _stage(ctx, root):
         with open(config, "rb") as handle:
             names = file_names(root) if b"profile" in handle.read() else []
     except OSError as error:
-        raise _io_error("read canon.toml", config, error) from error
+        raise io_error("read canon.toml", config, error) from error
     parent = os.path.join(ctx.state, "sync")
     try:
         os.makedirs(parent, mode=0o700, exist_ok=True)
         holder = tempfile.mkdtemp(prefix="stage-", dir=parent)
     except OSError as error:
         # mkdtemp's error names the directory it could not make, so the owner gets its parent.
-        raise _io_error("create staging directory", parent, error, holder=parent) from error
+        raise io_error("create staging directory", parent, error, holder=parent) from error
     action = "create staging directory"
     try:
         staging = os.path.join(holder, "repo")
@@ -320,49 +301,13 @@ def _stage(ctx, root):
         raise _copytree_error(action, parent, error, holder=holder) from error
     except OSError as error:
         shutil.rmtree(holder, ignore_errors=True)
-        raise _io_error(action, parent, error, holder=holder) from error
+        raise io_error(action, parent, error, holder=holder) from error
     except BaseException:
         # Nothing has been handed to staged_sync's try yet, so a failure here removes the
         # partly filled copy itself; non-I/O exceptions are raised again unchanged.
         shutil.rmtree(holder, ignore_errors=True)
         raise
     return staging
-
-
-def _inside(path, top):
-    return top is not None and isinstance(path, str) and (
-        path == top or path.startswith(top + os.sep))
-
-
-def _io_failed(message, detail):
-    """A typed `io_failed` `ToolError` with credentials removed from its message and detail.
-
-    A path and the system's error text can hold one. A sync answers with this error as it is,
-    while a preflight's hold redacts again, which changes nothing. Lines stay apart here: `redact`
-    reads an Authorization continuation by them.
-    """
-    return ToolError("io_failed", redact(message), detail={
-        key: redact(value) if isinstance(value, str) else value for key, value in detail.items()})
-
-
-def _io_error(action, fallback_path, error, holder=None):
-    """Wrap an `OSError` as a typed `io_failed` `ToolError` with resolved path and errno."""
-    raw_name = error.filename
-    path = os.fsdecode(raw_name) if isinstance(raw_name, (str, bytes, os.PathLike)) else fallback_path
-    if _inside(path, holder):
-        # `holder` is removed on cleanup, so point the owner at its surviving parent directory.
-        path = fallback_path
-    if error.errno is not None and error.strerror:
-        reason = "[Errno %d] %s" % (error.errno, error.strerror)
-    else:
-        reason = str(error) if holder is None else str(error).replace(holder, fallback_path)
-    detail = {"path": str(path)}
-    if error.errno is not None:
-        detail["errno"] = error.errno
-        name = errno.errorcode.get(error.errno)
-        if name:
-            detail["code"] = name
-    return _io_failed("cannot %s (%s): %s" % (action, path, reason), detail)
 
 
 def _copytree_error(action, fallback_path, error, holder=None):
@@ -373,13 +318,13 @@ def _copytree_error(action, fallback_path, error, holder=None):
         if holder is not None and isinstance(reason, str):
             reason = reason.replace(holder, fallback_path)
         path = ("%s -> %s" % (src, fallback_path)
-                if isinstance(src, str) and not _inside(src, holder) else fallback_path)
-        return _io_failed("cannot %s (%s): %s" % (action, path, reason),
+                if isinstance(src, str) and not inside(src, holder) else fallback_path)
+        return io_failed("cannot %s (%s): %s" % (action, path, reason),
                           {"path": str(fallback_path), "count": len(errors)})
     detail_text = str(error)
     if holder is not None:
         detail_text = detail_text.replace(holder, fallback_path)
-    return _io_failed("cannot %s (%s): %s" % (action, fallback_path, detail_text),
+    return io_failed("cannot %s (%s): %s" % (action, fallback_path, detail_text),
                       {"path": str(fallback_path)})
 
 
@@ -390,7 +335,7 @@ def file_names(root):
     a control character. A link is never followed and nothing is opened but directories.
     """
     def failed(error):
-        raise _io_error("list the workspace's files", root, error)
+        raise io_error("list the workspace's files", root, error)
 
     def listed(name):
         return (name.lower() != ".git" and name != ".DS_Store" and "\\" not in name
