@@ -83,6 +83,26 @@ the change. An answer of covered or reject needs no text.
 """
 TEXT_CRITERION = "The owner approved the exact text that was committed, or nothing was committed."
 
+# Refusals of an item's task lookup; the item, tags and task ids travel in `detail`. Every status
+# counts in that lookup, so only a tag edit clears a duplicate.
+DUPLICATES = (
+    "no task filed: more than one task carries one inbox item's %s tag. With orbit.task.update, "
+    "remove detail.tag from each of detail.task_ids but the one to keep (`tags` replaces the "
+    "list; closing or archiving does not clear this), then run canon.intake again")
+TOO_MANY = (
+    "no task filed: too many tasks carry one inbox item's %s tag to list, and detail.task_ids "
+    "holds only some. Find them all with orbit.task.list by detail.tag, remove that tag with "
+    "orbit.task.update from each but the one to keep (`tags` replaces the list; closing or "
+    "archiving does not clear this), then run canon.intake again")
+SHARED_TASK = (
+    "no task filed: one task carries both the decide and the amend tag of one inbox item. With "
+    "orbit.task.update, remove from the task in detail.task_ids whichever of detail.tags names the "
+    "part it is not (`tags` replaces the list), then run canon.intake again")
+BAD_LISTING = (
+    "no task filed: orbit.task.list answered an inbox item's %s lookup with a task that has no id "
+    "or lacks detail.tag, so editing tasks cannot clear this. Check the Orbit version on this "
+    "host, then run canon.intake again")
+
 AMEND_CRITERIA = [
     "The change follows the owner's answer on the decision task, or the task ends with no diff "
     "and says why.",
@@ -201,17 +221,21 @@ def _known_tasks(ctx, item_id):
         listed = ctx.orbit.call("orbit.task.list", {"tag": ["canon-intake", tag],
                                                     "limit": LIST_LIMIT, "fields": ["id", "tags"]})
         tasks = listed.get("tasks") or []
+        detail = {"item": item_id, "part": part, "tag": tag,
+                  "task_ids": [task["id"] for task in tasks if task.get("id")]}
         if listed.get("truncated"):
-            raise ToolError("too_many_intake_tasks",
-                            "item task listing is truncated; cannot safely identify existing pairs")
-        if len(tasks) > 1 or any(not task.get("id") or tag not in (task.get("tags") or ())
-                                 for task in tasks):
-            raise ToolError("ambiguous_intake_tasks",
-                            "item task lookup is ambiguous; cannot safely identify existing pairs")
+            raise ToolError("too_many_intake_tasks", TOO_MANY % part, detail=detail)
+        if any(not task.get("id") or tag not in (task.get("tags") or ()) for task in tasks):
+            raise ToolError("ambiguous_intake_tasks", BAD_LISTING % part, detail=detail)
+        if len(tasks) > 1:
+            raise ToolError("ambiguous_intake_tasks", DUPLICATES % part, detail=detail)
         if tasks:
             known[part] = tasks[0]["id"]
     if known.get("decide") and known.get("decide") == known.get("amend"):
-        raise ToolError("ambiguous_intake_tasks", "one task matches both parts of an intake pair")
+        raise ToolError("ambiguous_intake_tasks", SHARED_TASK, detail={
+            "item": item_id, "part": "both",
+            "tags": [item_tag(item_id, "decide"), item_tag(item_id, "amend")],
+            "task_ids": [known["decide"]]})
     return known
 
 
