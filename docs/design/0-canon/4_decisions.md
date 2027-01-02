@@ -778,6 +778,16 @@ failure showed only once a worker was running.
   directory, and still no network and no credential. A preflight says when the mirror was last
   fetched. Rejected: `network` for the plugin, which would open every host to it. Rejected:
   trusting the canon checkout's `origin` refs, which anyone who can write that checkout can set.
+- Amended 2027-01-01: an unstarted task written for another canon commit is rewritten only for a
+  read proved newer. A standard missing from the read was either removed or not there yet, and only
+  the order of the two commits tells which. The adapter asks git for it in the canon checkout, its
+  one direct git call: local, with the settings canon's sealed git calls use. An older read keeps
+  the task. So does an unknown order: the call answers `unordered` and marks the task once with the
+  tag `canon-order-unknown`, which holds nothing. The owner frees such a task by removing its
+  `canon-proof:` tag. A task with no proof tag is rewritten once; one whose proof tags name no
+  single commit is rewritten with a comment. Rejected: rewriting on an unknown order and saying so
+  afterwards, which can lose a newer task. Rejected: a canon option that reports the order, which
+  adds a command-line surface for one caller.
 
 ### Consequences
 

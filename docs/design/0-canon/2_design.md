@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 status: Accepted
 feature: 0-canon
 type: design
@@ -819,7 +819,8 @@ itself; it is not an MCP tool ([4_decisions.md](4_decisions.md#the-mcp-surface))
 ### 12.1 Orbit
 
 An Orbit plugin in the tool's repository. It keeps the Orbit-facing half of today's plugin and
-calls `canon --json` for everything about standards.
+calls `canon --json` for everything about standards. Its one direct git call, in `canon.drift`,
+compares the order of two canon commits ([4_decisions.md](4_decisions.md#sandboxed-standards-work-reads-a-private-canon-only-through-the-adapter)).
 
 | Today | Becomes | What the adapter adds |
 |---|---|---|

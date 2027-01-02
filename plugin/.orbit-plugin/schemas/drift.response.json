@@ -20,8 +20,10 @@
         "filed",
         "refreshed",
         "in_flight",
-        "held"
-      ]
+        "held",
+        "unordered"
+      ],
+      "description": "What the call did with the one sync task. `unordered`: work is behind, and the task was kept because git could not tell whether this read is newer than the commit the task was written for; it can still start."
     },
     "behind": {
       "type": "array",

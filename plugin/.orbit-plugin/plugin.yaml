@@ -1,7 +1,8 @@
 # canon's Orbit adapter (docs/design/0-canon/2_design.md, sections 12.1, 13 and 15). Python 3
 # standard library over the canon CLI, which must be on PATH: every tool shapes one or a few
-# `canon --json` calls and the Orbit callbacks the call needs. Orbit keeps dispatch and worktree
-# authority; the adapter never starts a run, picks a worktree or names another workspace.
+# `canon --json` calls and the Orbit callbacks the call needs; drift also runs one local git query,
+# the order of two canon commits. Orbit keeps dispatch and worktree authority; the adapter never
+# starts a run, picks a worktree or names another workspace.
 # See README.md for each tool, the config, the grants and how to export a revision.
 schemaVersion: 2
 kind: Plugin
@@ -132,8 +133,10 @@ spec:
         Keep the calling workspace's one sync task matched to the canon. Reads the workspace's pins
         at its clone under config.clones through `canon status`; when a pin is behind (or
         unreadable) it files a task tagged standards-sync requiring canon.sync, or refreshes the
-        open one that has not started; when nothing is behind it files nothing. Before filing or
-        refreshing, it runs canon.sync's preflight at the target and records its proof in the
+        open one that has not started; when nothing is behind it files nothing. A task written for
+        another canon commit is refreshed only for a newer one: an older read keeps it, and an
+        unknown order keeps it, tags it canon-order-unknown and answers `unordered`. Before filing
+        or refreshing, it runs canon.sync's preflight at the target and records its proof in the
         task; a preflight hold files nothing, holds an unstarted task (Orbit's no-drain hold, its
         description unchanged) and answers `held` with the route; a ready preflight releases it.
       execution_kind: mutating
