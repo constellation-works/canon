@@ -14,7 +14,9 @@ limit goes straight to the sweep (STD-03 R15). SIGTERM, SIGHUP or SIGINT while
 a command runs stops the group the same way and raises `Cancelled`; the
 calling script exits 128 plus the signal number.
 
-`git_output` and `base_commit` share the fail-closed nonzero-exit check and
+`positive_int_env` shares positive-integer limit parsing (including the
+float-convertible deadline check before a child starts), and `git_output` and
+`base_commit` share the fail-closed nonzero-exit check and
 comparison-base lookup across gate scripts: each script passes a `run`
 callable wrapping `git_run` with its own root, timeout, output limits and
 environment, and `base_commit` resolves the merge base of `HEAD` with the
@@ -339,3 +341,27 @@ def base_commit(run):
                 raise GitError(f"`git merge-base HEAD {ref}` produced no merge base")
             return out
     return None
+
+
+def positive_int_env(name, default, unit, *, deadline=False):
+    """Parse positive-integer env var `name` in `unit`, defaulting to `default`.
+
+    Raises `ValueError` for a non-integer, zero, or negative value. When
+    `deadline` is true, the value must also convert to a float so it can be
+    added to a monotonic clock deadline before a child starts (STD-02 R28).
+    """
+    raw = os.environ.get(name, str(default))
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        value = 0
+    if value <= 0:
+        raise ValueError(f"{name} must be a positive integer number of {unit}, got {raw!r}")
+    if deadline:
+        try:
+            float(value)
+        except OverflowError:
+            raise ValueError(
+                f"{name} is too large to count {unit} in a deadline, got {raw!r}"
+            ) from None
+    return value
