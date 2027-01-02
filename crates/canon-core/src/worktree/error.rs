@@ -83,18 +83,17 @@ pub enum Error {
         /// Process reported by the operating system, if available.
         holder: Option<u32>,
     },
-    /// A new file was linked, or a directory's name claimed, a later step
-    /// failed, and what was created may remain. `cause` is the later step.
-    /// `cleanup` names every failed undo step by the path it touched; it is
-    /// empty when a claim was kept for another writer's sake. `remaining`
-    /// lists paths that may still be present.
+    /// A new file was linked, a later step failed, and undoing that link
+    /// also failed. `cause` is the later step. `cleanup` names every failed
+    /// undo step by the path it touched. `remaining` lists paths that may
+    /// still be present.
     #[error(
         "{cause}; cleanup failed: {cleanup_text}; may remain: {remaining_text}",
         cleanup_text = show_cleanup(cleanup),
         remaining_text = show_remaining(remaining)
     )]
     Undo {
-        /// The later step's failure, named with the destination path.
+        /// The post-link failure, named with the destination path.
         cause: Box<Error>,
         /// Each cleanup failure, in the order attempted.
         cleanup: Vec<Error>,

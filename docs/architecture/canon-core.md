@@ -96,7 +96,7 @@ Additional per-app details:
 
 ## Dependencies
 
-`canon-core` depends on `canon-store` and the kit's `cw-base` (shared error type), `cw-app` (chokepoint, environment, audit log), `cw-git` (running `git`), and `cw-supervise` (running `check.sh` and configured JSON programs).
+`canon-core` depends on `canon-store` and the kit's `cw-base` (shared error type), `cw-app` (chokepoint, environment, audit log), `cw-fs` (inside `worktree/`, its rename that never replaces anything), `cw-git` (running `git`), and `cw-supervise` (running `check.sh` and configured JSON programs).
 
 It also uses `serde`, `serde_json`, and `toml` for formats and JSON changes, `sha2` for `SHA256SUMS`, `thiserror`, `time`, `tracing`, `unicode-ident`, and (on Unix, inside `worktree/`) `libc` for directory open flags. It parses no CLI arguments and touches no terminal; see [ARCHITECTURE.md](../../ARCHITECTURE.md#crates) for the full table.
 
@@ -140,7 +140,7 @@ app/                 Defines one app per subject; imports composition, format, g
     update.rs        one flow: the declared URL or the given one, then its mirror cloned or updated (fill, shared with adopt)
   init/
     mod.rs           Command, Outcome, Error, exec (forwards to cw_app::exec); InitApp: cw_app::App (audited)
-    create.rs        one flow: canon.toml's text built and parsed in memory, then the template staged and renamed over its claimed name and canon.toml written; a failure undoes what this run created and names what it could not
+    create.rs        one flow: canon.toml's text built and parsed in memory, then the template staged and renamed into place and canon.toml written; a failure undoes what this run created and names what it could not
     template/        the five files a new standard starts from, shipped in the binary
   lint/
     mod.rs           Command, Outcome, Error, exec, as for init; LintApp: cw_app::App (nothing audited)
@@ -227,7 +227,7 @@ worktree/            Reads and writes a repository's working tree beneath a root
   error.rs           Error: its codes and kinds, its translation into the kit's error, the classifying of an OS error
   read.rs            read, tree, names, file_names, exists, exists_unlinked, is_file, is_dir, exists_at and is_executable
   stamp.rs           Stamp and stamp: each entry's kind, size and change identity at and beneath some paths, compared to detect a write
-  dir.rs             make and remove the root, and whether others may write to it; create, rename, remove and prune a directory; claim a name before renaming a created directory to it
+  dir.rs             make and remove the root, and whether others may write to it; create, rename, remove and prune a directory
   write.rs           write, replace_unchanged, create, remove_file, remove_unchanged and setup's replayable removal through an aside name: staged temporaries, the rollback of a failed create, permissions
   lock.rs            the root's advisory lock, its key and its holder
   probe.rs           test-only failure injection for the write and stamp paths, with its no-op production twins
@@ -265,7 +265,7 @@ Each unit keeps a typed error enum for internal matching (an app's `Error`, comp
 
 ### Working tree, git, and subprocess boundaries
 
-- **`worktree/`:** The core's one file-access module (STD-02 R47), because a canon's or adopter's working tree is the core's subject. It takes the root from its caller, reads no environment, never imports `app/`, and refuses paths leaving the root or crossing links (STD-05).
+- **`worktree/`:** The core's one file-access module (STD-02 R47), because a canon's or adopter's working tree is the core's subject. It takes the root from its caller, reads no environment, never imports `app/`, and refuses paths leaving the root or crossing links (STD-05). It is the only module here that names `cw_fs`, for `init`'s one rename (`crates/canon-core/src/worktree/dir.rs#rename_created_dir`).
 - **`follow`:** The one exception in `worktree/`: it resolves a link at a path's end within the root, for `sync`'s instruction file.
 - **Data directory files:** The store's files stay `canon-store`'s through `cw-fs`; canon mirrors under `<data dir>/canons` are reached through `worktree/` and `git`.
 - **`git/`:** Canon's adapter over `cw_git::Git::sealed` (cleared env, deadline, capped output, discovery confined to root). It takes the root and search path from its caller, skips `.DS_Store`, checks size caps before reading blobs, maps trees to `Tree`, and assigns canon error codes.

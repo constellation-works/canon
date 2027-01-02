@@ -36,7 +36,7 @@ cw-app = "=0.1.1"
 cw-cli = "=0.1.2"
 cw-mcp = "=0.2.0"
 cw-base = "=0.1.1"
-cw-fs = "=0.1.1"
+cw-fs = "=0.1.2"
 cw-sqlite = "=0.2.0"
 cw-git = "=0.1.1"
 cw-supervise = "=0.1.1"
@@ -61,6 +61,8 @@ tracing = "0.1"
 unicode-ident = "1"
 # Unix directory open flags for worktree rollback.
 libc = "0.2"
+# Named for the init tests alone (crates/canon/Cargo.toml); the kit uses it.
+rustix = "1.1.6"
 
 [profile.release]
 strip = true

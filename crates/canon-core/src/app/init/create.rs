@@ -185,11 +185,11 @@ fn shown(path: &str) -> String {
 /// the root is a directory or missing, and no target exists. The template is
 /// staged whole and renamed into place, then `canon.toml` is published
 /// without replacing anything, so a declaration another writer placed after
-/// the check is kept byte-for-byte and reported as a conflict. So is anything
-/// at the template's name, within the limits
-/// [`Worktree::rename_created_dir`] states. A failure on
-/// the way, one after either rename or link included, rolls back unchanged
-/// files and empty directories this run created and reports what it could not
+/// the check is kept byte-for-byte and reported as a conflict. Whatever is at
+/// the template's name by then is kept too, where
+/// [`Worktree::rename_created_dir`] can promise it. A failure on the way, one
+/// after either rename or link included, rolls back unchanged files and empty
+/// directories this run created and reports what it could not
 /// (STD-03 R4, R5, R6).
 pub(super) fn create(
     _ctx: &Ctx<'_>,

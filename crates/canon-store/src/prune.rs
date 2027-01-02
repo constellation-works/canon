@@ -15,14 +15,14 @@
 //! (`docs/design/0-canon/4_decisions.md`, "Pruning an old diagnostic trusts
 //! its private name").
 //!
-//! The one module of the store that names `std::fs`: `cw_fs` has no rename
-//! that keeps the inode and no read of a held descriptor.
+//! The one module of the store that names `std::fs`: `cw_fs` has no link that
+//! replaces nothing and no read of a held descriptor.
 
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_types,
-    reason = "a removal that preserves concurrent edits needs a rename, a no-replace link and a \
-        held descriptor, which cw_fs does not offer"
+    reason = "a removal that preserves concurrent edits needs a no-replace link and a held \
+        descriptor, which cw_fs does not offer"
 )]
 
 use sha2::{Digest as _, Sha256};

@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 status: Accepted
 feature: 0-canon
 type: design
@@ -92,6 +92,17 @@ to the repository, which canon never runs with more authority than its caller.
 - Cost: `std::fs` appears in a second place, kept to one module by a module-level
   expectation and named in `clippy.toml`.
 - Cost: the race above stays until the kit offers descriptor-relative access.
+- Update (2027-01-01): one call now goes through `cw_fs`. `worktree/` publishes `init`'s staged
+  template with `cw_fs::rename_new`, which refuses a taken name in the same system call, because
+  `std::fs::rename` replaces an empty directory another writer has just made there. That call
+  judges no owner or mode, so the reason for the rejection above does not apply to it; every
+  other repository file is still read and written by `worktree/` itself. The owner chose to add
+  the call to the kit rather than let `canon-core` name `rustix`.
+  `scripts/check-dependency-direction.sh` refuses `cw_fs` in the rest of `canon-core`.
+
+**Principles:** CP-1 and CP-3 over CP-4, for the 2027-01-01 update: another writer's entry is
+never lost and a filesystem without the call is refused, through one shared kit call, at the cost
+of waiting for a kit release.
 
 ## Git runs through the kit, and its audit fails closed on start
 

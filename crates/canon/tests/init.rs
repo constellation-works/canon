@@ -308,7 +308,6 @@ fn publication_probe(fx: &Fixture) -> std::path::PathBuf {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 /* dyld leaves calls from the interposing image alone, so a hook reaches the
@@ -351,7 +350,18 @@ static int declaration_unlink(const char *path) {
         && !strcmp(name ? name + 1 : path, "canon.toml");
 }
 
+/* The last staged file's temporary is gone: the staging directory is whole. */
+static int stage_complete(const char *path) {
+    static int files;
+    return getenv("INIT_AFTER_STAGE") && strstr(path, "/.canon-init-") && ++files == 5;
+}
+
 int HOOK(unlink)(const char *path) {
+    if (stage_complete(path)) {
+        int result = REAL(unlink)(path);
+        pause_publication();
+        return result;
+    }
     if (declaration_unlink(path)) {
         errno = EACCES;
         return -1;
@@ -372,7 +382,7 @@ int HOOK(linkat)(int from_fd, const char *from, int to_fd, const char *to, int f
         }
         return result;
     }
-    if (!getenv("INIT_STAGE") && !getenv("INIT_BEFORE_CLAIM") && !getenv("INIT_BEFORE_RENAME")) {
+    if (!getenv("INIT_STAGE") && !getenv("INIT_BEFORE_RENAME")) {
         if (pause_publication() < 0 || getenv("INIT_FAIL")) {
             errno = EIO;
             return -1;
@@ -387,45 +397,57 @@ static int template(const char *to) {
     return !strcmp(name ? name + 1 : to, "_template");
 }
 
-/* Init takes the name `_template` with its first mkdir or rename there. */
-static int before_claim(const char *to) {
-    static int claimed;
-    if (claimed || !template(to) || !getenv("INIT_BEFORE_CLAIM")) return 0;
-    claimed = 1;
-    return pause_publication();
-}
-
-int HOOK(mkdir)(const char *path, mode_t mode) {
-    if (before_claim(path)) {
-        errno = EIO;
-        return -1;
-    }
-    return REAL(mkdir)(path, mode);
-}
-INTERPOSE(mkdir)
-
-int HOOK(rename)(const char *from, const char *to) {
+static int before_rename(const char *to) {
     if (removal(to)) {
         errno = EACCES;
         return -1;
     }
-    if (template(to) && getenv("INIT_STAGE")) {
+    if (!template(to)) return 0;
+    if (getenv("INIT_STAGE") || getenv("INIT_UNSUPPORTED")) {
         pause_publication();
         errno = EIO;
         return -1;
     }
-    if (before_claim(to) || (template(to) && getenv("INIT_BEFORE_RENAME") && pause_publication())) {
+    if (getenv("INIT_BEFORE_RENAME") && pause_publication()) {
         errno = EIO;
         return -1;
     }
-    int result = REAL(rename)(from, to);
+    return 0;
+}
+
+static int after_rename(const char *to, int result) {
     if (!result && template(to) && getenv("INIT_AFTER_RENAME")) {
         pause_publication();
         fail_sync = 1;
     }
     return result;
 }
+
+int HOOK(rename)(const char *from, const char *to) {
+    if (before_rename(to)) return -1;
+    return after_rename(to, REAL(rename)(from, to));
+}
 INTERPOSE(rename)
+
+/* The rename that never replaces, and what a filesystem without it answers. */
+#ifdef __APPLE__
+#define RENAME_NEW renameatx_np
+#define NO_RENAME_NEW ENOTSUP
+#else
+#define RENAME_NEW renameat2
+#define NO_RENAME_NEW EINVAL
+#endif
+#define EACH(macro, name) macro(name)
+
+int EACH(HOOK, RENAME_NEW)(int from_fd, const char *from, int to_fd, const char *to,
+                           unsigned flags) {
+    if (before_rename(to)) {
+        if (getenv("INIT_UNSUPPORTED")) errno = NO_RENAME_NEW;
+        return -1;
+    }
+    return after_rename(to, EACH(REAL, RENAME_NEW)(from_fd, from, to_fd, to, flags));
+}
+EACH(INTERPOSE, RENAME_NEW)
 
 int HOOK(fsync)(int fd) {
     if (fail_sync) {
@@ -464,8 +486,10 @@ INTERPOSE(fsync)
 
 /// Another writer can take `_template` after init found it vacant. What it
 /// puts there is kept and reported, an empty directory included, which a plain
-/// rename would replace. Left vacant, the same pause publishes everything, and
-/// a rename that fails leaves no directory behind.
+/// rename would replace. Left vacant, the same pause publishes everything. A
+/// rename that fails, or that the filesystem does not have, leaves nothing. A
+/// staging directory that is no longer init's own is neither published nor
+/// removed.
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn init_keeps_what_another_writer_puts_at_the_template_before_the_rename() {
@@ -478,16 +502,25 @@ fn init_keeps_what_another_writer_puts_at_the_template_before_the_rename() {
     let plain = run_in(&fx, &parent, &["init", "my-rules", "plain"]);
     assert!(plain.status.success(), "{}", text(&plain.stderr));
     for (case, pause, code) in [
-        ("vacant", "INIT_BEFORE_CLAIM", None),
-        ("empty-directory", "INIT_BEFORE_CLAIM", Some("canon_exists")),
-        ("added-entry", "INIT_BEFORE_RENAME", Some("canon_exists")),
+        ("vacant", "INIT_BEFORE_RENAME", None),
+        (
+            "empty-directory",
+            "INIT_BEFORE_RENAME",
+            Some("canon_exists"),
+        ),
+        ("directory", "INIT_BEFORE_RENAME", Some("canon_exists")),
         ("file", "INIT_BEFORE_RENAME", Some("canon_exists")),
+        ("dangling-link", "INIT_BEFORE_RENAME", Some("path_link")),
         ("failed-rename", "INIT_STAGE", Some("io_failed")),
-        ("failed-rename-added-entry", "INIT_STAGE", Some("io_failed")),
+        ("unsupported", "INIT_UNSUPPORTED", Some("io_failed")),
+        (
+            "replaced-staging",
+            "INIT_AFTER_STAGE",
+            Some("concurrent_edit"),
+        ),
     ] {
         let root = parent.join(case);
         let standards = root.join("docs/standards");
-        let template = standards.join("_template");
         let ready = fx.elsewhere(&format!("{case}.ready"));
         let release = fx.elsewhere(&format!("{case}.release"));
         let mut cmd = fx.cmd(&["init", "my-rules", case, "--json"]);
@@ -500,22 +533,49 @@ fn init_keeps_what_another_writer_puts_at_the_template_before_the_rename() {
         let mut child = cmd.spawn_guarded().unwrap();
         let mut release = Release::new(&release);
         within_wait(&mut child, &ready).unwrap();
+        let names = || -> Vec<_> {
+            std::fs::read_dir(&standards)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect()
+        };
+        let staged = names();
+        assert!(
+            staged.len() == 1 && staged[0].starts_with(".canon-init-"),
+            "{case}: {staged:?}"
+        );
+        // The name another writer takes.
+        let name = if case == "replaced-staging" {
+            staged[0].as_str()
+        } else {
+            "_template"
+        };
+        let taken = standards.join(name);
         let mut expected = BTreeMap::new();
         match case {
-            "empty-directory" => std::fs::create_dir(&template).unwrap(),
-            "added-entry" | "failed-rename-added-entry" => {
-                std::fs::write(template.join("peer.md"), b"peer\n").unwrap();
+            "empty-directory" => std::fs::create_dir(&taken).unwrap(),
+            "directory" => {
+                std::fs::create_dir(&taken).unwrap();
+                std::fs::write(taken.join("peer.md"), b"peer\n").unwrap();
                 expected.insert("_template/peer.md".to_owned(), b"peer\n".to_vec());
             }
             "file" => {
-                std::fs::remove_dir(&template).unwrap();
-                std::fs::write(&template, b"peer\n").unwrap();
+                std::fs::write(&taken, b"peer\n").unwrap();
                 expected.insert("_template".to_owned(), b"peer\n".to_vec());
+            }
+            "dangling-link" => {
+                std::os::unix::fs::symlink("missing", &taken).unwrap();
+                expected.insert("_template".to_owned(), b"missing".to_vec());
+            }
+            "replaced-staging" => {
+                std::fs::rename(&taken, fx.elsewhere("staged-aside")).unwrap();
+                std::fs::create_dir(&taken).unwrap();
             }
             _ => {}
         }
-        let peer = (case != "vacant" && case != "failed-rename")
-            .then(|| std::fs::metadata(&template).unwrap().ino());
+        let peer = std::fs::symlink_metadata(&taken)
+            .ok()
+            .map(|meta| meta.ino());
         release.signal();
         let out = child.finish();
         let Some(code) = code else {
@@ -523,35 +583,34 @@ fn init_keeps_what_another_writer_puts_at_the_template_before_the_rename() {
             assert_eq!(files(&root), files(&parent.join("plain")), "{case}");
             continue;
         };
-        assert_eq!(out.status.code(), Some(1), "{case}: {}", text(&out.stderr));
+        assert!(!out.status.success(), "{case}: {}", text(&out.stdout));
         let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], code, "{case}: {error}");
         let message = error["error"].as_str().unwrap();
         assert!(
-            message.contains("docs/standards/_template"),
+            message.contains(&format!("docs/standards/{name}")),
+            "{case}: {message}"
+        );
+        // Only a name the error does not already report as taken is listed.
+        assert_eq!(
+            message.ends_with(&format!("; review before retrying: docs/standards/{name}")),
+            case == "replaced-staging",
             "{case}: {message}"
         );
         assert_eq!(
-            message.ends_with("; review before retrying: docs/standards/_template"),
-            case == "failed-rename-added-entry",
+            message.contains("use a directory on another filesystem"),
+            case == "unsupported",
             "{case}: {message}"
         );
         let Some(peer) = peer else {
             assert!(!root.exists(), "{case}: init left a directory");
             continue;
         };
-        assert_eq!(std::fs::metadata(&template).unwrap().ino(), peer, "{case}");
+        let kept = std::fs::symlink_metadata(&taken).unwrap().ino();
+        assert_eq!(kept, peer, "{case}: another writer's entry was replaced");
         assert!(!root.join("canon.toml").exists(), "{case}");
         assert_eq!(files(&standards), expected, "{case}");
-        let left: Vec<_> = std::fs::read_dir(&standards)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        assert_eq!(
-            left,
-            ["_template"],
-            "{case}: init left its staging directory"
-        );
+        assert_eq!(names(), [name], "{case}: init left its staging directory");
     }
 }
 
@@ -610,9 +669,10 @@ fn init_rollback_keeps_peer_changes_and_removes_unchanged_owned_entries() {
         let template = if case == "edited-stage" {
             std::fs::read_dir(&standards)
                 .unwrap()
-                .map(|entry| entry.unwrap().path())
-                .find(|path| !path.ends_with("_template"))
+                .next()
                 .unwrap()
+                .unwrap()
+                .path()
         } else {
             standards.join("_template")
         };
