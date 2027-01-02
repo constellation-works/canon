@@ -18,6 +18,9 @@ from . import durable, process
 from .errors import ToolError
 
 PROGRAM = "canon"
+# The published canon commit that a user without canon is told to build, here and in both plugin
+# READMEs. It has to have every flag the adapter passes, so move it when a call gets a newer one.
+CANON_COMMIT = "45fec1b4645cf039b8f769c131efa2d481d786a5"
 DEFAULT_TIMEOUT = 120
 # A refusal another attempt can clear: a writer that overtook this one, or a backend that stalled.
 RETRYABLE = {"concurrent_edit", "item_changed", "inbox_backend_timeout", "program_timeout"}
@@ -70,18 +73,12 @@ class Canon:
         if not self.program:
             raise ToolError(
                 "canon_unavailable",
-                "canon is not on the backend's PATH. Install canon 0.2.0 from a trusted npm "
-                "registry with `npm install -g @orbit-tools/canon@0.2.0` (the package verifies "
-                "the signed release checksums), or follow the release installer guide "
-                "with `version=v0.2.0` and a release signing key you already trust "
-                "(https://github.com/constellation-works/canon/blob/"
-                "76e8235fc7648d4fb9039dd3a8ede3d184b6a6a5/docs/reference/install.md"
-                "#install-from-a-release). To build from source, run `cargo install --git "
-                "https://github.com/constellation-works/canon --rev "
-                "76e8235fc7648d4fb9039dd3a8ede3d184b6a6a5 --locked canon`. "
-                "Contributors inside a trusted canon checkout can run "
-                "`cargo install --path crates/canon --locked`. Then run "
-                "`orbit plugin enable canon` again so the sandbox grants it",
+                "canon is not on the backend's PATH. This adapter passes `canon status --adopter`, "
+                "which canon 0.2.0 does not have, and npm and the release installer have no "
+                "matching version yet. Build the commit this adapter names, which is not a "
+                "release, with `cargo install --git https://github.com/constellation-works/canon "
+                "--rev %s --locked canon`. Then run `orbit plugin enable canon` again so the "
+                "sandbox grants it" % CANON_COMMIT,
             )
         prepare_data_root(self.data_root)
         env = dict(os.environ)

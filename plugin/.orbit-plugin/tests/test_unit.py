@@ -2337,6 +2337,18 @@ class Envelope(support.Sandbox):
         self.assertEqual(self.refused(self.tmp, "misses")["code"],
                          "canon_unavailable")
 
+    def test_canon_unavailable_names_the_one_canon_commit_both_readmes_name(self):
+        """STD-05 §R23: the only command to copy names a full commit."""
+        message = self.refused(self.tmp, "misses")["message"]
+        self.assertRegex(canon_cli.CANON_COMMIT, r"^[0-9a-f]{40}$")
+        command = ("cargo install --git https://github.com/constellation-works/canon --rev %s "
+                   "--locked canon" % canon_cli.CANON_COMMIT)
+        self.assertEqual(re.findall(r"`((?:cargo|npm|curl) [^`]+)`", message), [command])
+        for readme in (os.path.join(support.PLUGIN, "README.md"),
+                       os.path.join(support.REPO, "plugin", "README.md")):
+            with self.subTest(readme), open(readme, encoding="utf-8") as handle:
+                self.assertIn("\n%s\n" % command, handle.read())
+
     def test_without_plugin_state_the_call_is_refused(self):
         env = self.env()
         del env["ORBIT_PLUGIN_STATE"]

@@ -13,6 +13,14 @@ The plugin itself is this directory, [`plugin.yaml`](plugin.yaml): Python 3 stan
 `PATH`. The plugin's version is the workspace version in `Cargo.toml`, so one commit names both
 the adapter and the binary it was tested with.
 
+The adapter passes `canon status --adopter`, which canon 0.2.0 does not have: with it,
+`canon.drift` fails with `usage_error`. npm and the release installer have no matching version yet.
+Build this commit, which is not a release:
+
+```sh
+cargo install --git https://github.com/constellation-works/canon --rev 45fec1b4645cf039b8f769c131efa2d481d786a5 --locked canon
+```
+
 ## Tools
 
 | Tool | Kind | Does |
