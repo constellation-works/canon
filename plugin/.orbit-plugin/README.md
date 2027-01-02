@@ -170,8 +170,12 @@ What this does not cover:
 - A workspace that moves before its next sync has another path, so its copy is not found, and the
   sync can keep the damage and answer ok.
 - Until the next sync, a cut-off file can end in NUL bytes, and `git diff` may call it binary.
-- A whole old or new text to which exactly the missing number of NUL bytes was added counts as cut
-  off. Finishing it drops only those bytes.
+- A whole old text padded with NUL bytes to one byte more than the longer of the two texts counts as
+  cut off. Finishing it writes the new text, not the old one.
+- A whole new text padded the same way counts as cut off only when it is at least as long as the old
+  text; its padding is then one NUL byte, and finishing it drops only that byte. A shorter new
+  text is refused with `instruction_write_unfinished` and the file is left as it is, because its
+  NUL bytes stand where the rest of the old text would have to be.
 - In a file that is still half written, one byte changed at the place of the stop to what the other
   saved text has there counts as part of the write. Finishing it gives the new text, with the warning.
 - After a power failure the file can hold the bytes in another order. That is refused, not repaired.
