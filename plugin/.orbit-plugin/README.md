@@ -2,7 +2,8 @@
 
 An Orbit plugin, namespace `canon`, that puts canon's rules to work in an Orbit workspace
 ([design, section 12.1](../../docs/design/0-canon/2_design.md#121-orbit)). Every reading about
-standards is a `canon --json` call; the adapter adds only the Orbit half: the sandbox grants, the
+standards is a `canon --json` call, and `canon.drift` also asks git which of two canon commits is
+newer ([below](#order-of-two-reads)). The adapter adds only the Orbit half: the sandbox grants, the
 task worktree a sync writes into, the tasks it files and notes, and an inbox kept as Orbit
 frictions. Orbit keeps dispatch and worktree authority: no tool starts a run, picks a worktree or
 names another workspace, and every callback is bound to the workspace the call runs in.
@@ -140,7 +141,8 @@ A held worktree lock (`sync_locked`) is still a refusal: retry it.
 `canon.drift` runs the preflight at the target commit whenever a pin is behind and no sync task
 has started. Ready: it files the task. For an unstarted task, a changed target moves it; an
 unchanged target gets the current instructions and the proof of this commit when its tags do not
-record both; a held target that is ahead of the canon's keeps its text. A rewrite ends with a
+record both; a held target that is ahead of the canon's, or a task written for a newer canon
+commit than this read, keeps its text. A rewrite ends with a
 `Source proof:` line naming the commit, the source and the time. A ready call releases only a hold
 that carries the tag `canon-preflight-hold`, so an operator's own `no-drain` hold stays. Not ready:
 it files nothing. An unstarted task gets Orbit's `no-drain` hold, with a reason and that tag, which
@@ -168,6 +170,26 @@ change. An unstarted task with no target tag is rewritten once, with the tags.
 | `declaration_not_granted`, `layout_not_granted`, `not_synced`, `adopt_not_declared`, `instruction_file_missing` | Run `canon sync --to <commit>` natively in a checkout of the workspace and deliver the diff |
 
 Each route ends by running `canon.drift` again.
+
+### Order of two reads
+
+A read can be older than the one a waiting task was written for, for example when `canon_ref`
+names an older commit. The older canon may not have a standard the task targets, which looks the
+same as a standard the canon removed. So before a rewrite, when the `canon-proof:` tag names another
+commit than this read, `canon.drift` asks git in `canon_root` which one is an ancestor of the other:
+
+| This read is | The task |
+|---|---|
+| Older | Keeps its description, targets and proof |
+| Newer | Is rewritten |
+| Neither, or git cannot say | Is rewritten, and its comment says that the order could not be read |
+
+git cannot say when a commit is not in the clone, a shallow clone cuts off the history between
+them, the task does not have exactly one well-formed proof tag, or git is missing, refuses or takes
+longer than 10 seconds. The call reads the local clone only, with the sealed settings `canon` uses
+for its own local git calls: no system or global configuration, no hooks, no replace objects and no
+fetch. Those settings also drop any `safe.directory`, so git refuses a clone that another user owns,
+for `canon status` as well.
 
 ### A task already blocked on the source
 

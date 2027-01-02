@@ -16,12 +16,18 @@ reason and owner route, and the next call checks again.
 What a sync task targets, and whether its text is current, are read from the tags this tool writes
 with the description (`canon-target:`, `canon-proof:`), never from the description's words, which
 may quote another task's.
+
+A read can be older than the one a waiting task was written for, when `canon_ref` or the clone
+behind it went back. An older read never rewrites that task: a standard it does not have yet looks
+the same as one the canon removed. `read_order` tells the two apart.
 """
 
 import hashlib
 import os
 import re
+import shutil
 
+from .. import process
 from ..errors import ToolError
 from . import sync
 
@@ -40,6 +46,18 @@ TARGET_TAG = "canon-target:"
 PROOF_TAG = "canon-proof:"
 # Orbit stores tags in lower case.
 _TARGET = re.compile(re.escape(TARGET_TAG) + r"(std-\d+)@(\d+)")
+_COMMIT = r"[0-9a-f]{40}|[0-9a-f]{64}"
+_PROOF = re.compile(re.escape(PROOF_TAG) + r"(%s):[0-9a-f]{12}" % _COMMIT)
+OLDER, NEWER = "older", "newer"
+GIT_TIMEOUT = 10
+GIT_OUTPUT_CAP = 64 * 1024
+# The sealed settings canon's own git calls use (the kit's `cw_git::Git::sealed`): no config but the
+# clone's, and nothing in that one that starts a program or reaches a network.
+GIT_OPTIONS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+               "-c", "protocol.allow=never")
+GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+           "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "",
+           "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
 
 INSTRUCTIONS = """\
 Re-vendor this repository's `docs/standards/` and the managed block in its `AGENTS.md` from the \
@@ -103,7 +121,8 @@ def run(request, ctx):
                if isinstance(item.get("version"), int)}
     with ctx.lock("drift"):
         action, task, check = reconcile(
-            ctx, commit, behind, lambda: sync.preflight(ctx, canon_root, commit), current)
+            ctx, commit, behind, lambda: sync.preflight(ctx, canon_root, commit), current,
+            lambda proof: read_order(canon_root, commit, proof))
     return {
         "canon_commit": commit,
         "adopter": adopter.get("name"),
@@ -171,13 +190,17 @@ def _started(tasks):
     return [task for task in tasks if task["status"] not in REFRESHABLE]
 
 
-def reconcile(ctx, commit, behind, preflight, current=None):
+def reconcile(ctx, commit, behind, preflight, current=None, order=None):
     """The decision table. Returns `(action, task or None, preflight record or None)`.
 
     `preflight` runs only when work is behind and no task has started. A hold answers `held`:
     with no task it files nothing, and an unstarted task is held (`hold`, `no-drain`, marked) with
     its description left alone. A ready check files a task, or moves or refreshes an unstarted
     one, and releases the hold this tool set.
+
+    `order` is `read_order` for this read, given the commit a task was written for. It is asked only
+    when a task written for another commit is about to be rewritten. An older read then leaves the
+    task's text and record alone. An order that cannot be read rewrites it, and the comment says so.
 
     The preflight can take a minute. When a task was open before it, the open tasks are listed again
     after it and that listing decides: a write sends the tag list Orbit holds then, so a tag written
@@ -210,10 +233,15 @@ def reconcile(ctx, commit, behind, preflight, current=None):
     superseded = any(std_id in current and version > current[std_id]
                      for std_id, version in held.items())
     moved = held != target and not superseded
+    rewrite = moved or (held == target and not _current(task, commit))
+    proof, unread = proof_of(task), False
+    if rewrite and proof != commit:
+        found = order(proof) if proof and order else None
+        rewrite, unread = found != OLDER, found is None
     tags = list(task.get("tags") or ())
     wanted = tags
     changes, notes = {}, []
-    if moved or (held == target and not _current(task, commit)):
+    if rewrite:
         title, description = render(commit, behind, check)
         changes.update(title=title, description=description)
         wanted = [tag for tag in tags if not tag.startswith((TARGET_TAG, PROOF_TAG))]
@@ -224,6 +252,9 @@ def reconcile(ctx, commit, behind, preflight, current=None):
         else:
             notes.append("canon.drift refreshed this task's instructions and proof at canon %s."
                          % commit)
+        if unread:
+            notes.append("It could not tell whether that commit is newer than the one this task "
+                         "was written for.")
     if HOLD_TAG in tags:
         wanted = [tag for tag in wanted if tag not in (HOLD_TAG, NO_DRAIN)]
         if NO_DRAIN in tags:
@@ -306,6 +337,49 @@ def target_of(task):
     """`{STD-nn: version}` a sync task was filed for, from its target tags."""
     matches = (_TARGET.fullmatch(tag) for tag in task.get("tags") or ())
     return {match.group(1).upper(): int(match.group(2)) for match in matches if match}
+
+
+def proof_of(task):
+    """The one commit a sync task's proof tag names, or None: no tag, several, or another form."""
+    tags = [tag for tag in task.get("tags") or () if tag.startswith(PROOF_TAG)]
+    match = _PROOF.fullmatch(tags[0]) if len(tags) == 1 else None
+    return match.group(1) if match else None
+
+
+def read_order(root, commit, proof):
+    """Whether `commit` is `OLDER` or `NEWER` than `proof` in the canon clone `root`, or None.
+
+    This is the adapter's one direct git call: no canon command says which of two commits came
+    first, and only their ancestry tells a standard the canon removed from one an older commit does
+    not have yet. It asks both ways, because a plain no also covers unrelated commits and a history
+    a shallow clone cuts off.
+
+    None means the order cannot be read, and never fails the tool: git is missing, refuses, stalls
+    or lacks a commit, or an id is not a full one (`proof` is task data). git refuses a clone that
+    another user owns, since the sealed settings drop any `safe.directory`. `canon status` runs
+    under the same settings.
+    """
+    git = shutil.which("git")
+    if not git or not all(re.fullmatch(_COMMIT, name) for name in (commit, proof)):
+        return None
+    for first, last, order in ((commit, proof, OLDER), (proof, commit, NEWER)):
+        reached = _is_ancestor(git, root, first, last)
+        if reached is None:
+            return None
+        if reached:
+            return order
+    return None
+
+
+def _is_ancestor(git, root, first, last):
+    env = dict(GIT_ENV, PATH=os.environ.get("PATH", os.defpath),
+               GIT_CEILING_DIRECTORIES=os.path.dirname(root))
+    argv = [git, "--no-pager", "-C", root, *GIT_OPTIONS, "merge-base", "--is-ancestor", first, last]
+    try:
+        code, _, _ = process.run(argv, env=env, timeout=GIT_TIMEOUT, output_cap=GIT_OUTPUT_CAP)
+    except ToolError:
+        return None
+    return {0: True, 1: False}.get(code)
 
 
 def _target_text(behind):

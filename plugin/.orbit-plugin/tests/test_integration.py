@@ -269,6 +269,50 @@ class Adapter(support.Sandbox):
         self.assertEqual(self.ok(self.app, "drift")["action"], "in_flight")
         self.assertEqual(len(self.load_db()["tasks"]), 1)
 
+    def test_drift_rewrites_an_unstarted_task_only_for_a_read_that_is_not_older(self):
+        """A standard the read does not have was removed, or is not there yet: the commit the task
+        was written for tells which."""
+        older = self.bump_canon()
+        git(self.canon_dir, "commit", "-q", "--allow-empty", "-m", "later")
+        newer = git(self.canon_dir, "rev-parse", "HEAD")
+        unrelated = git(self.canon_dir, "commit-tree", "-m", "other", newer + "^{tree}")
+        one, two = ["canon-target:std-01@2"], ["canon-target:std-01@2", "canon-target:std-09@1"]
+
+        def proof(commit):
+            return "canon-proof:%s:%s" % (commit, "0" * 12)
+
+        kept, told, untold = None, False, True
+        for name, read, record, expected in (
+                ("older, standard absent", older, [*two, proof(newer)], kept),
+                ("older, same target", older, [*one, proof(newer)], kept),
+                ("newer, target ahead", newer, ["canon-target:std-01@3", proof(older)], kept),
+                ("newer, standard removed", newer, [*two, proof(older)], told),
+                ("unrelated", newer, [*two, proof(unrelated)], untold),
+                # Last, since it stays: plain git would now say the two are unrelated.
+                ("older, history replaced", older, [*two, proof(newer)], kept)):
+            with self.subTest(name):
+                if name == "older, history replaced":
+                    # A branch of its own keeps the older commit published.
+                    git(self.canon_dir, "branch", "older", older)
+                    git(self.canon_dir, "replace", "--graft", newer)
+                self.load_db()["tasks"] = []
+                self.save_db()
+                task_id = self.add_task(title="before", description="before",
+                                        tags=["standards-sync", *record])
+                before = self.task(task_id)
+                self.config["canon_ref"] = read
+                out = self.ok(self.app, "drift")
+                task = self.task(task_id)
+                self.assertEqual((out["canon_commit"], out["task_id"]), (read, task_id))
+                if expected is kept:
+                    self.assertEqual((out["action"], task), ("none", before))
+                    continue
+                self.assertEqual(out["action"], "refreshed")
+                self.assertIn("canon_commit: %s\n" % read, task["description"])
+                self.assertEqual([tag for tag in task["tags"] if "std-" in tag], one)
+                self.assertEqual("could not tell whether that commit is newer"
+                                 in json.dumps(task["comments"]), expected)
+
     # A private canon: the declared source is served over HTTP with basic credentials only.
 
     def private_canon(self, credentials):

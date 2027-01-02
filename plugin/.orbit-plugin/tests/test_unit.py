@@ -366,14 +366,84 @@ class DriftPreflight(unittest.TestCase):
                          ({}, [drift.TAG_SYNC, *self.record(commit=self.COMMIT)]))
 
     def test_a_superseded_target_keeps_its_text_and_releases_its_hold(self):
-        ctx = self.ctx([self.task(record=self.record(target=3),
-                                  tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
-        action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
-        update = ctx.orbit.updates()[0]
-        self.assertEqual(action, "refreshed")
-        self.assertNotIn("description", update)
-        self.assertEqual(update["hold"], {})
-        self.assertEqual(update["tags"], [drift.TAG_SYNC, *self.record(target=3)])
+        """A target ahead of the canon's, or a task written for a newer commit than this read."""
+        for target, order in ((3, None), (2, lambda proof: drift.OLDER),
+                              (1, lambda proof: drift.OLDER)):
+            with self.subTest(target=target):
+                ctx = self.ctx([self.task(record=self.record(target=target),
+                                          tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
+                action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND,
+                                               lambda: self.READY, order=order)
+                update = ctx.orbit.updates()[0]
+                self.assertEqual(action, "refreshed")
+                self.assertNotIn("description", update)
+                self.assertEqual(update["hold"], {})
+                self.assertEqual(update["tags"], [drift.TAG_SYNC, *self.record(target=target)])
+
+    def test_the_order_is_asked_for_one_full_proof_of_another_commit(self):
+        """Each row's task lists a standard this read does not have, so it is rewritten."""
+        def refused(proof):
+            raise AssertionError("asked for %s" % proof)
+        two = drift.record_tags(self.OLDER, [*self.BEHIND, {"id": "STD-02", "canon": 1}])
+        targets, [proof] = two[:-1], two[-1:]
+        other = drift.record_tags("b" * 40, [])
+        for name, tags, untold in (
+                ("same commit", [*targets, *drift.record_tags(self.COMMIT, [])], False),
+                ("no proof", targets, True),
+                ("short proof", [*targets, proof.replace("a" * 40, "a" * 12)], True),
+                ("two proofs", [*targets, proof, *other], True)):
+            with self.subTest(name):
+                ctx = self.ctx([self.task(record=tags)])
+                action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY,
+                                               {"STD-01": 2}, refused)
+                update = ctx.orbit.updates()[0]
+                self.assertEqual(action, "refreshed")
+                self.assertEqual(update["tags"],
+                                 [drift.TAG_SYNC, *self.record(commit=self.COMMIT)])
+                self.assertEqual("could not tell whether that commit is newer"
+                                 in update["comment"], untold)
+
+    def test_an_order_git_cannot_give_rewrites_the_task_and_says_so(self):
+        """A drift call cannot reach this: `canon status` needs git first (STD-04 §R23). Guards the
+        sealed call too: the program sees the fixed settings and nothing of this process's own
+        environment but PATH."""
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        programs = {"missing": None, "cannot start": os.path.join(root, "absent")}
+        for name, code in (("refuses", 128), ("answers no both ways", 1)):
+            programs[name] = os.path.join(root, "git-%d" % code)
+            with open(programs[name], "w", encoding="utf-8") as handle:
+                handle.write('#!/bin/sh\n/usr/bin/env > "$0.env"\necho "$*" >> "$0.calls"\n'
+                             'exit %d\n' % code)
+            os.chmod(programs[name], 0o700)
+        for name, program in programs.items():
+            ctx = self.ctx([self.task()])
+            with self.subTest(name), mock.patch.object(drift.shutil, "which",
+                                                       return_value=program), \
+                    mock.patch.dict(os.environ, {"GIT_DIR": "/elsewhere", "SECRET": "s"}):
+                action, _, _ = drift.reconcile(
+                    ctx, self.COMMIT, self.BEHIND, lambda: self.READY,
+                    order=lambda proof: drift.read_order(root, self.COMMIT, proof))
+                self.assertEqual(action, "refreshed")
+                update = ctx.orbit.updates()[0]
+                self.assertEqual(update["description"], self.current())
+                self.assertIn("could not tell whether that commit is newer", update["comment"])
+        with open(programs["answers no both ways"] + ".calls", encoding="utf-8") as handle:
+            calls = handle.read().splitlines()
+        sealed = ("--no-pager -C %s -c core.hooksPath=/dev/null -c core.fsmonitor=false "
+                  "-c protocol.allow=never merge-base --is-ancestor " % root)
+        self.assertEqual(calls, [sealed + "%s %s" % (self.COMMIT, self.OLDER),
+                                 sealed + "%s %s" % (self.OLDER, self.COMMIT)])
+        with open(programs["refuses"] + ".env", encoding="utf-8") as handle:
+            seen = dict(line.rstrip("\n").split("=", 1) for line in handle)
+        # The shell adds these itself.
+        for added in ("PWD", "OLDPWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"):
+            seen.pop(added, None)
+        self.assertEqual(seen, {
+            "PATH": os.environ["PATH"], "LC_ALL": "C", "GIT_ALLOW_PROTOCOL": "",
+            "GIT_ATTR_NOSYSTEM": "1", "GIT_CEILING_DIRECTORIES": os.path.dirname(root),
+            "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0"})
 
     def test_removed_targets_refresh_unless_the_canon_version_is_older(self):
         record = drift.record_tags(self.OLDER, [

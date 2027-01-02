@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 status: Accepted
 feature: 0-canon
 type: design
@@ -767,6 +767,12 @@ failure showed only once a worker was running.
   directory, and still no network and no credential. A preflight says when the mirror was last
   fetched. Rejected: `network` for the plugin, which would open every host to it. Rejected:
   trusting the canon checkout's `origin` refs, which anyone who can write that checkout can set.
+- Amended 2027-01-01: an older read no longer rewrites an unstarted task written for a newer canon
+  commit. A standard missing from the read was either removed or not there yet, and only the order
+  of the two commits tells which. The adapter asks git for it in the canon checkout, its one direct
+  git call: local, with the settings canon's sealed git calls use. Without an answer the task is
+  rewritten as before, and its comment says so. Rejected: a canon option that reports the order,
+  which adds a command-line surface for one caller.
 
 ### Consequences
 
