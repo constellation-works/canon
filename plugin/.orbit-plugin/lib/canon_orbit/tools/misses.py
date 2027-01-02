@@ -53,7 +53,9 @@ def run(request, ctx):
 
 
 def _sweep(ctx, pins, ids, single, limit):
-    filed, skipped, waiting, failed, reports = [], [], [], [], 0
+    """Files the misses of each task in `ids`. `limit` counts the filings tried, done or failed: a
+    report that cannot be read fails too, but must not keep later findings waiting."""
+    filed, skipped, waiting, failed, reports, tried = [], [], [], [], 0, 0
     for task_id in ids:
         try:
             report = _report(ctx, task_id)
@@ -71,7 +73,7 @@ def _sweep(ctx, pins, ids, single, limit):
                 continue
             seen.add((std_id, rule))
             record = {"task_id": task_id, "standard": std_id, "rule": rule}
-            if len(filed) + len(failed) >= limit:
+            if tried >= limit:
                 waiting.append(record)
                 continue
             version = pins.standard(std_id)
@@ -82,16 +84,22 @@ def _sweep(ctx, pins, ids, single, limit):
             try:
                 out = gap.file_miss(ctx, request, task_id, pins)
             except ToolError as error:
-                (skipped if error.code in SKIPS else failed).append(
+                skip = error.code in SKIPS
+                (skipped if skip else failed).append(
                     dict(record, code=error.code, message=error.message))
+                tried += not skip
                 continue
+            tried += 1
             filed.append(dict(record, item=out["item"].get("id")))
     return {"reports": reports, "filed": filed, "skipped": skipped, "waiting": waiting,
             "failed": failed}
 
 
 def _report(ctx, task_id):
-    """The task's review report, or None when the callback says it has none."""
+    """The task's review report, or None when the callback says it has none.
+
+    Orbit's own reader takes missing or null `findings` as no findings, so this does too.
+    """
     try:
         got = ctx.orbit.call("orbit.task.artifact", {"action": "get", "id": task_id,
                                                      "path": REPORT})
@@ -104,7 +112,13 @@ def _report(ctx, task_id):
     except (TypeError, ValueError):
         raise ToolError("review_report_unreadable",
                         "%s of %s is not JSON" % (REPORT, task_id)) from None
-    return report if isinstance(report, dict) else None
+    if not isinstance(report, dict):
+        raise ToolError("review_report_invalid",
+                        "%s of %s must be a JSON object" % (REPORT, task_id))
+    if not isinstance(report.get("findings"), (list, type(None))):
+        raise ToolError("review_report_invalid",
+                        "findings in %s of %s must be an array" % (REPORT, task_id))
+    return report
 
 
 def _report_absent(error, task_id):
@@ -137,9 +151,14 @@ def not_cited(report):
 
 
 def _text(task_id, report, finding_index):
+    """The item's text. Orbit also takes one path as plain text. Any other shape names no path, and
+    a character no command line can carry becomes `?`, so the finding is still filed."""
     finding = (report.get("findings") or [])[finding_index]
     where = "violated on %s, not cited (review %s, finding %s" % (
         task_id, report.get("attempt_id") or "?", finding.get("id") or "?")
-    paths = [path for path in finding.get("paths") or () if isinstance(path, str)]
+    paths = finding.get("paths")
+    paths = [paths] if isinstance(paths, str) else paths if isinstance(paths, list) else []
+    paths = [path for path in paths if isinstance(path, str)]
     head = where + (": " + ", ".join(paths[:5]) if paths else "") + "): "
-    return (head + " ".join(str(finding["summary"]).split()))[:TEXT_LIMIT]
+    text = (head + " ".join(str(finding["summary"]).split()))[:TEXT_LIMIT]
+    return text.encode("utf-8", "replace").decode("utf-8").replace("\0", "?")
