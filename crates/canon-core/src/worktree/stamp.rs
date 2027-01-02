@@ -2,10 +2,11 @@
 //! identity, read without its bytes, so two stamps differ after any write.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use super::error::classify;
-use super::{Error, Worktree, is_skipped, metadata_if_present};
+use super::{Error, Worktree, is_skipped, metadata_if_present, plain_parts};
 
 /// What every entry at and beneath some paths was when stamped: its kind,
 /// its size and, on Unix, its device, inode and change time. Every write
@@ -187,13 +188,28 @@ impl Worktree {
 
     /// The absolute path of `path`, its last component allowed to be a link.
     pub(super) fn located(&self, path: &str) -> Result<PathBuf, Error> {
-        match self.contained(path) {
+        self.reached(path, &plain_parts(path)?)
+    }
+
+    /// [`Self::located`] for a path a stamp recorded. A directory listing gave
+    /// each name beneath the path that was asked for, so one holding a
+    /// backslash or a control character, which [`Self::located`] refuses, is
+    /// looked up again like any other.
+    fn recorded(&self, path: &str) -> Result<PathBuf, Error> {
+        let parts: Vec<&OsStr> = path.split('/').map(OsStr::new).collect();
+        self.reached(path, &parts)
+    }
+
+    /// The absolute path of `path`, split into `parts`, with no link among
+    /// them but perhaps the last.
+    fn reached(&self, path: &str, parts: &[&OsStr]) -> Result<PathBuf, Error> {
+        match self.unlinked(path, parts) {
             Ok(full) => Ok(full),
             Err(err @ Error::Link { .. }) => {
-                let Some((parent, name)) = path.rsplit_once('/') else {
-                    return Ok(self.root.join(path));
+                let Some((name, above)) = parts.split_last() else {
+                    return Err(err);
                 };
-                match self.contained(parent) {
+                match self.unlinked(path, above) {
                     Ok(full) => Ok(full.join(name)),
                     Err(_) => Err(err),
                 }
@@ -231,12 +247,12 @@ enum EntryState {
     Present(std::fs::Metadata),
 }
 
-/// Metadata of a path held by the worktree, without following a link at its
+/// Metadata of a path a stamp recorded, without following a link at its
 /// last component. A newly linked or non-directory parent compares as a change.
 fn entry_state(worktree: &Worktree, path: &str) -> Result<EntryState, Error> {
-    let full = match worktree.located(path) {
+    let full = match worktree.recorded(path) {
         Ok(full) => full,
-        Err(Error::Link { .. } | Error::NotRegular { .. }) => return Ok(EntryState::Changed),
+        Err(Error::Link { .. } | Error::NotDirectory { .. }) => return Ok(EntryState::Changed),
         Err(err) => return Err(err),
     };
     match metadata_if_present(path, &full)? {
@@ -257,9 +273,9 @@ fn beneath(path: &str, full: PathBuf, stamp: &mut Stamp) -> Result<(), Error> {
             Err(source) => return Err(classify(&shown, source)),
         };
         for entry in entries {
-            let entry = entry.map_err(|source| Error::Io {
+            let entry = entry.map_err(|cause| Error::Io {
                 path: shown.clone(),
-                source,
+                cause,
             })?;
             let name = entry.file_name();
             let name = name.to_string_lossy();

@@ -27,7 +27,7 @@ impl Worktree {
             Err(source) => {
                 return Err(Error::Io {
                     path: path.to_owned(),
-                    source,
+                    cause: source,
                 });
             }
         };
@@ -41,9 +41,9 @@ impl Worktree {
                 path: path.to_owned(),
             });
         }
-        let io = |source| Error::Io {
+        let io = |cause| Error::Io {
             path: path.to_owned(),
-            source,
+            cause,
         };
         let file = std::fs::File::open(&full).map_err(|source| classify(path, source))?;
         let mut bytes = Vec::new();
@@ -147,7 +147,11 @@ impl Worktree {
     /// [`Error`] when the path leaves the root, crosses a link, or the
     /// check fails.
     pub fn is_dir(&self, path: &str) -> Result<bool, Error> {
-        let full = self.contained(path)?;
+        let full = match self.contained(path) {
+            Ok(full) => full,
+            Err(Error::NotDirectory { .. }) => return Ok(false),
+            Err(err) => return Err(err),
+        };
         Ok(metadata_if_present(path, &full)?.is_some_and(|meta| meta.is_dir()))
     }
 
@@ -175,9 +179,9 @@ impl Worktree {
             };
             let entries = std::fs::read_dir(&dir).map_err(|source| classify(&shown, source))?;
             for entry in entries {
-                let entry = entry.map_err(|source| Error::Io {
+                let entry = entry.map_err(|cause| Error::Io {
                     path: shown.clone(),
-                    source,
+                    cause,
                 })?;
                 let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                     return Err(Error::NameInvalid {
@@ -188,9 +192,9 @@ impl Worktree {
                     continue;
                 }
                 let child = join(&rel, &name);
-                let kind = entry.file_type().map_err(|source| Error::Io {
+                let kind = entry.file_type().map_err(|cause| Error::Io {
                     path: join(path, &child),
-                    source,
+                    cause,
                 })?;
                 let plain = !name.contains('\\') && !name.chars().any(char::is_control);
                 if kind.is_dir() && plain {

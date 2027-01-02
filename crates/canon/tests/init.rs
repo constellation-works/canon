@@ -631,6 +631,7 @@ fn init_rollback_keeps_peer_changes_and_removes_unchanged_owned_entries() {
         ("edited-declaration", true, "io_failed"),
         ("replaced-template", true, "io_failed"),
         ("replaced-docs", true, "io_failed"),
+        ("file-for-docs", true, "io_failed"),
         ("replaced-root", true, "io_failed"),
         ("linked-root-slash", false, "io_failed"),
         ("linked-root-dot", false, "io_failed"),
@@ -681,7 +682,7 @@ fn init_rollback_keeps_peer_changes_and_removes_unchanged_owned_entries() {
         let retired = parent.join(format!("{case}-moved"));
         let replaced = match case {
             "replaced-root" | "linked-root-slash" | "linked-root-dot" => Some(root.clone()),
-            "replaced-docs" => Some(root.join("docs")),
+            "replaced-docs" | "file-for-docs" => Some(root.join("docs")),
             "replaced-template" => Some(template.clone()),
             _ => None,
         };
@@ -722,6 +723,9 @@ fn init_rollback_keeps_peer_changes_and_removes_unchanged_owned_entries() {
             std::fs::rename(at, &retired).unwrap();
             if case.starts_with("linked-root-") {
                 std::os::unix::fs::symlink(&retired, at).unwrap();
+            } else if case == "file-for-docs" {
+                std::fs::write(at, b"peer file\n").unwrap();
+                expected.insert("docs".to_owned(), b"peer file\n".to_vec());
             } else {
                 std::fs::create_dir(at).unwrap();
             }
@@ -734,7 +738,9 @@ fn init_rollback_keeps_peer_changes_and_removes_unchanged_owned_entries() {
         assert_eq!(error["code"], code, "{case}: {error}");
         // What a retry would meet is named with the original failure.
         let left = match case {
-            "edited-template" | "replaced-template" => Some("docs/standards/_template".to_owned()),
+            "edited-template" | "replaced-template" | "file-for-docs" => {
+                Some("docs/standards/_template".to_owned())
+            }
             "edited-stage" => Some(template.strip_prefix(&root).unwrap().display().to_string()),
             "edited-declaration" => Some("canon.toml".to_owned()),
             _ => None,
@@ -766,7 +772,7 @@ fn init_rollback_keeps_peer_changes_and_removes_unchanged_owned_entries() {
             }
         }
         if let Some(at) = replaced {
-            assert!(at.is_dir(), "empty replacement was removed: {at:?}");
+            assert!(at.exists(), "the replacement was removed: {at:?}");
             assert_eq!(files(&retired), moved.unwrap(), "{case}");
         } else if matches!(case, "existing-root-collision" | "new-root-collision") {
             assert!(!root.join("docs").exists(), "init's directories are undone");
@@ -989,6 +995,8 @@ fn a_failed_standards_path_removes_created_directories() {
         assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
         let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], "io_failed");
+        let message = error["error"].as_str().unwrap();
+        assert_eq!(message.matches("os error").count(), 1, "{message}");
         if root == "existing-root" {
             assert!(!parent.join(root).join("a").exists());
         } else {

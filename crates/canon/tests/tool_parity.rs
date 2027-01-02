@@ -301,7 +301,7 @@ const REFUSALS: [(&str, Setup, Args, &str); 16] = [
                 words(&["inbox", "list", ready.other()]),
             )
         },
-        "path_not_regular",
+        "path_not_directory",
     ),
     (
         "inbox_show",

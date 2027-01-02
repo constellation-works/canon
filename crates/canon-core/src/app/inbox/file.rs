@@ -124,6 +124,7 @@ fn repo_of(ctx: &Ctx<'_>, dir: &Path) -> Option<String> {
 }
 
 /// The file at `path` as text, or `None` when it or the root is absent. A
+/// root or a directory on the way that is a file is refused, not absent. A
 /// file that is not UTF-8 is refused with the declaration `code` its parse
 /// failure would carry, as `lint` does (docs/reference.md).
 fn text(worktree: &Worktree, path: &str, code: &'static str) -> Result<Option<String>, Error> {
@@ -137,7 +138,7 @@ fn text(worktree: &Worktree, path: &str, code: &'static str) -> Result<Option<St
                     err.utf8_error().valid_up_to()
                 ),
             }),
-        Err(WorktreeError::NotFound { .. } | WorktreeError::NotDirectory { .. }) => Ok(None),
+        Err(WorktreeError::NotFound { .. }) => Ok(None),
         Err(err) => Err(err.into()),
     }
 }

@@ -340,6 +340,7 @@ A stored row that fails contract checks (such as one edited by hand, or a `draft
 | `invalid_input` | Bad flags or field values (`--miss` with `--correction`, missing or unexpected `--quote`/`--source`, `new` on a miss, blank or over-long field, invalid rule/pin/cite). |
 | `canon_unknown` | Neither `--canon` nor `DIR` names a canon (`gap`, `inbox import`). |
 | `config_invalid`, `lock_invalid`, `format_unsupported` | Unreadable or unsupported `canon.toml` or `canon.lock` in `DIR`. |
+| `path_not_directory` | `DIR`, or for an adopter a directory on the way to its `canon.lock`, is a file (`gap`, `inbox list`, `inbox import`). |
 | `item_not_found` | No item has the given id. |
 | `item_bad` | The named item's stored row fails contract validation. |
 | `item_not_drafted` | `--applied` or `amend --item` used on an item with no draft. |

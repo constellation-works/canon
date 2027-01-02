@@ -117,6 +117,17 @@ fn a_directory_without_a_canon_is_named() {
 }
 
 #[test]
+fn a_file_given_as_the_directory_is_named_as_no_directory() {
+    let (fx, dir) = canon();
+    let out = lint_in(&fx, &dir, &["canon.toml", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stdout), "");
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "path_not_directory");
+    assert_eq!(error["error"], "canon.toml: not a directory");
+}
+
+#[test]
 fn an_unknown_revision_is_refused_with_a_hint_in_both_modes() {
     // STD-01 R19, R20, R21: the error names the rejected revision, and its
     // hint says how to choose an existing one, in JSON and in human output.
@@ -196,7 +207,7 @@ fn a_relative_directory_is_read_from_where_the_command_runs() {
 
 #[test]
 fn a_path_that_names_no_directory_beneath_the_root_is_a_problem_row() {
-    for path in ["none", "missing/dir"] {
+    for path in ["none", "missing/dir", "canon.toml", "canon.toml/dir"] {
         let (fx, dir) = canon();
         let config = format!("[canon]\nformat = 1\nname = \"example\"\npath = {path:?}\n");
         std::fs::write(dir.join("canon.toml"), config).unwrap();

@@ -144,7 +144,7 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
                         WorktreeError::OutsideRoot { .. }
                         | WorktreeError::Link { .. }
                         | WorktreeError::NotFound { .. }
-                        | WorktreeError::NotRegular { .. },
+                        | WorktreeError::NotDirectory { .. },
                     ) => Read::Missing(path),
                     Err(other) => return Err(other.into()),
                 },

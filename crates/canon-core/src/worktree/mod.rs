@@ -72,9 +72,9 @@ impl Worktree {
     ///
     /// [`Error::Io`] when the root does not exist or cannot be resolved.
     pub fn resolved(&self) -> Result<PathBuf, Error> {
-        std::fs::canonicalize(&self.root).map_err(|source| Error::Io {
+        std::fs::canonicalize(&self.root).map_err(|cause| Error::Io {
             path: self.root.display().to_string(),
-            source,
+            cause,
         })
     }
 
@@ -167,7 +167,11 @@ impl Worktree {
             let is_link = match std::fs::symlink_metadata(&full) {
                 Ok(meta) => meta.file_type().is_symlink(),
                 Err(source) if source.kind() == std::io::ErrorKind::NotFound => false,
-                Err(source) => return Err(classify(&current, source)),
+                Err(source) => {
+                    // A file above it is named by the check, not by `current`.
+                    self.contained(&current)?;
+                    return Err(classify(&current, source));
+                }
             };
             if !is_link {
                 self.contained(&current)?;
@@ -230,11 +234,19 @@ impl Worktree {
     }
 
     /// The absolute path of `path`, once it is checked to be plain
-    /// components beneath the root with no link among them.
+    /// components beneath the root with no link among them. A file above its
+    /// last component is refused as [`Error::NotDirectory`], naming that file.
     fn contained(&self, path: &str) -> Result<PathBuf, Error> {
+        self.unlinked(path, &plain_parts(path)?)
+    }
+
+    /// The absolute path of `path`, split into `parts`, once no link is among
+    /// them. The caller answers for the parts being single names beneath the
+    /// root: [`plain_parts`] checked them, or a directory listing gave them.
+    fn unlinked(&self, path: &str, parts: &[&std::ffi::OsStr]) -> Result<PathBuf, Error> {
         let mut full = self.root.clone();
         let mut exists = true;
-        for part in plain_parts(path)? {
+        for (index, part) in parts.iter().enumerate() {
             full.push(part);
             if !exists {
                 continue;
@@ -248,10 +260,24 @@ impl Worktree {
                 }
                 Ok(_) => {}
                 Err(source) if source.kind() == std::io::ErrorKind::NotFound => exists = false,
+                Err(source) if source.kind() == std::io::ErrorKind::NotADirectory => {
+                    return Err(Error::NotDirectory {
+                        path: self.shown(&parts[..index]),
+                    });
+                }
                 Err(source) => return Err(classify(path, source)),
             }
         }
         Ok(full)
+    }
+
+    /// `parts` as an error names them, the root itself when there are none.
+    fn shown(&self, parts: &[&std::ffi::OsStr]) -> String {
+        if parts.is_empty() {
+            return self.root.display().to_string();
+        }
+        let names: Vec<_> = parts.iter().map(|part| part.to_string_lossy()).collect();
+        names.join("/")
     }
 }
 

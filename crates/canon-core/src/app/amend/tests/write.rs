@@ -1038,6 +1038,49 @@ fn apply_and_write_report_rollback_failures_and_remaining_paths_in_reverse_order
         },
     );
 
+    // A directory replaced by a file is kept, and the path beneath it reported.
+    with_canon(
+        |_| {},
+        |canon| {
+            let root = canon.worktree.root().to_path_buf();
+            let created = root.join("standards/created");
+            crate::worktree::install_after_compare(move || {
+                std::fs::remove_dir_all(&created).unwrap();
+                std::fs::write(&created, "peer\n").unwrap();
+            });
+            crate::worktree::fail_sync_at(Some(2));
+            let main = "standards/STD-02-todo-comments/STD-02.md";
+            let main_before = canon.worktree.read(main).unwrap();
+            let err = canon
+                .apply(&[
+                    Step {
+                        path: "standards/created/first.txt".to_owned(),
+                        before: None,
+                        after: Some(b"first\n".to_vec()),
+                        executable: false,
+                    },
+                    Step {
+                        path: main.to_owned(),
+                        before: Some(main_before.clone()),
+                        after: Some(b"main-2\n".to_vec()),
+                        executable: false,
+                    },
+                ])
+                .unwrap_err();
+            let Error::Rollback {
+                cleanup, remaining, ..
+            } = err
+            else {
+                panic!("expected Error::Rollback, got {err:?}");
+            };
+            assert_eq!(remaining, vec!["standards/created/first.txt"]);
+            assert_eq!(cleanup.len(), 1);
+            assert_eq!(cleanup[0].code(), "path_not_directory");
+            assert_eq!(canon.worktree.read(main).unwrap(), main_before);
+            assert_eq!(canon.worktree.read("standards/created").unwrap(), b"peer\n");
+        },
+    );
+
     // Undo-write failures during write rollback report cleanup and remaining in reverse order.
     with_canon(
         |_| {},

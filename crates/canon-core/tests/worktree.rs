@@ -195,12 +195,61 @@ fn a_write_onto_a_directory_or_under_a_missing_one_is_named_as_such() {
             .code(),
         "file_not_found"
     );
-    assert_eq!(
-        tree.write("docs/a.md/b", b"x", Mode::Plain)
-            .unwrap_err()
-            .code(),
-        "path_not_regular"
-    );
+    let below = tree.write("docs/a.md/b", b"x", Mode::Plain).unwrap_err();
+    assert_eq!(below.code(), "path_not_directory");
+    assert_eq!(below.to_string(), "docs/a.md: not a directory");
+}
+
+#[test]
+fn a_file_above_a_path_is_the_one_named_and_holds_no_directory() {
+    let (_temp, tree) = fixture();
+    let file = tree.root().join("docs/a.md");
+    let rooted = Worktree::new(file.clone());
+    let root = format!("{}: not a directory", file.display());
+    for (said, err) in [
+        (
+            "docs/a.md: not a directory",
+            tree.read("docs/a.md/b/c").unwrap_err(),
+        ),
+        (
+            "docs/a.md: not a directory",
+            tree.exists("docs/a.md/b").unwrap_err(),
+        ),
+        (
+            "docs/a.md: not a directory",
+            tree.follow("docs/a.md/b").unwrap_err(),
+        ),
+        (root.as_str(), rooted.read("canon.toml").unwrap_err()),
+    ] {
+        assert_eq!(err.code(), "path_not_directory", "{err}");
+        assert_eq!(err.to_string(), said);
+    }
+    for path in ["docs/a.md/b", "docs/a.md/b/c", "docs/a.md", "none/b"] {
+        assert!(!tree.is_dir(path).unwrap(), "{path}");
+    }
+    assert!(tree.is_dir("docs").unwrap());
+}
+
+#[test]
+fn a_write_passes_over_the_staged_files_an_earlier_process_left() {
+    let (_temp, tree) = fixture();
+    let docs = tree.root().join("docs");
+    let left: Vec<_> = (0..64)
+        .map(|count| docs.join(format!(".canon-{}-{count}.tmp", std::process::id())))
+        .collect();
+    for path in &left {
+        std::fs::write(path, "left\n").unwrap();
+    }
+    tree.write("docs/new.md", b"n\n", Mode::Plain).unwrap();
+    tree.create("docs/made.md", b"m\n", Mode::Plain).unwrap();
+    tree.replace_unchanged("docs/a.md", b"a\n", b"b\n").unwrap();
+    assert_eq!(tree.read("docs/new.md").unwrap(), b"n\n");
+    assert_eq!(tree.read("docs/made.md").unwrap(), b"m\n");
+    assert_eq!(tree.read("docs/a.md").unwrap(), b"b\n");
+    for path in &left {
+        assert_eq!(std::fs::read(path).unwrap(), b"left\n", "{path:?}");
+    }
+    assert_eq!(std::fs::read_dir(&docs).unwrap().count(), left.len() + 3);
 }
 
 #[test]
@@ -256,12 +305,11 @@ fn a_tree_lists_a_backslash_directory_as_other_without_descending() {
 }
 
 #[test]
-fn a_tree_of_a_file_is_named_not_regular() {
+fn a_tree_of_a_file_is_named_not_a_directory() {
     let (_temp, tree) = fixture();
-    assert_eq!(
-        tree.tree("docs/a.md").unwrap_err().code(),
-        "path_not_regular"
-    );
+    let err = tree.tree("docs/a.md").unwrap_err();
+    assert_eq!(err.code(), "path_not_directory");
+    assert_eq!(err.to_string(), "docs/a.md: not a directory");
 }
 
 #[test]
