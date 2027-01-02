@@ -381,4 +381,8 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    try:
+        sys.exit(main(sys.argv))
+    except bounded_run.Cancelled as cancelled:
+        print(f"release-versions: cancelled by signal {cancelled.signum}", file=sys.stderr)
+        sys.exit(128 + cancelled.signum)
