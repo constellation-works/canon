@@ -5,10 +5,10 @@ import copy
 import errno
 import hashlib
 import importlib.util
-import io
 import json
 import os
 import re
+import resource
 import shutil
 import signal
 import subprocess
@@ -20,8 +20,8 @@ import unittest
 from unittest import mock
 
 import support
-from canon_orbit import (canon_cli, cli, context, durable, inbox_backend, orbit_cli, process,
-                         schema)
+from canon_orbit import (canon_cli, cli, context, durable, inbox_backend, instruction, orbit_cli,
+                         process, schema)
 from canon_orbit.errors import ToolError
 from canon_orbit.tools import drift, gap, intake, misses, notes, resolve, sync
 
@@ -1036,10 +1036,8 @@ class SyncTargets(unittest.TestCase):
         self.assertEqual(caught.exception.code, "path_outside_workspace")
 
 
-class SyncStaging(unittest.TestCase):
-    """The staging copy a sync or a preflight makes under plugin state: a failure while it is
-    built leaves no `stage-*` directory behind, refuses a sync with typed `io_failed`, and turns
-    a preflight into an actionable hold while keeping `sync_locked` as a retryable refusal."""
+class SyncWorkspace(unittest.TestCase):
+    """An adopting workspace, a plugin state and syncs through the adapter's own response."""
 
     COMMIT = "a" * 40
     VENDORED_FILE = os.path.join("docs", "standards", "STD-01", "STD-01.md")
@@ -1068,6 +1066,39 @@ class SyncStaging(unittest.TestCase):
     def read(self, relative):
         with open(os.path.join(self.root, relative)) as handle:
             return handle.read()
+
+    SECRET_TEXT = "https://reader:hunter2@host.example/c.git token=abc123"
+
+    def spliced(self, text):
+        """What the canon makes of the instruction file `text`."""
+        return "# A, longer\n"
+
+    def respond(self, preflight=False, before_write_back=lambda staged: None):
+        """`cli.respond` for a sync to a canon that rewrites the vendored file and, with
+        `spliced`, AGENTS.md. `before_write_back` gets the staging copy once canon is done with
+        it."""
+        def canon(_, args, cwd=None, **__):
+            if args[0] == "sync":
+                with open(os.path.join(cwd, "AGENTS.md")) as handle:
+                    agents = self.spliced(handle.read())
+                for name, text in ((self.VENDORED_FILE, "new\n"), ("AGENTS.md", agents)):
+                    with open(os.path.join(cwd, name), "w") as handle:
+                        handle.write(text)
+                before_write_back(cwd)
+            return ({"path": "docs/standards", "instruction_file": "AGENTS.md", "exit": 0,
+                     "commit": self.COMMIT}, [], None)[:3 if args[0] == "check" else 2]
+
+        with mock.patch.dict(os.environ, {"ORBIT_PLUGIN_STATE": self.state}), \
+                mock.patch.object(context.Canon, "call", canon):
+            return cli.respond("sync", {"preflight": preflight, "canon_commit": self.COMMIT},
+                               {"canon_root": self.root, "canon_ref": self.COMMIT},
+                               {"workspace_root": self.root})
+
+
+class SyncStaging(SyncWorkspace):
+    """The staging copy a sync or a preflight makes under plugin state: a failure while it is
+    built leaves no `stage-*` directory behind, refuses a sync with typed `io_failed`, and turns
+    a preflight into an actionable hold while keeping `sync_locked` as a retryable refusal."""
 
     def test_a_staging_copy_that_fails_while_filled_leaves_no_directory(self):
         full = OSError(errno.ENOSPC, "No space left on device")
@@ -1230,26 +1261,6 @@ class SyncStaging(unittest.TestCase):
             "error": {"code": "sync_locked", "message": locked.message, "retryable": True},
         })
 
-    SECRET_TEXT = "https://reader:hunter2@host.example/c.git token=abc123"
-
-    def respond(self, preflight=False, before_write_back=lambda staged: None):
-        """`cli.respond` for a sync to a canon that rewrites the vendored file and AGENTS.md.
-        `before_write_back` gets the staging copy once canon is done with it."""
-        def canon(_, args, cwd=None, **__):
-            if args[0] == "sync":
-                for name, text in ((self.VENDORED_FILE, "new\n"), ("AGENTS.md", "# A, longer\n")):
-                    with open(os.path.join(cwd, name), "w") as handle:
-                        handle.write(text)
-                before_write_back(cwd)
-            return ({"path": "docs/standards", "instruction_file": "AGENTS.md", "exit": 0,
-                     "commit": self.COMMIT}, [], None)[:3 if args[0] == "check" else 2]
-
-        with mock.patch.dict(os.environ, {"ORBIT_PLUGIN_STATE": self.state}), \
-                mock.patch.object(context.Canon, "call", canon):
-            return cli.respond("sync", {"preflight": preflight, "canon_commit": self.COMMIT},
-                               {"canon_root": self.root, "canon_ref": self.COMMIT},
-                               {"workspace_root": self.root})
-
     def failing_open(self, fails):
         """Patches `open` in sync.py: `fails(path, mode)` is an error to raise, or None."""
         def opened(path, mode="r", *args, **kwargs):
@@ -1382,29 +1393,6 @@ class SyncStaging(unittest.TestCase):
                     self.assertEqual((self.read(self.VENDORED_FILE), self.read("AGENTS.md")),
                                      ("std\n", "# A\n"))
 
-    def test_an_instruction_file_that_stops_half_written_is_reported_as_damaged(self):
-        """canon keeps what stands outside its block, so the next sync would keep the damage."""
-        os.rename(os.path.join(self.root, "AGENTS.md"), os.path.join(self.root, "docs/agents.md"))
-        os.symlink("docs/agents.md", os.path.join(self.root, "AGENTS.md"))
-        target = os.path.join(self.root, "docs", "agents.md")
-
-        class Full(io.FileIO):
-            def truncate(self, size=None):
-                raise OSError(errno.ENOSPC, SyncStaging.SECRET_TEXT)
-
-        def opened(path, mode="r", *args, **kwargs):
-            return Full(path, mode) if mode == "r+b" else open(path, mode, *args, **kwargs)
-
-        with mock.patch.object(sync, "open", opened, create=True):
-            error = self.respond()["error"]
-        self.assertEqual((error["code"], error["detail"]), (
-            "io_failed", {"path": target, "errno": errno.ENOSPC, "code": "ENOSPC"}))
-        for words in (target, "may be damaged", "not committed can be lost", "block_malformed"):
-            self.assertIn(words, error["message"])
-        for secret in ("hunter2", "abc123"):
-            self.assertNotIn(secret, json.dumps(error))
-        self.assertEqual(self.staging_left(), [])
-
     def test_a_successful_sync_and_preflight_write_what_changed_and_leave_no_directory(self):
         payload = {"path": "docs/standards", "instruction_file": "AGENTS.md",
                    "commit": self.COMMIT, "url": "https://example.invalid/canon",
@@ -1430,6 +1418,197 @@ class SyncStaging(unittest.TestCase):
         self.assertTrue(result["check"]["ok"])
         self.assertEqual(self.read(self.VENDORED_FILE), "new\n")
         self.assertEqual(self.staging_left(), [])
+
+
+class InstructionWrite(SyncWorkspace):
+    """An instruction file whose in-place write is cut off: the owner's text is never lost, and no
+    later sync answers ok over what the stop left."""
+
+    HEAD, OWNER = "# A\n<b>\n", "\n</b>\n" + "Owner one.\nOwner two.\n"
+
+    def setUp(self):
+        super().setUp()
+        self.target = os.path.join(self.root, "AGENTS.md")
+        self.saved = instruction.folder(self.state, self.root)
+        self.block = "a longer block"
+        self.put(self.HEAD + "block" + self.OWNER)
+
+    def spliced(self, text):
+        """As canon does: a new block, and every byte outside it as found."""
+        return text[:text.index("<b>\n") + 4] + self.block + text[text.index("\n</b>\n"):]
+
+    def put(self, text):
+        with open(self.target, "w") as handle:
+            handle.write(text)
+
+    def stopped_at(self, count, how=None):
+        """Patches the write to stop after `count` bytes: an error, or `how` in its place."""
+        def rewrite(handle, text):
+            handle.seek(0)
+            handle.write(text[:count])
+            handle.flush()
+            if how:
+                how()
+            raise OSError(errno.ENOSPC, self.SECRET_TEXT)
+        return mock.patch.object(instruction, "rewrite", rewrite)
+
+    def cut(self, count):
+        """Cuts a sync's write off after `count` bytes; returns the answer's error."""
+        with self.stopped_at(count):
+            return self.respond()["error"]
+
+    def test_a_write_stopped_at_any_byte_is_finished_by_the_next_sync(self):
+        """Each stop's repair is stopped once too, and then compared with an undisturbed sync."""
+        before = self.HEAD + "block" + self.OWNER
+        for name, block in (("grows", "a longer block"), ("shrinks", "b")):
+            after = self.HEAD + block + self.OWNER
+            self.block = block
+            for count in range(len(after) + 1):
+                with self.subTest(name, count=count):
+                    self.put(before)
+                    error = self.cut(count)
+                    self.assertEqual((error["code"], error["detail"]["path"]),
+                                     ("io_failed", self.target))
+                    self.assertIn(self.saved, error["message"])
+                    self.assertNotIn("hunter2", json.dumps(error))
+                    with self.stopped_at(len(after) // 2):
+                        self.respond()
+                    left = self.read("AGENTS.md")
+                    out = self.respond()
+                    self.assertTrue(out["ok"], out)
+                    self.assertEqual(self.read("AGENTS.md"), after)
+                    warned = [line for line in out["output"]["warnings"] if "git diff" in line]
+                    self.assertEqual(len(warned), 0 if left in (before, after) else 1)
+                    self.assertEqual(os.listdir(os.path.dirname(self.saved)), [])
+
+    def test_a_write_the_system_stops_names_the_saved_texts(self):
+        """The real write, stopped by a file size limit: closing the file must not fail again."""
+        whole, limits = instruction.rewrite, resource.getrlimit(resource.RLIMIT_FSIZE)
+
+        def limited(handle, text):
+            resource.setrlimit(resource.RLIMIT_FSIZE, (len(self.HEAD) + 20, limits[1]))
+            try:
+                whole(handle, text)
+            finally:
+                resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+
+        before = self.read("AGENTS.md")
+        with mock.patch.object(instruction, "rewrite", limited):
+            error = self.respond()["error"]
+        self.assertEqual(error["detail"], {"path": self.target, "errno": errno.EFBIG,
+                                           "code": "EFBIG"})
+        self.assertIn(self.saved, error["message"])
+        self.assertNotIn(self.read("AGENTS.md"), (before, self.spliced(before)))
+        self.assertTrue(self.respond()["ok"])
+        self.assertEqual(self.read("AGENTS.md"), self.spliced(before))
+
+    def test_a_file_edited_after_the_stop_is_refused_and_left_alone(self):
+        """Every row stands until the owner removes the saved folder, as the refusal says."""
+        stop = len(self.HEAD) + 20
+        link = os.path.join(self.root, "other.md")
+
+        def relinked():
+            os.rename(self.target, link)
+            os.symlink("other.md", self.target)
+
+        for name, change in (
+                ("edited", lambda: self.put(self.read("AGENTS.md") + "Mine.\n")),
+                ("emptied", lambda: self.put("")),
+                ("removed", lambda: os.remove(self.target)),
+                ("moved behind a link", relinked),
+                ("copy has one more file", lambda: open(
+                    os.path.join(self.saved, "x"), "w").close()),
+                ("copy holds a link", lambda: (
+                    os.remove(os.path.join(self.saved, "after")),
+                    os.symlink(self.target, os.path.join(self.saved, "after")))),
+                ("copy is a link", lambda: (
+                    os.rename(self.saved, self.saved + "-moved"),
+                    os.symlink(self.saved + "-moved", self.saved)))):
+            with self.subTest(name):
+                self.put(self.HEAD + "block" + self.OWNER)
+                self.cut(stop)
+                change()
+                seen = self.read("AGENTS.md") if os.path.exists(self.target) else None
+                error = self.respond()["error"]
+                self.assertEqual(error["code"], "instruction_write_unfinished")
+                for words in ("AGENTS.md", self.saved, "delete that folder"):
+                    self.assertIn(words, error["message"])
+                hold = self.respond(preflight=True)["output"]["preflight"]["hold"]
+                self.assertEqual(hold["code"], "instruction_write_unfinished")
+                self.assertEqual(
+                    self.read("AGENTS.md") if os.path.exists(self.target) else None, seen)
+                shutil.rmtree(os.path.dirname(self.saved))
+                if os.path.islink(self.target):
+                    os.remove(self.target)
+                self.put(self.HEAD + "block" + self.OWNER)
+                self.assertTrue(self.respond()["ok"])
+
+    def test_a_preflight_holds_on_a_cut_off_write_and_changes_nothing(self):
+        before, after = self.read("AGENTS.md"), self.spliced(self.read("AGENTS.md"))
+        self.cut(len(self.HEAD) + 20)
+        for name, text, held in (("cut off", self.read("AGENTS.md"), True),
+                                 ("never begun", before, False), ("complete", after, False)):
+            with self.subTest(name):
+                self.put(text)
+                out = self.respond(preflight=True)["output"]
+                self.assertEqual(schema.validate(schema.load("sync.response"), out), [])
+                hold = out["preflight"]["hold"]
+                self.assertEqual(hold and (hold["code"], hold["route"]), held and (
+                    "instruction_write_unfinished",
+                    sync.ROUTES["instruction_write_unfinished"] + sync.NEVER) or None)
+                self.assertEqual(self.read("AGENTS.md"), text)
+                self.assertEqual(sorted(os.listdir(self.saved)), ["after", "before", "target"])
+
+    def test_the_copy_is_private_and_made_only_for_a_write(self):
+        modes = []
+        with self.stopped_at(3, how=lambda: modes.extend(
+                os.stat(path).st_mode & 0o777 for path in (
+                    os.path.dirname(self.saved), self.saved,
+                    *(os.path.join(self.saved, name) for name in os.listdir(self.saved))))):
+            self.respond()
+        self.assertEqual(modes, [0o700, 0o700, 0o600, 0o600, 0o600])
+        self.assertTrue(self.respond()["ok"])
+        with mock.patch.object(instruction, "save", side_effect=AssertionError("saved")):
+            self.assertTrue(self.respond()["ok"])
+            self.assertTrue(self.respond(preflight=True)["output"]["preflight"]["ready"])
+
+    def test_a_copy_that_cannot_be_kept_leaves_the_file_untouched(self):
+        before = self.read("AGENTS.md")
+        with open(os.path.join(self.root, self.VENDORED_FILE), "w") as handle:
+            handle.write("new\n")  # so that the copy's flush and rename are the first ones
+        for name in ("fsync", "rename"):
+            with self.subTest(name):
+                with mock.patch.object(instruction.os, name,
+                                       side_effect=OSError(errno.ENOSPC, self.SECRET_TEXT)):
+                    error = self.respond()["error"]
+                self.assertEqual((error["code"], error["detail"]["path"]),
+                                 ("io_failed", self.saved))
+                self.assertNotIn("hunter2", json.dumps(error))
+                self.assertEqual(self.read("AGENTS.md"), before)
+                self.assertEqual(os.listdir(os.path.dirname(self.saved)), [])
+
+    def test_a_sync_refused_after_it_finished_the_write_still_says_so(self):
+        after = self.spliced(self.read("AGENTS.md"))
+        self.cut(len(self.HEAD) + 20)
+        refusal = ToolError("canon_not_fetched", "no mirror of the canon here.")
+        with mock.patch.object(sync, "staged_sync", side_effect=refusal):
+            error = self.respond()["error"]
+        self.assertEqual(error["code"], "canon_not_fetched")
+        self.assertIn("no mirror of the canon here. Also, an earlier write of AGENTS.md was cut "
+                      "off and has now been finished", error["message"])
+        self.assertEqual(self.read("AGENTS.md"), after)
+
+    def test_a_workspace_finishes_only_its_own_write(self):
+        self.cut(len(self.HEAD) + 20)
+        left, first = self.read("AGENTS.md"), self.root
+        self.root = first + "-two"
+        shutil.copytree(first, self.root)
+        with open(os.path.join(self.root, "AGENTS.md"), "w") as handle:
+            handle.write(self.HEAD + "block" + self.OWNER)
+        self.assertTrue(self.respond()["ok"])
+        self.root = first
+        self.assertEqual(self.read("AGENTS.md"), left)
+        self.assertEqual(sorted(os.listdir(self.saved)), ["after", "before", "target"])
 
 
 class DurableWrite(unittest.TestCase):
@@ -1486,7 +1665,7 @@ class SyncWriteBack(unittest.TestCase):
                 h.write("new\n")
             with open(os.path.join(root, "docs", "standards", "old.md"), "w") as handle:
                 handle.write("old\n")
-            changed, removed = sync.write_back(stage, root)
+            changed, removed = sync.write_back(stage, root, os.path.join(tmp, "saved"))
             self.assertEqual((changed, removed),
                              (["docs/standards/STD-01/new.md"], ["docs/standards/old.md"]))
 

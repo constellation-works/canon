@@ -30,8 +30,9 @@ Each tool's input and output are in `schemas/`. A refusal keeps canon's own code
 [the user guide](../../docs/reference/README.md)); the adapter's own codes are `not_configured`,
 `canon_unavailable`, `path_outside_workspace`, `not_synced`, `layout_not_granted`,
 `declaration_not_granted`, `commit_mismatch` (a preflight hold only),
-`workspace_not_an_adopter`, `workspace_not_canon`, `task_terminal`, `already_recorded`,
-`misses_incomplete`, `review_report_invalid`, `io_failed` and `orbit_callback_failed`.
+`instruction_write_unfinished`, `workspace_not_an_adopter`, `workspace_not_canon`, `task_terminal`,
+`already_recorded`, `misses_incomplete`, `review_report_invalid`, `io_failed` and
+`orbit_callback_failed`.
 
 ## Config
 
@@ -138,14 +139,33 @@ message says so:
 
 - A file under `docs/standards/` is never half written. Clear the cause and run `canon.sync` again,
   which finishes the rest.
-- `AGENTS.md` (or the file it links to) is rewritten in place and can stop half written. When the
-  managed block changes its length, the text after it moves, so the damage can reach text that is
-  not canon's. Another sync keeps that text as it finds it: it can answer ok, or refuse
-  `block_malformed`. First compare the file with its last commit and restore it. Edits that were
-  not committed can be lost. Then run `canon.sync` again.
+- `AGENTS.md` (or the file it links to) is rewritten in place, so that write can stop half way.
+  Before its first byte changes, its old and its new text are saved in plugin state, in
+  `instruction/<digest of the workspace's path>/` as `before` and `after`, readable by the plugin's
+  account only. They are removed after a complete write.
 
-A sync that is killed in this step can leave the same state and gives no answer at all, so check
-`git diff` before the next one.
+A saved copy that is left over, after an error or a killed process, tells the next `canon.sync` what
+to do before anything else:
+
+| `AGENTS.md` holds | `canon.sync` |
+|---|---|
+| The old or the new text | Removes the copy and goes on |
+| The start of the new text, then the rest of the old | Finishes the new text, removes the copy, goes on, and says so in `warnings`: look at `git diff` |
+| Anything else, or it is gone or links elsewhere, or the copy is not as it was saved | Refuses `instruction_write_unfinished` and changes nothing |
+
+After that refusal, compare the file with `before` and `after`, put the right text in it, delete
+that folder and run `canon.sync` again. A preflight changes nothing and answers the last two rows
+as a hold.
+
+What this does not cover:
+
+- A workspace that moves before its next sync has another path, so its copy is not found, and the
+  sync can keep the damage and answer ok.
+- If the process is killed after the last byte and before the copy is removed, a later edit of one
+  character can look like a write that stopped, mostly when the block changed its length by one
+  byte. The next sync undoes that edit, with the warning above.
+- After a power failure the file can hold the bytes in another order. That is refused, not repaired.
+- The copy of a workspace that was deleted stays until you delete it: nothing else may hold its text.
 
 The `canon sync` child of a preflight has a 60-second deadline, inside the backend's 120-second
 call budget. Some of the preflight's time is outside that deadline: the wait for the workspace's
@@ -187,6 +207,7 @@ change.
 | `shallow_clone` | With `canon_mirrors` unset, `git -C <canon_root> fetch --unshallow`. With it set, canon confirms the commit in the mirror the reason names, so that mirror is the shallow clone. If the source is itself shallow, complete it there first with `git fetch --unshallow`. Then remove that directory from `canon_mirrors` and run `canon fetch` on this host |
 | `rev_unknown` | `git -C <canon_root> fetch origin`, so the canon checkout holds the commit |
 | `declaration_not_granted`, `layout_not_granted`, `not_synced`, `adopt_not_declared`, `instruction_file_missing` | Run `canon sync --to <commit>` natively in a checkout of the workspace and deliver the diff |
+| `instruction_write_unfinished` | Run `canon.sync` once in the workspace: it finishes the interrupted write of `AGENTS.md`, or refuses and names the saved texts to compare |
 | `io_failed` | By the system's error: free disk space or quota (`ENOSPC`/`EDQUOT`), check ownership and permissions for the plugin account (`EACCES`/`EPERM`) or make the filesystem writable (`EROFS`). For any other error, and when files in `docs/standards` cannot be copied, inspect the path and filesystem error named in the reason |
 
 Each route ends by running `canon.drift` again.
