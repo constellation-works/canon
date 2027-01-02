@@ -1266,13 +1266,96 @@ class SyncStaging(SyncWorkspace):
                 message, detail = refused["error"]["message"], refused["error"]["detail"]
                 self.assertEqual(refused["error"]["code"], "io_failed")
                 self.assertIn("https://***@host.example/c.git token=***\n", message)
-                self.assertTrue(message.endswith("\nlast line"), message)
+                # A `shutil.Error`'s paths follow the system's text.
+                self.assertIn("\nlast line", message)
                 self.assertIn("***", detail["path"])
                 self.assertEqual(detail.get("errno"), err_no)
                 hold = held["output"]["preflight"]["hold"]
                 self.assertEqual(hold["reason"],
                                  " ".join(message.splitlines())[:sync.REASON_WIDTH])
                 self.assertEqual(hold["route"], route + sync.NEVER)
+
+    def refused_and_held(self):
+        """The error of a sync and the hold of a preflight, both through `cli.respond`."""
+        refused, held = self.respond(), self.respond(preflight=True)
+        self.assertEqual(schema.validate(schema.load("sync.response"), held["output"]), [])
+        error, hold = refused["error"], held["output"]["preflight"]["hold"]
+        self.assertEqual((error["code"], hold["code"]), ("io_failed", "io_failed"))
+        for answer in (refused, held):
+            self.assertNotIn("stage-", json.dumps(answer))
+        self.assertEqual(self.staging_left(), [])
+        return error, hold
+
+    def test_a_copy_onto_a_full_filesystem_names_the_plugin_state_side(self):
+        """`shutil` names both sides of a copy that finds the disk or quota full."""
+        self.state = os.path.join(os.path.dirname(self.state), "ghp_" + "A" * 20)
+        parent, copyfile = os.path.join(self.state, "sync"), shutil.copyfile
+        for err_no in (errno.ENOSPC, errno.EDQUOT):
+            for name in ("canon.toml", "AGENTS.md"):
+                source = os.path.join(self.root, name)
+
+                def full(src, dst, *args, source=source, err_no=err_no, **kwargs):
+                    if src == source:
+                        raise OSError(err_no, "full", src, None, dst)
+                    return copyfile(src, dst, *args, **kwargs)
+
+                with self.subTest(name, errno=err_no), \
+                        mock.patch.object(sync.shutil, "copyfile", full):
+                    error, hold = self.refused_and_held()
+                    self.assertEqual(error["detail"], {
+                        "path": sync.redact(parent), "errno": err_no,
+                        "code": errno.errorcode[err_no]})
+                    for text in (error["message"], hold["reason"]):
+                        self.assertIn("(%s)" % sync.redact(parent), text)
+                        self.assertNotIn(source, text)
+                        self.assertNotIn("ghp_", text)
+                    self.assertEqual(hold["route"], sync.IO_SPACE + sync.NEVER)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads through permissions")
+    def test_a_name_listing_that_fails_gives_the_full_path(self):
+        """`0o000` cannot be listed. In `0o400` the names are listed, but none can be looked at."""
+        top = os.path.join(self.root, "a", "ghp_" + "A" * 20)
+        for name, entry, mode in (("unlisted folder", "", 0o000),
+                                  ("file", "notes.txt", 0o400),
+                                  ("folder", "nested", 0o400)):
+            with self.subTest(name):
+                locked = os.path.join(top, name.replace(" ", "-"))
+                path = os.path.join(locked, entry) if entry else locked
+                os.makedirs(path if name != "file" else locked)
+                if name == "file":
+                    with open(path, "w"):
+                        pass
+                os.chmod(locked, mode)
+                try:
+                    error, hold = self.refused_and_held()
+                finally:
+                    os.chmod(locked, 0o755)
+                    shutil.rmtree(locked)
+                self.assertEqual(error["detail"], {
+                    "path": sync.redact(path), "errno": errno.EACCES, "code": "EACCES"})
+                for text in (error["message"], hold["reason"]):
+                    self.assertTrue(text.startswith(
+                        "cannot list the workspace's files (%s): " % sync.redact(path)), text)
+                    self.assertNotIn("ghp_", text)
+                self.assertEqual(hold["route"], sync.IO_PERMISSION + sync.NEVER)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads through permissions")
+    def test_a_vendored_file_that_cannot_be_copied_keeps_its_error_with_long_paths(self):
+        base = os.path.dirname(self.root)
+        long_root = os.path.join(base, "w" * 150, "ghp_" + "A" * 20)
+        os.renames(self.root, long_root)
+        self.root, self.state = long_root, os.path.join(base, "s" * 150)
+        vendored = os.path.join(self.root, self.VENDORED_FILE)
+        self.assertGreater(len(vendored) + len(self.state), sync.REASON_WIDTH)
+        os.chmod(vendored, 0o000)
+        self.addCleanup(os.chmod, vendored, 0o644)
+        error, hold = self.refused_and_held()
+        for text in (error["message"], hold["reason"]):
+            self.assertIn("[Errno 13] Permission denied", text)
+            self.assertNotIn("ghp_", text)
+        self.assertLessEqual(len(hold["reason"]), sync.REASON_WIDTH)
+        self.assertEqual(error["detail"], {
+            "path": os.path.join(self.state, "sync"), "count": 1})
 
     def test_preflight_staging_enospc_reaches_adapter_envelope_and_drift_hold(self):
         """STD-04 §R23: drives deterministic ENOSPC at profile-placeholder creation through the

@@ -64,9 +64,13 @@ def io_error(action, fallback_path, error, holder=None, named=True):
     """Wrap an `OSError` as a typed `io_failed` `ToolError` with resolved path and errno.
 
     The path is the one the error names, or `fallback_path` when it names none, when that one is
-    inside `holder`, or when `named` is false because the error may name a temporary file.
+    inside `holder`, or when `named` is false because the error may name a temporary file or only
+    a directory entry. An error for a full disk or quota that names both sides of a copy is the
+    destination's.
     """
     raw_name = error.filename if named else None
+    if named and error.errno in (errno.ENOSPC, errno.EDQUOT) and error.filename2 is not None:
+        raw_name = error.filename2
     path = os.fsdecode(raw_name) if isinstance(raw_name, (str, bytes, os.PathLike)) else fallback_path
     if inside(path, holder):
         # `holder` is removed on cleanup, so point the owner at its surviving parent directory.
