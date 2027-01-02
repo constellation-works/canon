@@ -361,6 +361,25 @@ class DriftPreflight(unittest.TestCase):
                          "none")
         self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.list"])
 
+    def test_matching_target_with_multiple_proofs_is_rewritten_without_order(self):
+        self.read_order.side_effect = AssertionError("asked for the order")
+        for name, extra, marked in (
+                ("another valid proof", [drift._proof_tag(self.OLDER)], False),
+                ("a malformed proof", [drift.PROOF_TAG + "not-a-proof"], True)):
+            with self.subTest(name):
+                tags = [*extra, *([drift.ORDER_TAG] if marked else [])]
+                ctx = self.ctx([self.task(record=self.record(commit=self.COMMIT), tags=tags)])
+                action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND,
+                                               lambda: self.READY)
+                [update] = ctx.orbit.updates()
+                self.assertEqual(action, "refreshed")
+                self.assertEqual(update["description"], self.current())
+                self.assertEqual(update["tags"], [drift.TAG_SYNC,
+                                                   *self.record(commit=self.COMMIT)])
+                self.assertEqual(sum(tag.startswith(drift.PROOF_TAG)
+                                     for tag in update["tags"]), 1)
+                self.assertIn("named no single commit", update["comment"])
+
     def test_a_moved_target_is_rewritten_with_its_proof_and_releases_its_hold(self):
         ctx = self.ctx([self.task(record=self.record(target=1),
                                   tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
