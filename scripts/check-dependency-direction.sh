@@ -77,8 +77,9 @@ policy() {
       ALLOWED=""
       # The one error type (cw-base), file access for the data directory
       # (cw-fs), and the database (cw-sqlite). The store is the only crate
-      # that names cw-fs or cw-sqlite. It holds no audit code: the audit log
-      # is cw-app's, named by the core.
+      # that names cw-sqlite, and the only one that names cw-fs apart from the
+      # core's worktree module. It holds no audit code: the audit log is
+      # cw-app's, named by the core.
       KIT="cw-base cw-fs cw-sqlite"
       # Test isolation, for its unit tests' private temp roots.
       KIT_DEV="cw-testkit"
@@ -99,14 +100,15 @@ policy() {
       # chokepoint, the captured environment and the audit log). The apps
       # reach the records through the store. cw-git runs `git` for the
       # core's git module; cw-supervise runs an adopter's check.sh and a
-      # configured inbox backend or scribe for its script module.
-      KIT="cw-base cw-app cw-git cw-supervise"
-      # Test isolation, for its tests' private temp roots, and cw-fs for the
-      # capacity the kit's audit reader takes (cw-app does not re-export it).
-      KIT_DEV="cw-testkit cw-fs"
-      # The apps reach files only through the store, so they need no file or
-      # process crate either, and the data directory is the kit's, so no
-      # path-finding crate.
+      # configured inbox backend or scribe for its script module. cw-fs gives
+      # its worktree module the rename that never replaces anything; a module
+      # ban below refuses cw_fs everywhere else.
+      KIT="cw-base cw-app cw-fs cw-git cw-supervise"
+      # Test isolation, for its tests' private temp roots.
+      KIT_DEV="cw-testkit"
+      # The apps reach files only through the store or worktree/, so they need
+      # no file or process crate either, and the data directory is the kit's,
+      # so no path-finding crate.
       BANNED="clap tracing-subscriber anstream anstyle termcolor terminal_size"
       BANNED="$BANNED crossterm owo-colors colored tempfile rustix rusqlite"
       BANNED="$BANNED libsqlite3-sys dirs dirs-next directories home"
@@ -372,16 +374,20 @@ ban "$STORE" \
 '[^;{]*(rusqlite|cw_sqlite|Connection|Transaction|Reader|\bDb\b)' \
     "the store's public surface names no rusqlite or cw_sqlite type"
 
-# Core: apps and composition. Nothing in the core touches a file or
-# a process; it reaches the data directory through the store (R5).
+# Core: apps and composition. Nothing in the core but worktree/ touches a
+# file, and nothing a process; it reaches the data directory through the
+# store (R5).
 ban "$CORE" \
-    'std::net|tempfile::|rustix::|cw_fs\b|cw_sqlite\b|rusqlite\b' \
-    "the core reaches files only through canon-store"
-# Only the worktree adapter needs Unix directory open flags.
+    'std::net|tempfile::|rustix::|cw_sqlite\b|rusqlite\b' \
+    "the core reaches files only through canon-store or worktree/"
+# Only the worktree adapter needs Unix directory open flags and the kit's
+# rename that never replaces anything.
 for module in "$CORE"/*; do
   [[ "$module" == "$CORE/worktree" ]] && continue
   ban "$module" 'libc::' \
       "Unix directory open flags belong in canon-core/src/worktree/"
+  ban "$module" 'cw_fs\b' \
+      "cw_fs belongs in canon-core/src/worktree/"
 done
 # The record-access seam: the core reaches a record only through
 # snapshot.<record>() and tx.<record>(). The store's `repository` module is

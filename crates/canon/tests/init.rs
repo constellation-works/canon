@@ -29,6 +29,14 @@ use std::process::Output;
 use support::CommandDeadline as _;
 use support::Fixture;
 
+/// The variable that loads [`publication_probe`]'s library into the CLI.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const PRELOAD: &str = if cfg!(target_os = "macos") {
+    "DYLD_INSERT_LIBRARIES"
+} else {
+    "LD_PRELOAD"
+};
+
 /// The goldens folder.
 fn goldens() -> Goldens {
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
@@ -286,7 +294,7 @@ exec "$0" init my-rules --json
 /// Pause the real CLI immediately before publishing the declaration, or
 /// before renaming the completed staging directory. The peer finishes its
 /// writes before the syscall resumes, independent of scheduling.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn publication_probe(fx: &Fixture) -> std::path::PathBuf {
     let source = fx.elsewhere("publication.c");
     let library = fx.elsewhere("publication.so");
@@ -297,9 +305,25 @@ fn publication_probe(fx: &Fixture) -> std::path::PathBuf {
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+/* dyld leaves calls from the interposing image alone, so a hook reaches the
+ * original by its own name there. */
+#ifdef __APPLE__
+#define HOOK(name) probe_##name
+#define REAL(name) name
+#define INTERPOSE(name) \
+    __attribute__((used)) static struct { const void *hook; const void *original; } \
+    interpose_##name __attribute__((section("__DATA,__interpose"))) = { \
+        (const void *)&probe_##name, (const void *)&name };
+#else
+#define HOOK(name) name
+#define REAL(name) ((__typeof__(&name))dlsym(RTLD_NEXT, #name))
+#define INTERPOSE(name)
+#endif
 
 static int pause_publication(void) {
     int fd = open(getenv("INIT_READY"), O_WRONLY | O_CREAT | O_EXCL, 0600);
@@ -326,60 +350,106 @@ static int declaration_unlink(const char *path) {
         && !strcmp(name ? name + 1 : path, "canon.toml");
 }
 
-int unlink(const char *path) {
-    int (*real_unlink)(const char *) = dlsym(RTLD_NEXT, "unlink");
+/* The last staged file's temporary is gone: the staging directory is whole. */
+static int stage_complete(const char *path) {
+    static int files;
+    return getenv("INIT_AFTER_STAGE") && strstr(path, "/.canon-init-") && ++files == 5;
+}
+
+int HOOK(unlink)(const char *path) {
+    if (stage_complete(path)) {
+        int result = REAL(unlink)(path);
+        pause_publication();
+        return result;
+    }
     if (declaration_unlink(path)) {
         errno = EACCES;
         return -1;
     }
-    return real_unlink(path);
+    return REAL(unlink)(path);
 }
+INTERPOSE(unlink)
 
-int linkat(int from_fd, const char *from, int to_fd, const char *to, int flags) {
-    int (*real_linkat)(int, const char *, int, const char *, int) = dlsym(RTLD_NEXT, "linkat");
+int HOOK(linkat)(int from_fd, const char *from, int to_fd, const char *to, int flags) {
     const char *name = strrchr(to, '/');
     if (strcmp(name ? name + 1 : to, "canon.toml"))
-        return real_linkat(from_fd, from, to_fd, to, flags);
+        return REAL(linkat)(from_fd, from, to_fd, to, flags);
     if (getenv("INIT_AFTER_LINK")) {
-        int result = real_linkat(from_fd, from, to_fd, to, flags);
+        int result = REAL(linkat)(from_fd, from, to_fd, to, flags);
         if (!result) {
             pause_publication();
             fail_sync = 1;
         }
         return result;
     }
-    if (!getenv("INIT_STAGE")) {
+    if (!getenv("INIT_STAGE") && !getenv("INIT_BEFORE_RENAME")) {
         if (pause_publication() < 0 || getenv("INIT_FAIL")) {
             errno = EIO;
             return -1;
         }
     }
-    return real_linkat(from_fd, from, to_fd, to, flags);
+    return REAL(linkat)(from_fd, from, to_fd, to, flags);
+}
+INTERPOSE(linkat)
+
+static int template(const char *to) {
+    const char *name = strrchr(to, '/');
+    return !strcmp(name ? name + 1 : to, "_template");
 }
 
-int rename(const char *from, const char *to) {
-    int (*real_rename)(const char *, const char *) = dlsym(RTLD_NEXT, "rename");
-    const char *name = strrchr(to, '/');
-    int template = !strcmp(name ? name + 1 : to, "_template");
+static int before_rename(const char *to) {
     if (removal(to)) {
         errno = EACCES;
         return -1;
     }
-    if (template && getenv("INIT_STAGE")) {
+    if (!template(to)) return 0;
+    if (getenv("INIT_STAGE") || getenv("INIT_UNSUPPORTED")) {
         pause_publication();
         errno = EIO;
         return -1;
     }
-    int result = real_rename(from, to);
-    if (!result && template && getenv("INIT_AFTER_RENAME")) {
+    if (getenv("INIT_BEFORE_RENAME") && pause_publication()) {
+        errno = EIO;
+        return -1;
+    }
+    return 0;
+}
+
+static int after_rename(const char *to, int result) {
+    if (!result && template(to) && getenv("INIT_AFTER_RENAME")) {
         pause_publication();
         fail_sync = 1;
     }
     return result;
 }
 
-int fsync(int fd) {
-    int (*real_fsync)(int) = dlsym(RTLD_NEXT, "fsync");
+int HOOK(rename)(const char *from, const char *to) {
+    if (before_rename(to)) return -1;
+    return after_rename(to, REAL(rename)(from, to));
+}
+INTERPOSE(rename)
+
+/* The rename that never replaces, and what a filesystem without it answers. */
+#ifdef __APPLE__
+#define RENAME_NEW renameatx_np
+#define NO_RENAME_NEW ENOTSUP
+#else
+#define RENAME_NEW renameat2
+#define NO_RENAME_NEW EINVAL
+#endif
+#define EACH(macro, name) macro(name)
+
+int EACH(HOOK, RENAME_NEW)(int from_fd, const char *from, int to_fd, const char *to,
+                           unsigned flags) {
+    if (before_rename(to)) {
+        if (getenv("INIT_UNSUPPORTED")) errno = NO_RENAME_NEW;
+        return -1;
+    }
+    return after_rename(to, EACH(REAL, RENAME_NEW)(from_fd, from, to_fd, to, flags));
+}
+EACH(INTERPOSE, RENAME_NEW)
+
+int HOOK(fsync)(int fd) {
     if (fail_sync) {
         fail_sync = 0;
         if (getenv("INIT_FAIL_UNDO_SYNC")) {
@@ -393,21 +463,155 @@ int fsync(int fd) {
         errno = EIO;
         return -1;
     }
-    return real_fsync(fd);
+    return REAL(fsync)(fd);
 }
+INTERPOSE(fsync)
 "#,
     )
     .unwrap();
-    let built = fx
-        .command("cc")
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&library)
-        .arg(&source)
-        .arg("-ldl")
-        .output_with_deadline()
-        .unwrap();
+    let mut cc = fx.command("cc");
+    if cfg!(target_os = "macos") {
+        cc.arg("-dynamiclib");
+    } else {
+        cc.args(["-shared", "-fPIC"]);
+    }
+    cc.arg("-o").arg(&library).arg(&source);
+    if cfg!(target_os = "linux") {
+        cc.arg("-ldl");
+    }
+    let built = cc.output_with_deadline().unwrap();
     assert!(built.status.success(), "{}", text(&built.stderr));
     library
+}
+
+/// Another writer can take `_template` after init found it vacant. What it
+/// puts there is kept and reported, an empty directory included, which a plain
+/// rename would replace. Left vacant, the same pause publishes everything. A
+/// rename that fails, or that the filesystem does not have, leaves nothing. A
+/// staging directory that is no longer init's own is neither published nor
+/// removed.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn init_keeps_what_another_writer_puts_at_the_template_before_the_rename() {
+    use std::os::unix::fs::MetadataExt as _;
+    use support::pause::{Release, within_wait};
+
+    let fx = Fixture::new();
+    let parent = work(&fx);
+    let library = publication_probe(&fx);
+    let plain = run_in(&fx, &parent, &["init", "my-rules", "plain"]);
+    assert!(plain.status.success(), "{}", text(&plain.stderr));
+    for (case, pause, code) in [
+        ("vacant", "INIT_BEFORE_RENAME", None),
+        (
+            "empty-directory",
+            "INIT_BEFORE_RENAME",
+            Some("canon_exists"),
+        ),
+        ("directory", "INIT_BEFORE_RENAME", Some("canon_exists")),
+        ("file", "INIT_BEFORE_RENAME", Some("canon_exists")),
+        ("dangling-link", "INIT_BEFORE_RENAME", Some("path_link")),
+        ("failed-rename", "INIT_STAGE", Some("io_failed")),
+        ("unsupported", "INIT_UNSUPPORTED", Some("io_failed")),
+        (
+            "replaced-staging",
+            "INIT_AFTER_STAGE",
+            Some("concurrent_edit"),
+        ),
+    ] {
+        let root = parent.join(case);
+        let standards = root.join("docs/standards");
+        let ready = fx.elsewhere(&format!("{case}.ready"));
+        let release = fx.elsewhere(&format!("{case}.release"));
+        let mut cmd = fx.cmd(&["init", "my-rules", case, "--json"]);
+        cmd.current_dir(&parent)
+            .env(PRELOAD, &library)
+            .env(pause, "1")
+            .env("INIT_READY", &ready)
+            .env("INIT_RELEASE", &release)
+            .stderr(std::process::Stdio::piped());
+        let mut child = cmd.spawn_guarded().unwrap();
+        let mut release = Release::new(&release);
+        within_wait(&mut child, &ready).unwrap();
+        let names = || -> Vec<_> {
+            std::fs::read_dir(&standards)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect()
+        };
+        let staged = names();
+        assert!(
+            staged.len() == 1 && staged[0].starts_with(".canon-init-"),
+            "{case}: {staged:?}"
+        );
+        // The name another writer takes.
+        let name = if case == "replaced-staging" {
+            staged[0].as_str()
+        } else {
+            "_template"
+        };
+        let taken = standards.join(name);
+        let mut expected = BTreeMap::new();
+        match case {
+            "empty-directory" => std::fs::create_dir(&taken).unwrap(),
+            "directory" => {
+                std::fs::create_dir(&taken).unwrap();
+                std::fs::write(taken.join("peer.md"), b"peer\n").unwrap();
+                expected.insert("_template/peer.md".to_owned(), b"peer\n".to_vec());
+            }
+            "file" => {
+                std::fs::write(&taken, b"peer\n").unwrap();
+                expected.insert("_template".to_owned(), b"peer\n".to_vec());
+            }
+            "dangling-link" => {
+                std::os::unix::fs::symlink("missing", &taken).unwrap();
+                expected.insert("_template".to_owned(), b"missing".to_vec());
+            }
+            "replaced-staging" => {
+                std::fs::rename(&taken, fx.elsewhere("staged-aside")).unwrap();
+                std::fs::create_dir(&taken).unwrap();
+            }
+            _ => {}
+        }
+        let peer = std::fs::symlink_metadata(&taken)
+            .ok()
+            .map(|meta| meta.ino());
+        release.signal();
+        let out = child.finish();
+        let Some(code) = code else {
+            assert!(out.status.success(), "{case}: {}", text(&out.stderr));
+            assert_eq!(files(&root), files(&parent.join("plain")), "{case}");
+            continue;
+        };
+        assert!(!out.status.success(), "{case}: {}", text(&out.stdout));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], code, "{case}: {error}");
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.contains(&format!("docs/standards/{name}")),
+            "{case}: {message}"
+        );
+        // Only a name the error does not already report as taken is listed.
+        assert_eq!(
+            message.ends_with(&format!("; review before retrying: docs/standards/{name}")),
+            case == "replaced-staging",
+            "{case}: {message}"
+        );
+        assert_eq!(
+            message.contains("use a directory on another filesystem"),
+            case == "unsupported",
+            "{case}: {message}"
+        );
+        let Some(peer) = peer else {
+            assert!(!root.exists(), "{case}: init left a directory");
+            continue;
+        };
+        let kept = std::fs::symlink_metadata(&taken).unwrap().ino();
+        assert_eq!(kept, peer, "{case}: another writer's entry was replaced");
+        assert!(!root.join("canon.toml").exists(), "{case}");
+        assert_eq!(files(&standards), expected, "{case}");
+        assert_eq!(names(), [name], "{case}: init left its staging directory");
+    }
 }
 
 #[test]
@@ -445,7 +649,7 @@ fn init_rollback_keeps_peer_changes_and_removes_unchanged_owned_entries() {
         };
         let mut cmd = fx.cmd(&["init", "my-rules", &argument, "--json"]);
         cmd.current_dir(&parent)
-            .env("LD_PRELOAD", &library)
+            .env(PRELOAD, &library)
             .env("INIT_READY", &ready)
             .env("INIT_RELEASE", &release)
             .stderr(std::process::Stdio::piped());
@@ -598,7 +802,7 @@ fn init_retries_cleanly_or_names_what_is_left_after_a_failure_past_publication()
             let before = files(&root);
             let mut cmd = fx.cmd(&["init", "my-rules", &case, "--json"]);
             cmd.current_dir(&parent)
-                .env("LD_PRELOAD", &library)
+                .env(PRELOAD, &library)
                 .env("INIT_READY", fx.elsewhere(&format!("{case}.ready")))
                 .env("INIT_RELEASE", &release)
                 .env(step, "1");
@@ -667,7 +871,7 @@ fn init_folds_declaration_undo_failures_into_rollback_failed() {
         let out = fx
             .cmd(&["init", "my-rules", case, "--json"])
             .current_dir(&parent)
-            .env("LD_PRELOAD", &library)
+            .env(PRELOAD, &library)
             .env("INIT_READY", fx.elsewhere(&format!("{case}.ready")))
             .env("INIT_RELEASE", &release)
             .env("INIT_AFTER_LINK", "1")

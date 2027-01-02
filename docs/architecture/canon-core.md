@@ -4,7 +4,7 @@ summary: "The canon-core library as it is: the apps, their flows and rules, comp
 reader: "Someone adding or changing an app, format rule, git adapter, worktree operation or composition wiring in canon-core"
 question: "What does canon-core own, where does each app and support module live, and how do apps compose with the kit and store?"
 created_date: 2026-11-25
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 ---
 
 # canon-core
@@ -96,7 +96,7 @@ Additional per-app details:
 
 ## Dependencies
 
-`canon-core` depends on `canon-store` and the kit's `cw-base` (shared error type), `cw-app` (chokepoint, environment, audit log), `cw-git` (running `git`), and `cw-supervise` (running `check.sh` and configured JSON programs).
+`canon-core` depends on `canon-store` and the kit's `cw-base` (shared error type), `cw-app` (chokepoint, environment, audit log), `cw-fs` (inside `worktree/`, its rename that never replaces anything), `cw-git` (running `git`), and `cw-supervise` (running `check.sh` and configured JSON programs).
 
 It also uses `serde`, `serde_json`, and `toml` for formats and JSON changes, `sha2` for `SHA256SUMS`, `thiserror`, `time`, `tracing`, `unicode-ident`, and (on Unix, inside `worktree/`) `libc` for directory open flags. It parses no CLI arguments and touches no terminal; see [ARCHITECTURE.md](../../ARCHITECTURE.md#crates) for the full table.
 
@@ -265,7 +265,7 @@ Each unit keeps a typed error enum for internal matching (an app's `Error`, comp
 
 ### Working tree, git, and subprocess boundaries
 
-- **`worktree/`:** The core's one file-access module (STD-02 R47), because a canon's or adopter's working tree is the core's subject. It takes the root from its caller, reads no environment, never imports `app/`, and refuses paths leaving the root or crossing links (STD-05).
+- **`worktree/`:** The core's one file-access module (STD-02 R47), because a canon's or adopter's working tree is the core's subject. It takes the root from its caller, reads no environment, never imports `app/`, and refuses paths leaving the root or crossing links (STD-05). It is the only module here that names `cw_fs`, for `init`'s one rename (`crates/canon-core/src/worktree/dir.rs#rename_created_dir`).
 - **`follow`:** The one exception in `worktree/`: it resolves a link at a path's end within the root, for `sync`'s instruction file.
 - **Data directory files:** The store's files stay `canon-store`'s through `cw-fs`; canon mirrors under `<data dir>/canons` are reached through `worktree/` and `git`.
 - **`git/`:** Canon's adapter over `cw_git::Git::sealed` (cleared env, deadline, capped output, discovery confined to root). It takes the root and search path from its caller, skips `.DS_Store`, checks size caps before reading blobs, maps trees to `Tree`, and assigns canon error codes.

@@ -64,21 +64,33 @@ place. Staging creates `.canon-init-<process id>.tmp` exclusively, before any te
 written into it. A file or directory that is not a link already at that name makes `init`
 report `canon_exists` and keeps what is there. A symbolic link at that name, dangling or not,
 makes `init` report `path_link`: `init` does not follow it, and the link and what it points at
-are left as they were. Then it publishes `canon.toml`, last, without replacing anything that is
-there: a declaration another writer placed after the check is kept byte-for-byte and `init`
-reports `canon_exists`.
+are left as they were.
+
+On Linux and macOS, the rename to `_template/` fails if anything has that name by then, and
+keeps what is there. A file or a directory, an empty one included, makes `init` report
+`canon_exists`, and a link, dangling or not, `path_link`. A filesystem that cannot rename this
+way, such as some network drives, makes `init` report `io_failed` and say so: use a directory on
+another filesystem. On other systems `init` checks the name and then renames, so an entry
+created between the two may be replaced; no test covers that.
+
+Then it publishes `canon.toml`, last, without replacing anything that is there: a declaration
+another writer placed after the check is kept byte-for-byte and `init` reports `canon_exists`.
 
 If a write fails, `init` undoes what it created, after either rename as well as before.
 It removes only unchanged files it created. It prunes the staging or template directory, the
 standards directories and DIR only where it created them and they are still empty. Any parents
 created above DIR are kept.
 
+A collision alone adds nothing to review: the message already names the entry in the way, which
+`init` never wrote to. `review before retrying` is added when something is left at a name `init`
+did write to: its staging or template directory, or `canon.toml` after it was linked.
+
 What you do next depends on what the undo left behind:
 
 | After the undo | What `init` reports | Before you retry |
 |---|---|---|
-| Nothing is in the way | The failure that stopped the write, under its own code | Fix that cause |
-| The template directory holds entries another writer added, changed or replaced, or `canon.toml` was edited or replaced after it was linked | The same failure and code, with the paths to review | Move or remove what the message names |
+| Nothing at a name `init` wrote to | The failure that stopped the write, under its own code | Fix that cause; for a collision, move the entry it names |
+| The staging or template directory was replaced, or holds entries another writer added, changed or replaced; or `canon.toml` was edited or replaced after it was linked | The same failure and code, ending in `review before retrying:` and the paths | Move or remove what the message names |
 | An entry could not be checked, removed or synced | `rollback_failed` (exit 1), with the first failure, each rollback failure and any paths to review | Look at each path, and move or remove what `init` left there |
 
 Added files, edited files and replacement entries are kept. Off Unix, an entry replaced by an
@@ -88,7 +100,8 @@ operations, so avoid concurrent writes during the undo.
 ### Why `init` refuses
 
 An existing target found during the initial check is kept. A collision during publication
-also keeps the existing entry and triggers the undo described above.
+also keeps the existing entry, except in the one case [above](#how-init-writes) for systems
+other than Linux and macOS, and triggers the undo described there.
 
 | Code | Cause |
 |---|---|
@@ -96,6 +109,7 @@ also keeps the existing entry and triggers the undo described above.
 | `config_invalid` | The name or the path is not one the format accepts ([above](#names-and-paths-init-accepts)) |
 | `path_not_directory` | DIR is a file |
 | `path_link` | DIR, the template directory or a directory on the way to a target is a link, a dangling link included, or the staging directory's name is a link, a dangling link included |
+| `io_failed` | A write failed, or the filesystem cannot rename the template into place without the risk of replacing something ([above](#how-init-writes)) |
 | `rollback_failed` | A write failed, and `init` could not check, remove or sync everything it had created ([above](#how-init-writes)) |
 | `audit_start_failed` | The `started` audit line could not be written ([below](#the-audit-log)) |
 

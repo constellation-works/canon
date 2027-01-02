@@ -53,6 +53,7 @@ dependencies = [
  "cw-cli",
  "cw-mcp",
  "cw-testkit",
+ "rustix",
  "serde",
  "serde_json",
  "thiserror",
@@ -66,6 +67,7 @@ dependencies = [
  "canon-store",
  "cw-app",
  "cw-base",
+ "cw-fs",
  "cw-git",
  "cw-supervise",
  "cw-testkit",
@@ -230,9 +232,9 @@ dependencies = [
 
 [[package]]
 name = "cw-fs"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cb03c6f55b5612972ce28bee1bc946bf3ec88ac9db5497fe16882df4bd8bccd"
+checksum = "850aed5217cc6c377f74c6888cc85891575541332a1970216bc133e4c0880baa"
 dependencies = [
  "cw-base",
  "rustix",

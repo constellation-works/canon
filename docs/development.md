@@ -4,7 +4,7 @@ summary: "The code and test rules a change to canon follows beyond the adopted s
 reader: "A contributor or coding agent changing Rust code or tests under crates/"
 question: "Which architecture, lint, surface, store, and test rules must a change under crates/ follow?"
 created_date: 2026-11-29
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 ---
 
 # Development rules
@@ -61,7 +61,7 @@ The workspace has three crates — `canon -> canon-core -> canon-store` — buil
 | Kit crate | Allowed in | Role |
 | --- | --- | --- |
 | `cw-base` | `canon-store`, `canon-core` | The one error type and clock (`canon-core` re-exports what a surface needs) |
-| `cw-fs` | `canon-store` (normal) | Data-directory file access |
+| `cw-fs` | `canon-store`; `canon-core` in `worktree/` only | Data-directory file access; for `worktree/`, the rename that never replaces anything |
 | `cw-sqlite` | `canon-store` only | SQLite database (`rusqlite` is reached only through its re-export) |
 | `cw-app` | `canon-core` only | Chokepoint, captured environment, and audit log (`canon-core` re-exports surface types) |
 | `cw-git` | `canon-core` only | Bounded `git` execution and commit/tree/blob reads |
@@ -76,7 +76,7 @@ The workspace has three crates — `canon -> canon-core -> canon-store` — buil
 - **Command handlers:** Map parsed arguments to the app's `Command`, call `app::<app>::exec` (one line forwarding to `cw_app::exec`), convert `Outcome` to a payload, render it, and settle the audit record; nothing else.
 - **Core (`canon-core`):** Holds the apps ([`crates/canon-core/src/app/`](../crates/canon-core/src/app/)), each implementing `cw_app::App`, plus `composition.rs`, which builds the runtime from the captured `Env`. A store-backed flow loads from one store read, decides with the app's pure `rule`, and commits in one store write.
 - **The one flow with two store writes:** `setup` changes provider files outside the store. A fresh setup or removal first commits its decision, then changes the files, then publishes the receipt and retires the decision in a second write (`crates/canon-core/src/app/setup/recovery.rs`, `Decision::start` and `Decision::apply`). A replay after an interruption finds the decision already stored and makes only the second.
-- **Working-tree I/O:** Only `canon-core`'s `worktree/` module (STD-02 R47) reads or writes a repository's working tree. No other production module calls `std::fs`, except `canon-store`'s `prune.rs`, which removes an old diagnostic without losing a concurrent edit.
+- **Working-tree I/O:** Only `canon-core`'s `worktree/` module (STD-02 R47) reads or writes a repository's working tree, and only it may name `cw_fs` there. No other production module calls `std::fs`, except `canon-store`'s `prune.rs`, which removes an old diagnostic without losing a concurrent edit.
 - **Store (`canon-store`):** `driver/sqlite/` configures the database (file and lock wait in `mod.rs`; `schema/` holds one module per table and the ordered step list) and returns `cw_sqlite::Db`. Each repository (one per record) holds SQL and row mapping; `contract/` holds record shapes; none holds an app's rule.
 - **Record access:** `canon-core` reaches stored records only through `snapshot.<record>()` and `tx.<record>()`.
 

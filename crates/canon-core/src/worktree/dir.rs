@@ -221,7 +221,8 @@ impl Worktree {
     }
 
     /// Rename the directory `from` to `to`, which must not exist, and make
-    /// the rename durable.
+    /// the rename durable. The check and the rename are separate, so on Unix
+    /// an empty directory another writer creates between them is replaced.
     ///
     /// # Errors
     ///
@@ -231,15 +232,67 @@ impl Worktree {
         self.rename_dir_with(from, to, || {})
     }
 
-    /// Track the created directory's new name even if syncing the rename fails.
+    /// Rename a created directory to `to`, where nothing may be, and make the
+    /// rename durable. `dir` takes its new name even if that sync fails.
+    ///
+    /// On Linux and macOS the system refuses a taken name as part of the
+    /// rename, so whatever another writer puts at `to` is kept, an empty
+    /// directory or a dangling link included. A filesystem without such a
+    /// rename is refused, never given a weaker one. Elsewhere this has the
+    /// gap [`Worktree::rename_dir`] states, and no test covers it there.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Changed`] when `dir` is no longer at its name;
+    /// [`Error::Link`] when a link is at `to`, and [`Error::Exists`] when
+    /// anything else is; otherwise [`Error`] when either path leaves the root
+    /// or crosses a link, or the rename or its sync fails.
     pub(crate) fn rename_created_dir(&self, dir: &mut CreatedDir, to: &str) -> Result<(), Error> {
         if !self.owns_dir(dir)? {
             return Err(Error::Changed {
                 path: dir.path.clone(),
             });
         }
-        let from = dir.path.clone();
-        self.rename_dir_with(&from, to, || to.clone_into(&mut dir.path))
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use cw_fs::RenameError;
+            let source_dir = self.contained(&dir.path)?;
+            let target = self.contained(to)?;
+            let failure = match cw_fs::rename_new(&source_dir, &target) {
+                Ok(()) => {
+                    to.clone_into(&mut dir.path);
+                    return Ok(());
+                }
+                Err(failure) => failure,
+            };
+            Err(match failure {
+                RenameError::Occupied { .. } => self.occupied(to),
+                RenameError::Unsupported { source, .. } => Error::Io {
+                    path: to.to_owned(),
+                    source: std::io::Error::new(
+                        source.kind(),
+                        format!(
+                            "this filesystem cannot rename a directory without the risk of \
+                             replacing another one; use a directory on another filesystem \
+                             ({source})"
+                        ),
+                    ),
+                },
+                RenameError::NotRenamed(err) => classify(to, kit_cause(err)),
+                RenameError::Unsynced(err) => {
+                    to.clone_into(&mut dir.path);
+                    Error::Io {
+                        path: to.to_owned(),
+                        source: kit_cause(err),
+                    }
+                }
+            })
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            let from = dir.path.clone();
+            self.rename_dir_with(&from, to, || to.clone_into(&mut dir.path))
+        }
     }
 
     /// Remove the directory `path` and everything beneath it; nothing there
@@ -364,6 +417,18 @@ impl Worktree {
         Error::Io { path, source }
     }
 
+    /// Why `to` refused a rename: the link there, or whatever else is. The
+    /// look only names the reason; the rename has already been refused.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn occupied(&self, to: &str) -> Error {
+        if let Err(link @ Error::Link { .. }) = self.contained(to) {
+            return link;
+        }
+        Error::Exists {
+            path: to.to_owned(),
+        }
+    }
+
     fn rename_dir_with(&self, from: &str, to: &str, renamed: impl FnOnce()) -> Result<(), Error> {
         let source_dir = self.contained(from)?;
         let target = self.contained(to)?;
@@ -471,6 +536,17 @@ enum Access {
     Default,
     /// At most `0755`: never writable by group or other users.
     Closed,
+}
+
+/// The system's own error in a kit failure, which the caller names by its
+/// root-relative path; the kit's sentence would name the absolute one.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn kit_cause(err: cw_fs::Error) -> std::io::Error {
+    if let cw_fs::Error::Io { source, .. } = err {
+        source
+    } else {
+        std::io::Error::other(err)
+    }
 }
 
 /// Let the filesystem check emptiness as part of the removal.

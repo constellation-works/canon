@@ -323,6 +323,54 @@ fn check_dependency_direction_refuses_wildcard_import_unlisted_and_stale_subdoma
     }
 }
 
+/// The core may depend on the kit's `cw-fs`, for its worktree module alone.
+#[test]
+fn check_dependency_direction_allows_cw_fs_in_the_worktree_module_alone() {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let root = temp.path();
+    let script = dependency_fixture(root);
+    let core = root.join("crates/canon-core");
+    // The check reads manifests alone, so the version is never resolved.
+    let manifest = fs::read_to_string(core.join("Cargo.toml")).unwrap();
+    fs::write(
+        core.join("Cargo.toml"),
+        format!("{manifest}cw-fs = \"0.1\"\n"),
+    )
+    .unwrap();
+    fs::create_dir_all(core.join("src/worktree")).unwrap();
+    fs::write(
+        core.join("src/worktree/mod.rs"),
+        "//! Worktree.\nfn publish() { cw_fs::rename_new(); }\n",
+    )
+    .unwrap();
+    let (code, stderr) = run_dependency_direction(&temp, &script);
+    assert_eq!(code, Some(0), "{stderr}");
+
+    for (file, line) in [
+        ("src/lib.rs", "use cw_fs as files;"),
+        (
+            "src/app/init/create.rs",
+            "fn sneak() { cw_fs::rename_new(); }",
+        ),
+        ("src/format/date.rs", "use cw_fs::rename_new;"),
+    ] {
+        let path = core.join(file);
+        let before = fs::read_to_string(&path).ok();
+        let text = before.clone().unwrap_or_else(|| "//! New.\n".to_owned());
+        fs::write(&path, format!("{text}{line}\n")).unwrap();
+        let (code, stderr) = run_dependency_direction(&temp, &script);
+        assert_eq!(code, Some(1), "{file}: {stderr}");
+        assert!(
+            stderr.contains(line) && stderr.contains("cw_fs belongs in canon-core/src/worktree/"),
+            "{file}: {stderr}"
+        );
+        match before {
+            Some(before) => fs::write(&path, before).unwrap(),
+            None => fs::remove_file(&path).unwrap(),
+        }
+    }
+}
+
 #[test]
 fn check_dependency_direction_refuses_cyclic_declared_allowlist() {
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
