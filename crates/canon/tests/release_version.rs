@@ -17,7 +17,7 @@
 mod support;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use support::CommandDeadline;
 use support::script::{copy_script, git};
@@ -72,6 +72,32 @@ impl Checkout {
             &format!("{BUILD} {} --locked canon\n\n{TEMPLATE}", commit('f')),
         );
         checkout
+    }
+
+    fn below_git_ceiling() -> (Self, PathBuf) {
+        let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+        let outer = temp.path().join("outer");
+        let ceiling = outer.join("ceiling");
+        let root = ceiling.join("repo");
+        let script = copy_script("check-release-version.py", &root);
+        let checkout = Self { temp, root, script };
+        checkout.bump("0.4.0");
+        checkout.changelog(&[
+            "## 0.4.0 - 2027-02-01",
+            "## 0.3.0 - 2027-01-01",
+            "## 0.2.0 - 2026-12-01",
+        ]);
+        checkout.pin("0.3.0", &commit('a'));
+        checkout.write(
+            ADAPTER_PIN,
+            &format!("CANON_COMMIT = \"{}\"\n", commit('f')),
+        );
+        checkout.write(
+            ADAPTER,
+            &format!("{BUILD} {} --locked canon\n\n{TEMPLATE}", commit('f')),
+        );
+        git(&checkout.temp, &outer, &["init", "-q"]);
+        (checkout, ceiling)
     }
 
     fn write(&self, name: &str, text: &str) {
@@ -163,13 +189,16 @@ impl Checkout {
 
     /// The gate's exit status and all it printed.
     fn check(&self) -> (Option<i32>, String) {
-        let out = self
-            .temp
-            .command("python3")
-            .arg("-I")
-            .arg(&self.script)
-            .output_with_deadline()
-            .unwrap();
+        self.check_with_ceiling(None)
+    }
+
+    fn check_with_ceiling(&self, ceiling: Option<&Path>) -> (Option<i32>, String) {
+        let mut command = self.temp.command("python3");
+        command.arg("-I").arg(&self.script);
+        if let Some(ceiling) = ceiling {
+            command.env("GIT_CEILING_DIRECTORIES", ceiling);
+        }
+        let out = command.output_with_deadline().unwrap();
         let mut text = String::from_utf8(out.stdout).unwrap();
         text.push_str(&String::from_utf8(out.stderr).unwrap());
         (out.status.code(), text)
@@ -206,6 +235,17 @@ fn an_absent_tag_is_skipped_in_a_git_checkout() {
     let checkout = Checkout::new();
     checkout.initialize_git();
     let (status, text) = checkout.check();
+    assert_eq!(status, Some(0), "{text}");
+    assert!(
+        text.contains("refs/tags/v0.3.0: not in this checkout"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_git_ceiling_hides_an_outer_checkout() {
+    let (checkout, ceiling) = Checkout::below_git_ceiling();
+    let (status, text) = checkout.check_with_ceiling(Some(&ceiling));
     assert_eq!(status, Some(0), "{text}");
     assert!(
         text.contains("refs/tags/v0.3.0: not in this checkout"),

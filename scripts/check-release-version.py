@@ -30,6 +30,7 @@ is found by its fixed text, so one that lost its pin fails. No network is used.
 """
 
 import json
+import os
 import pathlib
 import re
 import sys
@@ -282,12 +283,20 @@ def route_pins(rel, text, names):
 
 
 def _has_git_metadata(root):
-    """Whether `root` or an ancestor carries a Git metadata marker."""
+    """Whether Git's repository search from `root` can reach a metadata marker."""
     directory = root.resolve()
-    return any(
-        (candidate / ".git").exists() or (candidate / ".git").is_symlink()
-        for candidate in (directory, *directory.parents)
-    )
+    ceilings = {
+        pathlib.Path(value).resolve()
+        for value in os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep)
+        if value
+    }
+    while True:
+        if (directory / ".git").exists() or (directory / ".git").is_symlink():
+            return True
+        parent = directory.parent
+        if parent == directory or parent in ceilings:
+            return False
+        directory = parent
 
 
 def _local_tag_commit(root, tag):
