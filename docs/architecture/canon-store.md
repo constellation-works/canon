@@ -4,7 +4,7 @@ summary: "The canon-store library as it is: the data directory, the SQLite datab
 reader: "Someone adding a persisted record, schema migration or store query in canon-store"
 question: "What does canon-store own, how are its driver, repositories and contracts separated, and how do reads and writes stay safe?"
 created_date: 2026-11-25
-updated_date: 2026-12-30
+updated_date: 2027-01-01
 ---
 
 # canon-store
@@ -40,7 +40,7 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 
 ## Dependencies
 
-`canon-store` depends on the kit's `cw-base`, `cw-fs` (every file operation but the renames, links and held reads of `prune.rs`), and `cw-sqlite` (the database, with `rusqlite` named only through `cw_sqlite::rusqlite`). It holds no app rules; see [ARCHITECTURE.md](../../ARCHITECTURE.md#crates) for the full allowed and banned lists.
+`canon-store` depends on the kit's `cw-base`, `cw-fs` (production file operations except in `prune.rs`; that module uses `std::fs` for its plain cross-platform rename, occupancy metadata, restoration links and unlinks, and held descriptor reads), and `cw-sqlite` (the database, with `rusqlite` named only through `cw_sqlite::rusqlite`). It holds no app rules; see [ARCHITECTURE.md](../../ARCHITECTURE.md#crates) for the full allowed and banned lists.
 
 ## Entry points
 

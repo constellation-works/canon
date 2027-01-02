@@ -15,14 +15,21 @@
 //! (`docs/design/0-canon/4_decisions.md`, "Pruning an old diagnostic trusts
 //! its private name").
 //!
-//! The one module of the store that names `std::fs`: `cw_fs` has no link that
-//! replaces nothing and no read of a held descriptor.
+//! The one module of the store that names `std::fs`: it uses a plain
+//! cross-platform `rename` to move the diagnostic to its private name, as
+//! recorded by the STD-03 R29 deviation. `cw_fs::rename_new` is not a
+//! substitute: it refuses a taken name and is available only on Linux/macOS
+//! filesystems that support it. `symlink_metadata` checks name occupancy;
+//! `hard_link` and `remove_file` restore the file without replacing a
+//! concurrent file at its original name; and a held `std::fs::File` detects
+//! late edits. Its initial reads, file creation and appends, and final removal
+//! go through `cw_fs`.
 
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_types,
-    reason = "a removal that preserves concurrent edits needs a no-replace link and a held \
-        descriptor, which cw_fs does not offer"
+    reason = "pruning needs a plain cross-platform rename, occupancy metadata, restoration links \
+        and unlink, plus held reads; cw_fs does not offer all those semantics"
 )]
 
 use sha2::{Digest as _, Sha256};
