@@ -25,6 +25,7 @@ mirror that `canon fetch` last filled on this host, outside any task, and refuse
 does not show. Without it, canon asks the declared source, which only a local one can answer here.
 """
 
+import contextlib
 import datetime
 import errno
 import os
@@ -186,7 +187,7 @@ def staged_sync(ctx, root, canon_root, to, apply, timeout=None):
             staging, root, instruction.folder(ctx.state, root), apply=apply)
         warnings = [warning.replace(staging, root) for warning in warnings]
     finally:
-        shutil.rmtree(os.path.dirname(staging), ignore_errors=True)
+        _remove_staging(os.path.dirname(staging))
     return payload, warnings, changed, removed
 
 
@@ -320,17 +321,34 @@ def _stage(ctx, root):
                 with open(path, "xb"):
                     pass
     except shutil.Error as error:
-        shutil.rmtree(holder, ignore_errors=True)
+        _remove_staging(holder)
         raise _copytree_error(action, parent, error, holder=holder) from error
     except OSError as error:
-        shutil.rmtree(holder, ignore_errors=True)
+        _remove_staging(holder)
         raise io_error(action, parent, error, holder=holder) from error
     except BaseException:
         # Nothing has been handed to staged_sync's try yet, so a failure here removes the
         # partly filled copy itself; non-I/O exceptions are raised again unchanged.
-        shutil.rmtree(holder, ignore_errors=True)
+        _remove_staging(holder)
         raise
     return staging
+
+
+def _remove_staging(holder):
+    """Remove the staging directory `holder` as far as possible; no error here replaces the one
+    that led to it.
+
+    The copy keeps the modes of the repository's folders, and `rmtree` cannot empty one that its
+    owner may not read, write and enter. The walk lists a folder only after it handed out the
+    parent, so each folder is opened up first. A link is left alone: `chmod` would follow it.
+    """
+    for folder, names, _ in os.walk(holder):
+        for name in names:
+            path = os.path.join(folder, name)
+            if not os.path.islink(path):
+                with contextlib.suppress(OSError):
+                    os.chmod(path, 0o700)
+    shutil.rmtree(holder, ignore_errors=True)
 
 
 def _copytree_error(action, fallback_path, error, holder=None):

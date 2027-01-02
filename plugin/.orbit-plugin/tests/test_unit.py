@@ -1,6 +1,7 @@
 """The adapter's pure parts, with no canon program: schemas, config, scope checks, the note,
 the inbox item's friction form, the envelope's refusals and the export script."""
 
+import contextlib
 import copy
 import errno
 import hashlib
@@ -11,6 +12,7 @@ import re
 import resource
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -1189,6 +1191,46 @@ class SyncStaging(SyncWorkspace):
         self.assertEqual(self.read(self.VENDORED_FILE), "std\n")
         self.ctx.canon.call.assert_not_called()
 
+    @unittest.skipIf(os.geteuid() == 0, "root removes through permissions")
+    def test_read_only_folders_leave_no_staging_copy(self):
+        """The copy keeps the modes of the repository's folders. A link in it leads outside."""
+        vendored = os.path.join(self.root, "docs", "standards")
+        standard = os.path.join(vendored, "STD-01")
+        outside = os.path.join(os.path.dirname(self.root), "outside")
+        locked = (os.path.join(standard, "nested"), standard, outside)
+        for folder in (locked[0], outside):
+            os.makedirs(folder)
+            with open(os.path.join(folder, "page.md"), "w"):
+                pass
+        os.symlink(outside, os.path.join(vendored, "link"))
+        for folder in locked:
+            self.addCleanup(os.chmod, folder, 0o755)
+            os.chmod(folder, 0o555)
+        whole_open = open
+
+        def full(path, mode="r", *args, **kwargs):
+            if mode == "xb":
+                raise OSError(errno.ENOSPC, "No space left on device", path)
+            return whole_open(path, mode, *args, **kwargs)
+
+        def refused(args, cwd=None, **_):
+            os.chmod(os.path.join(cwd, "docs", "standards", "STD-01"), 0o300)
+            raise ToolError("canon_commit_unpublished", "unpublished")
+
+        self.ctx.canon.call.side_effect = refused
+        for code, failing in (
+                ("io_failed", mock.patch.object(sync, "open", full, create=True)),
+                ("canon_commit_unpublished", contextlib.nullcontext())):
+            with self.subTest(code), failing:
+                with self.assertRaises(ToolError) as caught:
+                    sync.run({}, self.ctx)
+                self.assertEqual((caught.exception.code, self.staging_left()), (code, []))
+                record = sync.run({"preflight": True, "canon_commit": self.COMMIT}, self.ctx)
+                self.assertEqual((record["preflight"]["hold"]["code"], self.staging_left()),
+                                 (code, []))
+                self.assertEqual([stat.S_IMODE(os.stat(folder).st_mode) for folder in locked],
+                                 [0o555] * 3)
+
     def test_a_staging_error_leaves_the_adapter_with_its_credentials_removed(self):
         """Guards the envelope of a sync and the hold of a preflight (STD-04 §R25): a path and the
         system's error text can hold a credential, and a sync's error goes out as it was built."""
@@ -1365,7 +1407,8 @@ class SyncStaging(SyncWorkspace):
                 self.assertEqual(sorted(os.listdir(standards)), ["STD-01", "shape"])
 
     def test_empty_folders_that_cannot_be_listed_are_a_failed_write_back(self):
-        """The third walk, after the two listings, looks for folders to remove."""
+        """The third walk, after the two listings, looks for folders to remove. The cleanup of the
+        staging copy walks after it."""
         walked, walk = [], os.walk
 
         def third_fails(top, onerror=None, **options):
@@ -1376,7 +1419,7 @@ class SyncStaging(SyncWorkspace):
 
         with mock.patch.object(sync.os, "walk", third_fails):
             out = self.respond()
-        self.assertEqual(walked[1:], [os.path.join(self.root, "docs", "standards")] * 2)
+        self.assertEqual(walked[1:3], [os.path.join(self.root, "docs", "standards")] * 2)
         self.assertEqual(out.get("error", {}).get("code"), "io_failed", out)
         self.assertIn("may be partly changed", out["error"]["message"])
 
