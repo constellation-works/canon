@@ -169,6 +169,7 @@ change.
 | `shallow_clone` | With `canon_mirrors` unset, `git -C <canon_root> fetch --unshallow`. With it set, canon confirms the commit in the mirror the reason names, so that mirror is the shallow clone. If the source is itself shallow, complete it there first with `git fetch --unshallow`. Then remove that directory from `canon_mirrors` and run `canon fetch` on this host |
 | `rev_unknown` | `git -C <canon_root> fetch origin`, so the canon checkout holds the commit |
 | `declaration_not_granted`, `layout_not_granted`, `not_synced`, `adopt_not_declared`, `instruction_file_missing` | Run `canon sync --to <commit>` natively in a checkout of the workspace and deliver the diff |
+| `io_failed` | Free disk space or quota (`ENOSPC`/`EDQUOT`), check ownership and permissions for the plugin account (`EACCES`/`EPERM`), make the filesystem writable (`EROFS`), or inspect the path and filesystem error named in the reason |
 
 Each route ends by running `canon.drift` again.
 

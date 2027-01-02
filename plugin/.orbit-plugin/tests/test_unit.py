@@ -661,6 +661,21 @@ class SyncPreflight(unittest.TestCase):
         self.assertIn("b" * 40, missing["route"])
         timed_out = sync.hold("program_timeout", "slow", True, "a" * 40, "/srv/canon")
         self.assertIn("within %d s" % sync.PREFLIGHT_TIMEOUT, timed_out["route"])
+        for err_no, expected in (
+                (errno.ENOSPC, "free disk space or quota"),
+                (errno.EDQUOT, "free disk space or quota"),
+                (errno.EACCES, "ownership and permissions"),
+                (errno.EPERM, "ownership and permissions"),
+                (errno.EROFS, "writable"),
+                (errno.EIO, "inspect the path and filesystem error"),
+                (True, "inspect the path and filesystem error"),
+                (None, "inspect the path and filesystem error")):
+            with self.subTest(err_no=err_no):
+                io_hold = sync.hold("io_failed", "cannot stage (/state/sync)", False, "a" * 40,
+                                    "/srv/canon", detail={"errno": err_no})
+                self.assertIn(expected, io_hold["route"])
+                self.assertIn("canon.drift again", io_hold["route"])
+                self.assertIn("never edit docs/standards by hand", io_hold["route"])
 
     def test_a_shallow_clone_with_canon_mirrors_routes_to_the_mirror(self):
         hold = sync.hold("shallow_clone", "the mirror is a shallow clone", False, "a" * 40,
@@ -1022,7 +1037,8 @@ class SyncTargets(unittest.TestCase):
 
 class SyncStaging(unittest.TestCase):
     """The staging copy a sync or a preflight makes under plugin state: a failure while it is
-    filled leaves no `stage-*` directory behind and still reaches the caller."""
+    built leaves no `stage-*` directory behind, refuses a sync with typed `io_failed`, and turns
+    a preflight into an actionable hold while keeping `sync_locked` as a retryable refusal."""
 
     COMMIT = "a" * 40
     VENDORED_FILE = os.path.join("docs", "standards", "STD-01", "STD-01.md")
@@ -1055,30 +1071,126 @@ class SyncStaging(unittest.TestCase):
     def test_a_staging_copy_that_fails_while_filled_leaves_no_directory(self):
         full = OSError(errno.ENOSPC, "No space left on device")
         real_open = open
+        staging_root = os.path.join(self.state, "sync")
 
         def full_on_create(path, mode="r", *args, **kwargs):
             if mode == "xb":
-                raise full
+                raise OSError(errno.ENOSPC, "No space left on device", path)
             return real_open(path, mode, *args, **kwargs)
 
-        # A copy of the declaration, a copy of the vendored directory, and the empty file a
-        # profile detection needs (the fixture's `profile` makes `_stage` create one).
-        cases = {
-            "declaration copy": mock.patch.object(sync.shutil, "copyfile", side_effect=full),
-            "vendored copy": mock.patch.object(sync.shutil, "copytree", side_effect=full),
-            "profile file create": mock.patch.object(sync, "open", full_on_create, create=True),
-        }
-        for name, failing in cases.items():
+        def denied_on_config(path, mode="r", *args, **kwargs):
+            if path == os.path.join(self.root, "canon.toml") and mode == "rb":
+                raise OSError(errno.EACCES, "Permission denied", path)
+            return real_open(path, mode, *args, **kwargs)
+
+        copytree_err = shutil.Error([
+            (os.path.join(self.root, self.VENDORED_FILE),
+             os.path.join(staging_root, "stage-x", "repo", self.VENDORED_FILE),
+             "copy failed"),
+        ])
+
+        # Every staging filesystem error becomes typed `io_failed` on sync and a hold on preflight.
+        cases = (
+            ("canon.toml read", mock.patch.object(sync, "open", denied_on_config, create=True),
+             errno.EACCES, "EACCES", "ownership and permissions",
+             os.path.join(self.root, "canon.toml")),
+            ("staging dir create", mock.patch.object(sync.os, "makedirs", side_effect=full),
+             errno.ENOSPC, "ENOSPC", "free disk space or quota", staging_root),
+            ("declaration copy", mock.patch.object(sync.shutil, "copyfile", side_effect=full),
+             errno.ENOSPC, "ENOSPC", "free disk space or quota", staging_root),
+            ("vendored copy", mock.patch.object(sync.shutil, "copytree", side_effect=full),
+             errno.ENOSPC, "ENOSPC", "free disk space or quota", staging_root),
+            ("vendored copytree error",
+             mock.patch.object(sync.shutil, "copytree", side_effect=copytree_err),
+             None, None, "inspect the path and filesystem error", staging_root),
+            ("profile file create", mock.patch.object(sync, "open", full_on_create, create=True),
+             errno.ENOSPC, "ENOSPC", "free disk space or quota", staging_root),
+        )
+        for name, failing, err_no, err_name, route_hint, expected_path in cases:
             with self.subTest(name), failing:
-                with self.assertRaises(OSError) as caught:
+                with self.assertRaises(ToolError) as caught:
                     sync.run({}, self.ctx)
-                self.assertIs(caught.exception, full)
+                self.assertEqual(caught.exception.code, "io_failed")
+                self.assertFalse(caught.exception.retryable)
+                self.assertEqual(caught.exception.detail["path"], expected_path)
+                self.assertEqual(caught.exception.detail.get("errno"), err_no)
+                self.assertEqual(caught.exception.detail.get("code"), err_name)
+                self.assertNotIn("stage-", caught.exception.message)
                 self.assertEqual(self.staging_left(), [])
-                with self.assertRaises(OSError) as caught:
-                    sync.run({"preflight": True, "canon_commit": self.COMMIT}, self.ctx)
-                self.assertIs(caught.exception, full)
+
+                record = sync.run({"preflight": True, "canon_commit": self.COMMIT}, self.ctx)
+                self.assertEqual(schema.validate(schema.load("sync.response"), record), [])
+                preflight = record["preflight"]
+                self.assertFalse(preflight["ready"])
+                self.assertIsNone(preflight["commit"])
+                hold = preflight["hold"]
+                self.assertEqual(hold["code"], "io_failed")
+                self.assertFalse(hold["retryable"])
+                self.assertIn(expected_path, hold["reason"])
+                self.assertNotIn("stage-", hold["reason"])
+                self.assertIn(route_hint, hold["route"])
                 self.assertEqual(self.staging_left(), [])
+        self.assertEqual(self.read(self.VENDORED_FILE), "std\n")
         self.ctx.canon.call.assert_not_called()
+
+    def test_preflight_staging_enospc_reaches_adapter_envelope_and_drift_hold(self):
+        """STD-04 §R23: drives deterministic ENOSPC at profile-placeholder creation through the
+        public adapter envelope (`cli.respond`) and into `drift.reconcile`, and confirms a held
+        sync lock still refuses as `sync_locked`."""
+        real_open = open
+
+        def full_on_create(path, mode="r", *args, **kwargs):
+            if mode == "xb":
+                raise OSError(errno.ENOSPC, "No space left on device", path)
+            return real_open(path, mode, *args, **kwargs)
+
+        raw_config = {"canon_root": self.root, "canon_ref": self.COMMIT}
+        env = {"ORBIT_PLUGIN_STATE": self.state}
+        canon_ctx = {"workspace_root": self.root}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(sync, "open", full_on_create, create=True):
+            envelope = cli.respond(
+                "sync", {"preflight": True, "canon_commit": self.COMMIT}, raw_config, canon_ctx)
+        self.assertTrue(envelope["ok"], envelope)
+        self.assertEqual(schema.validate(schema.load("sync.response"), envelope["output"]), [])
+        check = envelope["output"]["preflight"]
+        self.assertFalse(check["ready"])
+        self.assertEqual(check["hold"]["code"], "io_failed")
+        self.assertFalse(check["hold"]["retryable"])
+        self.assertIn(os.path.join(self.state, "sync"), check["hold"]["reason"])
+        self.assertIn("No space left on device", check["hold"]["reason"])
+        self.assertNotIn("stage-", check["hold"]["reason"])
+        self.assertIn("free disk space or quota", check["hold"]["route"])
+        self.assertEqual(self.staging_left(), [])
+        self.assertEqual(self.read(self.VENDORED_FILE), "std\n")
+
+        behind = [{"id": "STD-01", "pinned": 1, "canon": 2}]
+        empty_ctx = mock.Mock(orbit=FakeOrbit())
+        action, task, returned = drift.reconcile(empty_ctx, self.COMMIT, behind, lambda: check)
+        self.assertEqual((action, task, returned), ("held", None, check))
+        self.assertEqual(empty_ctx.orbit.calls, ["orbit.task.list"])
+
+        open_task = {"id": "T-1", "status": "backlog", "description": "",
+                     "tags": [drift.TAG_SYNC, *drift.record_tags("b" * 40, behind)]}
+        held_ctx = mock.Mock(orbit=FakeOrbit([open_task]))
+        action, task, _ = drift.reconcile(held_ctx, self.COMMIT, behind, lambda: check)
+        self.assertEqual((action, task["id"]), ("held", "T-1"))
+        update = held_ctx.orbit.updates()[0]
+        self.assertIn("(io_failed)", update["hold"]["reason"])
+        self.assertIn(drift.HOLD_TAG, update["tags"])
+        self.assertIn(drift.NO_DRAIN, update["tags"])
+        self.assertNotIn("description", update)
+
+        locked = ToolError("sync_locked", "another canon.sync call holds the lock; retry",
+                           retryable=True)
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(context.Context, "lock", side_effect=locked):
+            refused = cli.respond(
+                "sync", {"preflight": True, "canon_commit": self.COMMIT}, raw_config, canon_ctx)
+        self.assertEqual(refused, {
+            "ok": False,
+            "error": {"code": "sync_locked", "message": locked.message, "retryable": True},
+        })
 
     def test_a_successful_sync_and_preflight_write_what_changed_and_leave_no_directory(self):
         payload = {"path": "docs/standards", "instruction_file": "AGENTS.md",

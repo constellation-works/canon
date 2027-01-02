@@ -25,6 +25,7 @@ does not show. Without it, canon asks the declared source, which only a local on
 """
 
 import datetime
+import errno
 import os
 import re
 import shutil
@@ -82,6 +83,23 @@ ROUTES = {
 }
 DEFAULT_ROUTE = ("Owner: clear the cause above on this host, outside any task, then run "
                  "canon.drift again.")
+IO_SPACE = ("Owner, on this host and outside any task: free disk space or quota on the "
+            "filesystem holding the path named in the reason, then run canon.drift again.")
+IO_PERMISSION = ("Owner, on this host and outside any task: check ownership and permissions on "
+                 "the path named in the reason for the account Orbit runs this plugin as, then "
+                 "run canon.drift again.")
+IO_READ_ONLY = ("Owner, on this host and outside any task: make the filesystem holding the path "
+                "named in the reason writable, then run canon.drift again.")
+ROUTES["io_failed"] = (
+    "Owner, on this host and outside any task: inspect the path and filesystem error named in "
+    "the reason, clear its cause, then run canon.drift again.")
+IO_ROUTES = {
+    errno.ENOSPC: IO_SPACE,
+    errno.EDQUOT: IO_SPACE,
+    errno.EACCES: IO_PERMISSION,
+    errno.EPERM: IO_PERMISSION,
+    errno.EROFS: IO_READ_ONLY,
+}
 # A shallow clone when `canon_mirrors` is set: the commit is confirmed in the mirror there, never
 # from canon_root's refs, so a shallow clone that refuses is that mirror. `canon fetch` clones
 # whole, so the source is usually the shallow one, and a fresh fetch helps once it is complete.
@@ -181,7 +199,7 @@ def preflight(ctx, canon_root, to):
         if refused.code == "sync_locked":
             raise
         record["hold"] = hold(refused.code, refused.message, refused.retryable, to, canon_root,
-                              ctx.config["canon_mirrors"])
+                              ctx.config["canon_mirrors"], refused.detail)
         return record
     commit = payload.get("commit")
     if not isinstance(commit, str) or not FULL_COMMIT.match(commit) or (
@@ -204,12 +222,13 @@ def preflight(ctx, canon_root, to):
     return record
 
 
-def hold(code, message, retryable, to, canon_root, mirrors=""):
+def hold(code, message, retryable, to, canon_root, mirrors="", detail=None):
     """A hold's fields: the code, a one-line reason with credentials removed, the owner's route.
 
-    `mirrors` is the configured `canon_mirrors`, or empty.
+    `mirrors` is the configured `canon_mirrors`, or empty. `detail` carries structured error
+    metadata (such as an `io_failed` errno) so routing never parses message text.
     """
-    route = owner_route(code, mirrors) % {
+    route = owner_route(code, mirrors, detail) % {
         "commit": to, "canon_root": canon_root, "seconds": PREFLIGHT_TIMEOUT, "mirrors": mirrors}
     # Redact first, while line structure still marks an Authorization continuation, then put
     # the reason on one line of at most REASON_WIDTH characters, as the README promises.
@@ -220,14 +239,21 @@ def hold(code, message, retryable, to, canon_root, mirrors=""):
             "retryable": bool(retryable)}
 
 
-def owner_route(code, mirrors):
+def owner_route(code, mirrors, detail=None):
     """The owner's route for a refusal `code`, given the configured `canon_mirrors`.
 
     With `canon_mirrors` set, each `canon sync` passes `--mirrors`, so the commit is confirmed in
-    that mirror, not from the refs of `canon_root`: a shallow clone is then the mirror.
+    that mirror, not from the refs of `canon_root`: a shallow clone is then the mirror. For
+    `io_failed`, a structured integer `errno` in `detail` selects the route.
     """
     if code == "shallow_clone" and mirrors:
         return SHALLOW_MIRROR
+    if code == "io_failed" and isinstance(detail, dict):
+        err_no = detail.get("errno")
+        if isinstance(err_no, int) and not isinstance(err_no, bool):
+            route = IO_ROUTES.get(err_no)
+            if route is not None:
+                return route
     return ROUTES.get(code, DEFAULT_ROUTE)
 
 
@@ -258,30 +284,94 @@ def _stage(ctx, root):
     if os.path.islink(config) or not os.path.isfile(config):
         raise ToolError("adopt_not_declared", "%s has no canon.toml regular file" % root)
     instruction = instruction_target(root)
-    with open(config, "rb") as handle:
-        names = file_names(root) if b"profile" in handle.read() else []
+    try:
+        with open(config, "rb") as handle:
+            names = file_names(root) if b"profile" in handle.read() else []
+    except OSError as error:
+        raise _io_error("read canon.toml", config, error) from error
     parent = os.path.join(ctx.state, "sync")
-    os.makedirs(parent, mode=0o700, exist_ok=True)
-    holder = tempfile.mkdtemp(prefix="stage-", dir=parent)
+    try:
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        holder = tempfile.mkdtemp(prefix="stage-", dir=parent)
+    except OSError as error:
+        raise _io_error("create staging directory", parent, error) from error
+    action = "create staging directory"
     try:
         staging = os.path.join(holder, "repo")
+        action = "create staging docs directory"
         os.makedirs(os.path.join(staging, "docs"))
+        action = "copy canon.toml into staging"
         shutil.copyfile(config, os.path.join(staging, "canon.toml"))
+        action = "copy %s into staging" % INSTRUCTION
         shutil.copyfile(instruction, os.path.join(staging, INSTRUCTION))
+        action = "copy %s into staging" % VENDORED
         shutil.copytree(vendored, os.path.join(staging, VENDORED), symlinks=True)
         for name in names:
             path = os.path.join(staging, name)
             # The vendored directory is written back, so it holds only what was copied.
             if not name.startswith(VENDORED + os.sep) and not os.path.lexists(path):
+                action = "create profile placeholder %s" % name
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "xb"):
                     pass
+    except shutil.Error as error:
+        shutil.rmtree(holder, ignore_errors=True)
+        raise _copytree_error(action, parent, error, holder=holder) from error
+    except OSError as error:
+        shutil.rmtree(holder, ignore_errors=True)
+        raise _io_error(action, parent, error, holder=holder) from error
     except BaseException:
         # Nothing has been handed to staged_sync's try yet, so a failure here removes the
-        # partly filled copy itself; the error is raised again unchanged.
+        # partly filled copy itself; non-I/O exceptions are raised again unchanged.
         shutil.rmtree(holder, ignore_errors=True)
         raise
     return staging
+
+
+def _inside(path, top):
+    return top is not None and isinstance(path, str) and (
+        path == top or path.startswith(top + os.sep))
+
+
+def _io_error(action, fallback_path, error, holder=None):
+    """Wrap an `OSError` as a typed `io_failed` `ToolError` with resolved path and errno."""
+    raw_name = error.filename
+    path = os.fsdecode(raw_name) if isinstance(raw_name, (str, bytes, os.PathLike)) else fallback_path
+    if _inside(path, holder):
+        # `holder` is removed on cleanup, so point the owner at its surviving parent directory.
+        path = fallback_path
+    if error.errno is not None and error.strerror:
+        reason = "[Errno %d] %s" % (error.errno, error.strerror)
+    else:
+        reason = str(error)
+    detail = {"path": str(path)}
+    if error.errno is not None:
+        detail["errno"] = error.errno
+        name = errno.errorcode.get(error.errno)
+        if name:
+            detail["code"] = name
+    return ToolError("io_failed", "cannot %s (%s): %s" % (action, path, reason), detail=detail)
+
+
+def _copytree_error(action, fallback_path, error, holder=None):
+    """Wrap a `shutil.Error` from `copytree` without inferring an errno from message text."""
+    errors = error.args[0] if error.args and isinstance(error.args[0], list) else []
+    if errors and isinstance(errors[0], tuple) and len(errors[0]) == 3:
+        src, _, reason = errors[0]
+        if holder is not None and isinstance(reason, str):
+            reason = reason.replace(holder, fallback_path)
+        path = ("%s -> %s" % (src, fallback_path)
+                if isinstance(src, str) and not _inside(src, holder) else fallback_path)
+        return ToolError(
+            "io_failed",
+            "cannot %s (%s): %s" % (action, path, reason),
+            detail={"path": str(fallback_path), "count": len(errors)},
+        )
+    detail_text = str(error)
+    if holder is not None:
+        detail_text = detail_text.replace(holder, fallback_path)
+    return ToolError("io_failed", "cannot %s (%s): %s" % (action, fallback_path, detail_text),
+                     detail={"path": str(fallback_path)})
 
 
 def file_names(root):
@@ -291,7 +381,7 @@ def file_names(root):
     a control character. A link is never followed and nothing is opened but directories.
     """
     def failed(error):
-        raise ToolError("io_failed", "cannot list the workspace's files: %s" % error)
+        raise _io_error("list the workspace's files", root, error)
 
     def listed(name):
         return (name.lower() != ".git" and name != ".DS_Store" and "\\" not in name
