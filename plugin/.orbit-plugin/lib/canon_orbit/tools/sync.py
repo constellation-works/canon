@@ -294,7 +294,8 @@ def _stage(ctx, root):
         os.makedirs(parent, mode=0o700, exist_ok=True)
         holder = tempfile.mkdtemp(prefix="stage-", dir=parent)
     except OSError as error:
-        raise _io_error("create staging directory", parent, error) from error
+        # mkdtemp's error names the directory it could not make, so the owner gets its parent.
+        raise _io_error("create staging directory", parent, error, holder=parent) from error
     action = "create staging directory"
     try:
         staging = os.path.join(holder, "repo")
@@ -333,6 +334,17 @@ def _inside(path, top):
         path == top or path.startswith(top + os.sep))
 
 
+def _io_failed(message, detail):
+    """A typed `io_failed` `ToolError` with credentials removed from its message and detail.
+
+    A path and the system's error text can hold one. A sync answers with this error as it is,
+    while a preflight's hold redacts again, which changes nothing. Lines stay apart here: `redact`
+    reads an Authorization continuation by them.
+    """
+    return ToolError("io_failed", redact(message), detail={
+        key: redact(value) if isinstance(value, str) else value for key, value in detail.items()})
+
+
 def _io_error(action, fallback_path, error, holder=None):
     """Wrap an `OSError` as a typed `io_failed` `ToolError` with resolved path and errno."""
     raw_name = error.filename
@@ -343,14 +355,14 @@ def _io_error(action, fallback_path, error, holder=None):
     if error.errno is not None and error.strerror:
         reason = "[Errno %d] %s" % (error.errno, error.strerror)
     else:
-        reason = str(error)
+        reason = str(error) if holder is None else str(error).replace(holder, fallback_path)
     detail = {"path": str(path)}
     if error.errno is not None:
         detail["errno"] = error.errno
         name = errno.errorcode.get(error.errno)
         if name:
             detail["code"] = name
-    return ToolError("io_failed", "cannot %s (%s): %s" % (action, path, reason), detail=detail)
+    return _io_failed("cannot %s (%s): %s" % (action, path, reason), detail)
 
 
 def _copytree_error(action, fallback_path, error, holder=None):
@@ -362,16 +374,13 @@ def _copytree_error(action, fallback_path, error, holder=None):
             reason = reason.replace(holder, fallback_path)
         path = ("%s -> %s" % (src, fallback_path)
                 if isinstance(src, str) and not _inside(src, holder) else fallback_path)
-        return ToolError(
-            "io_failed",
-            "cannot %s (%s): %s" % (action, path, reason),
-            detail={"path": str(fallback_path), "count": len(errors)},
-        )
+        return _io_failed("cannot %s (%s): %s" % (action, path, reason),
+                          {"path": str(fallback_path), "count": len(errors)})
     detail_text = str(error)
     if holder is not None:
         detail_text = detail_text.replace(holder, fallback_path)
-    return ToolError("io_failed", "cannot %s (%s): %s" % (action, fallback_path, detail_text),
-                     detail={"path": str(fallback_path)})
+    return _io_failed("cannot %s (%s): %s" % (action, fallback_path, detail_text),
+                      {"path": str(fallback_path)})
 
 
 def file_names(root):

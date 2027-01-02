@@ -1096,6 +1096,11 @@ class SyncStaging(unittest.TestCase):
              os.path.join(self.root, "canon.toml")),
             ("staging dir create", mock.patch.object(sync.os, "makedirs", side_effect=full),
              errno.ENOSPC, "ENOSPC", "free disk space or quota", staging_root),
+            # mkdtemp's error names the directory it could not make.
+            ("staging dir name", mock.patch.object(
+                sync.tempfile, "mkdtemp", side_effect=OSError(
+                    errno.EACCES, "Permission denied", os.path.join(staging_root, "stage-x"))),
+             errno.EACCES, "EACCES", "ownership and permissions", staging_root),
             ("declaration copy", mock.patch.object(sync.shutil, "copyfile", side_effect=full),
              errno.ENOSPC, "ENOSPC", "free disk space or quota", staging_root),
             ("vendored copy", mock.patch.object(sync.shutil, "copytree", side_effect=full),
@@ -1132,6 +1137,38 @@ class SyncStaging(unittest.TestCase):
                 self.assertEqual(self.staging_left(), [])
         self.assertEqual(self.read(self.VENDORED_FILE), "std\n")
         self.ctx.canon.call.assert_not_called()
+
+    def test_a_staging_error_leaves_the_adapter_with_its_credentials_removed(self):
+        """Guards the envelope of a sync and the hold of a preflight (STD-04 §R25): a path and the
+        system's error text can hold a credential, and a sync's error goes out as it was built."""
+        token, secrets = "ghp_" + "A" * 20, ("hunter2", "abc123", "c2VjcmV0", "continued")
+        self.state = os.path.join(os.path.dirname(self.state), token)
+        text = ("https://reader:hunter2@host.example/c.git token=abc123\n"
+                "Authorization: Basic c2VjcmV0\n continued\nlast line")
+        source = os.path.join(self.root, token, "STD-01.md")
+        for name, error, err_no, route in (
+                ("OSError", OSError(errno.ENOSPC, text, source), errno.ENOSPC, sync.IO_SPACE),
+                ("shutil.Error", shutil.Error([(source, os.path.join(self.state, "x"), text)]),
+                 None, sync.ROUTES["io_failed"])):
+            with self.subTest(name), \
+                    mock.patch.dict(os.environ, {"ORBIT_PLUGIN_STATE": self.state}), \
+                    mock.patch.object(sync.shutil, "copytree", side_effect=error):
+                refused, held = (cli.respond(
+                    "sync", {"preflight": preflight, "canon_commit": self.COMMIT},
+                    {"canon_root": self.root, "canon_ref": self.COMMIT},
+                    {"workspace_root": self.root}) for preflight in (False, True))
+                for secret in (token, *secrets):
+                    self.assertNotIn(secret, json.dumps([refused, held]))
+                message, detail = refused["error"]["message"], refused["error"]["detail"]
+                self.assertEqual(refused["error"]["code"], "io_failed")
+                self.assertIn("https://***@host.example/c.git token=***\n", message)
+                self.assertTrue(message.endswith("\nlast line"), message)
+                self.assertIn("***", detail["path"])
+                self.assertEqual(detail.get("errno"), err_no)
+                hold = held["output"]["preflight"]["hold"]
+                self.assertEqual(hold["reason"],
+                                 " ".join(message.splitlines())[:sync.REASON_WIDTH])
+                self.assertEqual(hold["route"], route + sync.NEVER)
 
     def test_preflight_staging_enospc_reaches_adapter_envelope_and_drift_hold(self):
         """STD-04 §R23: drives deterministic ENOSPC at profile-placeholder creation through the
