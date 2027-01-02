@@ -36,6 +36,10 @@ const ADAPTER_PIN: &str = "plugin/.orbit-plugin/lib/canon_orbit/canon_cli.py";
 
 const BUILD: &str = "cargo install --git https://github.com/constellation-works/canon --rev";
 
+/// A command with a place for the commit: nobody can run it, so it is no route.
+const TEMPLATE: &str = "cargo install --git https://github.com/constellation-works/canon \
+                        --rev <commit> --locked canon\n";
+
 const MARK: &str = "**Do not install this version:** it was never published, use 0.5.0.";
 
 /// A checkout whose manifests are at 0.4.0 and whose pins name 0.3.0, as between
@@ -65,7 +69,7 @@ impl Checkout {
         );
         checkout.write(
             ADAPTER,
-            &format!("{BUILD} {} --locked canon\n", commit('f')),
+            &format!("{BUILD} {} --locked canon\n\n{TEMPLATE}", commit('f')),
         );
         checkout
     }
@@ -125,17 +129,20 @@ impl Checkout {
     fn pin(&self, version: &str, commit: &str) {
         let npm = format!("npm install -g @orbit-tools/canon@{version}\n");
         let build = format!("{BUILD} {commit} --locked canon\n");
-        let skill = format!("Install canon {version}.\n{npm}{build}");
+        let guide = format!("{} with `version=v{version}`\n", link(commit));
+        let skill = format!("Install canon {version}.\n{npm}{guide}{build}");
         self.write(SKILL, &skill);
         self.write(MIRROR, &skill);
         let adapter = format!("{BUILD} {} --locked canon\n", self::commit('f'));
         self.write(
             PLUGIN,
-            &format!("{npm}{build}\nFor the adapter:\n{adapter}"),
+            &format!("{npm}{guide}{build}\nFor the adapter:\n{adapter}"),
         );
+        let release = "https://github.com/constellation-works/canon/releases/tag/v";
+        let docs = format!("{}\n", link(&format!("v{version}"))).repeat(6);
         self.write(
             WIKI,
-            &format!("This guide follows Canon v{version}.\n{npm}"),
+            &format!("This guide follows [Canon v{version}]({release}{version}).\n{npm}{docs}"),
         );
     }
 
@@ -157,6 +164,11 @@ impl Checkout {
 /// A commit ID of one repeated digit.
 fn commit(digit: char) -> String {
     digit.to_string().repeat(40)
+}
+
+/// A link to a page of canon's docs at `at`, a tag or a commit.
+fn link(at: &str) -> String {
+    format!("[docs](https://github.com/constellation-works/canon/blob/{at}/docs/page.md)")
 }
 
 #[test]
@@ -199,6 +211,72 @@ fn a_pin_that_differs_in_one_place_fails_and_names_it() {
             "{name}: {to}: {text}"
         );
     }
+}
+
+/// Each change is made in every file that has the route, and each file must be named.
+#[test]
+fn a_route_without_its_full_pin_fails_and_names_both() {
+    let npm = "npm install -g @orbit-tools/canon@0.3.0\n";
+    let twice = "npm install -g @orbit-tools/canon@0.3.0 @orbit-tools/canon\n";
+    let (guide, docs) = (link(&commit('a')), link("v0.3.0"));
+    let (at_main, short) = (link("main"), link("aaaaaaa"));
+    let build = format!("{BUILD} {} --locked canon\n", commit('a'));
+    let adapter = format!("{BUILD} {} --locked canon\n", commit('f'));
+    let skills = &[SKILL, MIRROR, PLUGIN][..];
+    let releases = &[SKILL, MIRROR, PLUGIN, WIKI][..];
+    let adapters = &[PLUGIN, ADAPTER][..];
+    for (names, route, from, to) in [
+        (releases, "@orbit-tools/canon", "canon@0.3.0", "canon"),
+        (
+            releases,
+            "@orbit-tools/canon",
+            "canon@0.3.0",
+            "canon@latest",
+        ),
+        (releases, "@orbit-tools/canon", "canon@0.3.0", "canon@0.3"),
+        (releases, "@orbit-tools/canon", npm, ""),
+        (releases, "@orbit-tools/canon", npm, twice),
+        (skills, "/canon/blob/", &guide, &at_main),
+        (skills, "/canon/blob/", &guide, &short),
+        (skills, "/canon/blob/", &guide, &docs),
+        (skills, "/canon/blob/", &guide, ""),
+        (skills, "version=", "version=v0.3.0", "version=main"),
+        (skills, "version=", "version=v0.3.0", ""),
+        (skills, "cargo install", &build, ""),
+        (skills, "cargo install", &build, BUILD),
+        (skills, "cargo install", "--rev ", "--branch "),
+        (adapters, "cargo install", &adapter, ""),
+        (adapters, "cargo install", &adapter, BUILD),
+        (adapters, "cargo install", &adapter, TEMPLATE),
+        (&[WIKI], "/canon/blob/", &docs, &at_main),
+        (&[WIKI], "/canon/blob/", &docs, &guide),
+        (&[WIKI], "/canon/blob/", &docs, ""),
+        (&[WIKI], "/canon/releases/", "/tag/v0.3.0", "/latest"),
+        (&[WIKI], "/canon/releases/", "/releases/tag/v0.3.0", ""),
+    ] {
+        let checkout = Checkout::new();
+        for name in names {
+            checkout.replace(name, from, to);
+        }
+        let (status, text) = checkout.check();
+        assert_eq!(status, Some(1), "{from:?} to {to:?}: {text}");
+        for name in names {
+            assert!(
+                text.lines().any(|line| {
+                    line.starts_with(&format!("release-versions: {name}: ")) && line.contains(route)
+                }),
+                "{name}: {from:?} to {to:?}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_adapter_may_pin_the_release_itself() {
+    let checkout = Checkout::new();
+    checkout.pin("0.3.0", &commit('f'));
+    let (status, text) = checkout.check();
+    assert_eq!(status, Some(0), "{text}");
 }
 
 #[test]
@@ -285,6 +363,14 @@ fn a_local_tag_settles_the_commit() {
     let checkout = Checkout::new();
     let run = |args: &[&str]| git(&checkout.temp, &checkout.root, args);
     run(&["init", "-q"]);
+    for (key, value) in [
+        ("user.name", "test"),
+        ("user.email", "test@example.invalid"),
+        ("commit.gpgsign", "false"),
+        ("tag.gpgsign", "false"),
+    ] {
+        run(&["config", key, value]);
+    }
     run(&["add", "-A"]);
     run(&["commit", "-qm", "release"]);
     run(&["tag", "-am", "v0.3.0", "v0.3.0"]);

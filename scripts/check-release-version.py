@@ -25,8 +25,8 @@ version that was never published, or published broken. That passes between the
 version bump and RELEASING.md's "Move the install pins", and fails at the next
 bump when that step was forgotten. The commit must be the tag's when the tag is
 in this checkout; the gate says when it is not. The Orbit adapter has a pin of
-its own, `CANON_COMMIT`, which both plugin READMEs must name. No network is
-used.
+its own, `CANON_COMMIT`, which both plugin READMEs must name. Each way to install
+is found by its fixed text, so one that lost its pin fails. No network is used.
 """
 
 import json
@@ -61,27 +61,35 @@ MANIFEST_NOTICE = "No published release carries `canon-release.txt` yet"
 NOTICE_FILES = ("docs/reference/install.md", "npm/README.md")
 FIRST_MANIFEST_VERSION = (0, 2, 0)
 
-# Each file that tells a user which release to install, and whether it names the
-# source commit too. This mirrors the RELEASING.md version table.
-INSTALL_PINS = (
-    ("skills/canon/SKILL.md", True),
-    ("plugin/skills/canon/SKILL.md", True),
-    ("plugin/README.md", True),
-    ("wiki/Home.md", False),
-)
-ADAPTER_PIN = "plugin/.orbit-plugin/lib/canon_orbit/canon_cli.py"
-ADAPTER_READMES = ("plugin/.orbit-plugin/README.md", "plugin/README.md")
+# The ways to install canon: the fixed text that finds one, the full pin that must
+# follow, and what it pins. The Orbit adapter's commit is a pin of its own.
 SEMVER = r"(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)"
-NPM_VERSION = re.compile(r"@orbit-tools/canon@([^\s`]+)")
-PINNED_VERSION = re.compile(
-    r"(?:version=v|\b[Cc]anon v?|\bfrom the |/releases/tag/v|/canon/blob/v)"
-    + SEMVER
-)
-PINNED_COMMIT = re.compile(
-    r"(?:cargo install --git https://github\.com/constellation-works/canon --rev "
-    r"|/canon/blob/(?=[0-9a-f]{40}/))([^\s/`]+)"
-)
-FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
+VERSION = SEMVER + r"(?!\.?[\w+-])"
+COMMIT = r"([0-9a-f]{40})(?![\w-])"
+CARGO = "cargo install --git https://github.com/constellation-works/canon"
+ROUTES = {
+    "npm": ("@orbit-tools/canon", "@" + VERSION, "version"),
+    "release": ("/canon/releases/", "tag/v" + VERSION, "version"),
+    "docs": ("/canon/blob/", "v" + VERSION + "/", "version"),
+    "guide": ("/canon/blob/", COMMIT + "/", "commit"),
+    "tag": ("version=", "v" + VERSION, "version"),
+    "build": (CARGO, " --rev " + COMMIT, "commit"),
+    "adapter": (CARGO, " --rev " + COMMIT, "adapter"),
+}
+ROUTE_START = re.compile("|".join(sorted({re.escape(start) for start, _, _ in ROUTES.values()})))
+# Each file with routes, and its routes in file order. This mirrors the
+# RELEASING.md version table.
+INSTALL_ROUTES = {
+    "skills/canon/SKILL.md": ("npm", "guide", "tag", "build"),
+    "plugin/skills/canon/SKILL.md": ("npm", "guide", "tag", "build"),
+    "plugin/README.md": ("npm", "guide", "tag", "build", "adapter"),
+    "wiki/Home.md": ("release", "npm", *["docs"] * 6),
+    "plugin/.orbit-plugin/README.md": ("adapter",),
+}
+# A command with a place for the commit, which nobody can run: no route.
+TEMPLATE = CARGO + " --rev <commit> --locked canon"
+PROSE_VERSION = re.compile(r"\b(?:[Cc]anon v?|from the )" + SEMVER)
+ADAPTER_PIN = "plugin/.orbit-plugin/lib/canon_orbit/canon_cli.py"
 DO_NOT_INSTALL = "**Do not install this version:**"
 GIT_TIMEOUT = 10
 
@@ -249,34 +257,46 @@ def odd_ones(kind, pins):
     ]
 
 
-def adapter_problems(root):
-    """`(CANON_COMMIT, problems)`; both plugin READMEs must name the adapter's own pin."""
-    values = re.findall(r'(?m)^CANON_COMMIT = "([^"]*)"$', read(root, ADAPTER_PIN))
-    if len(values) != 1 or not FULL_COMMIT.fullmatch(values[0]):
-        return None, [f"{ADAPTER_PIN}: expected one CANON_COMMIT with a full commit ID"]
-    problems = []
-    for rel in ADAPTER_READMES:
-        if values[0] not in PINNED_COMMIT.findall(read(root, rel)):
-            problems.append(f"{rel}: does not install the adapter's commit {values[0]}")
-    return values[0], problems
+def route_pins(rel, text, names):
+    """`(pins, problems)` for the routes `names` in a file, each pin as `(what it pins, value)`."""
+    text = text.replace(TEMPLATE, "")
+    found = list(ROUTE_START.finditer(text))
+    have, want = [match.group() for match in found], [ROUTES[name][0] for name in names]
+    if have != want:
+        return [], [
+            f"{rel}: has {have.count(start)} of `{start}`, expected {want.count(start)}"
+            for start in dict.fromkeys(want + have)
+            if have.count(start) != want.count(start)
+        ] or [f"{rel}: its install routes are not in the order of INSTALL_ROUTES"]
+    pins, problems = [], []
+    for match, name in zip(found, names):
+        start, pin, kind = ROUTES[name]
+        value = re.compile(pin).match(text, match.end())
+        if value:
+            pins.append((kind, value.group(1)))
+        else:
+            needs = "version" if kind == "version" else "commit ID"
+            line = text.count("\n", 0, match.start()) + 1
+            problems.append(f"{rel}: no full {needs} follows `{start}` in line {line}")
+    return pins, problems
 
 
 def install_pin_problems(root, expected):
     """`(problems, notes)` for the install pins; a note is not a failure."""
-    adapter, problems = adapter_problems(root)
-    versions, commits = [], []
-    for rel, has_commit in INSTALL_PINS:
+    values = re.findall(r'(?m)^CANON_COMMIT = "([^"]*)"$', read(root, ADAPTER_PIN))
+    if len(values) != 1 or not re.fullmatch(COMMIT, values[0]):
+        return [f"{ADAPTER_PIN}: expected one CANON_COMMIT with a full commit ID"], []
+    problems, versions, commits = [], [], []
+    for rel, names in INSTALL_ROUTES.items():
         text = read(root, rel)
-        named = [(rel, value) for value in NPM_VERSION.findall(text) + PINNED_VERSION.findall(text)]
-        if not named:
-            problems.append(f"{rel}: names no version to install")
-        versions += named
-        named = [(rel, value) for value in PINNED_COMMIT.findall(text)]
-        if rel in ADAPTER_READMES and len({value for _, value in named}) > 1:
-            named = [pin for pin in named if pin[1] != adapter]
-        if has_commit and not named:
-            problems.append(f"{rel}: names no source commit to install")
-        commits += named
+        pins, wrong = route_pins(rel, text, names)
+        problems += wrong
+        versions += [(rel, value) for kind, value in pins if kind == "version"]
+        commits += [(rel, value) for kind, value in pins if kind == "commit"]
+        if names != ("adapter",):
+            versions += [(rel, value) for value in PROSE_VERSION.findall(text)]
+        if any(kind == "adapter" and value != values[0] for kind, value in pins):
+            problems.append(f"{rel}: does not install the adapter's commit {values[0]}")
     version, odd = odd_ones("version", versions)
     problems += odd
     commit, odd = odd_ones("commit", commits)
@@ -285,7 +305,7 @@ def install_pin_problems(root, expected):
         return problems, []
     allowed = installable(read(root, "CHANGELOG.md"), expected)
     if version not in allowed:
-        files = ", ".join(rel for rel, _ in INSTALL_PINS)
+        files = ", ".join(dict.fromkeys(rel for rel, _ in versions))
         return [
             f"{files}: install version {version}; for {expected}, CHANGELOG.md allows "
             f"{' or '.join(allowed) or 'no version'} (RELEASING.md, Move the install pins)"
@@ -304,7 +324,7 @@ def install_pin_problems(root, expected):
         return [], [*notes, f"skipped comparing commit {commit} with {tag}: not in this checkout"]
     tagged = done.stdout.decode("ascii", "replace").strip()
     if tagged != commit:
-        files = ", ".join(rel for rel, has_commit in INSTALL_PINS if has_commit)
+        files = ", ".join(dict.fromkeys(rel for rel, _ in commits))
         return [f"{files}: install commit {commit}, but {tag} is {tagged}"], []
     return [], notes
 
@@ -355,7 +375,8 @@ def main(argv):
     return report(
         problems,
         f"{expected} in Cargo.toml matches {len(CANON_PACKAGES)} canon lockfile packages "
-        f"and {len(SHIPPED)} shipped manifest fields; {len(INSTALL_PINS)} files with install pins agree",
+        f"and {len(SHIPPED)} shipped manifest fields; "
+        f"{len(INSTALL_ROUTES)} files with install pins agree",
     )
 
 

@@ -284,6 +284,8 @@ Do this once the GitHub release is public and step 6 there has passed, in one pu
 
 If this step is forgotten, the next version bump fails `make release-version-check`.
 
+A change that adds, removes or reorders an install command or a link to this repository's releases or files in those files also changes `INSTALL_ROUTES` in `scripts/check-release-version.py`.
+
 The pins never move to a version that was tagged but not published, or that was published broken. If such a version has a section in `CHANGELOG.md`, the change that prepares the patch makes this the first line of that section, under its unchanged heading:
 
 ```md
