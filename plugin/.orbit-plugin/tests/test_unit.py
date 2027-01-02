@@ -1189,6 +1189,92 @@ class SyncStaging(SyncWorkspace):
         self.assertEqual(self.read(self.VENDORED_FILE), "std\n")
         self.ctx.canon.call.assert_not_called()
 
+    @unittest.skipIf(os.geteuid() == 0, "root removes through permissions")
+    def test_a_failed_staging_or_sync_removes_copied_read_only_directories(self):
+        """A copied read-only directory (such as `0o555`) and nested read-only contents are
+        removed on both staging and post-staging failures while repository and symlink-target
+        permissions remain intact."""
+        staging_root = os.path.join(self.state, "sync")
+        std_dir = os.path.dirname(os.path.join(self.root, self.VENDORED_FILE))
+        std_file = os.path.join(self.root, self.VENDORED_FILE)
+        nested_dir = os.path.join(std_dir, "nested")
+        nested_file = os.path.join(nested_dir, "deep.md")
+        outside_dir = os.path.join(os.path.dirname(self.root), "outside-readonly")
+        outside_file = os.path.join(outside_dir, "keep.md")
+        link_path = os.path.join(self.root, "docs", "standards", "ext-link")
+
+        os.makedirs(nested_dir)
+        os.makedirs(outside_dir)
+        with open(nested_file, "w") as handle:
+            handle.write("deep\n")
+        with open(outside_file, "w") as handle:
+            handle.write("keep\n")
+        os.symlink(outside_dir, link_path)
+
+        # Register restores before locking so teardown (LIFO) can clean up even on failure.
+        for path, mode in ((std_dir, 0o755), (nested_dir, 0o755), (outside_dir, 0o755),
+                           (std_file, 0o644), (nested_file, 0o644), (outside_file, 0o644)):
+            self.addCleanup(os.chmod, path, mode)
+        for path, mode in ((std_file, 0o444), (nested_file, 0o444), (outside_file, 0o444),
+                           (nested_dir, 0o555), (std_dir, 0o555), (outside_dir, 0o555)):
+            os.chmod(path, mode)
+
+        real_open = open
+
+        def full_on_create(path, mode="r", *args, **kwargs):
+            if mode == "xb":
+                raise OSError(errno.ENOSPC, "No space left on device", path)
+            return real_open(path, mode, *args, **kwargs)
+
+        def assert_intact():
+            self.assertEqual(os.stat(std_dir).st_mode & 0o777, 0o555)
+            self.assertEqual(os.stat(nested_dir).st_mode & 0o777, 0o555)
+            self.assertEqual(os.stat(outside_dir).st_mode & 0o777, 0o555)
+            self.assertEqual(os.stat(std_file).st_mode & 0o777, 0o444)
+            self.assertEqual(os.stat(nested_file).st_mode & 0o777, 0o444)
+            self.assertEqual(os.stat(outside_file).st_mode & 0o777, 0o444)
+            self.assertEqual(self.read(self.VENDORED_FILE), "std\n")
+            with open(outside_file) as handle:
+                self.assertEqual(handle.read(), "keep\n")
+
+        # 1. Staging failure (ENOSPC at profile placeholder creation after copytree completes).
+        with mock.patch.object(sync, "open", full_on_create, create=True):
+            with self.assertRaises(ToolError) as caught:
+                sync.run({}, self.ctx)
+            self.assertEqual(caught.exception.code, "io_failed")
+            self.assertEqual(caught.exception.detail["errno"], errno.ENOSPC)
+            self.assertEqual(caught.exception.detail["path"], staging_root)
+            self.assertNotIn("stage-", caught.exception.message)
+            self.assertEqual(self.staging_left(), [])
+            assert_intact()
+
+            record = sync.run({"preflight": True, "canon_commit": self.COMMIT}, self.ctx)
+            self.assertEqual(schema.validate(schema.load("sync.response"), record), [])
+            hold = record["preflight"]["hold"]
+            self.assertEqual(hold["code"], "io_failed")
+            self.assertIn("No space left on device", hold["reason"])
+            self.assertNotIn("stage-", hold["reason"])
+            self.assertEqual(self.staging_left(), [])
+            assert_intact()
+        self.ctx.canon.call.assert_not_called()
+
+        # 2. Post-staging failure in staged_sync (including an unreadable 0o300 staged directory).
+        def fail_after_locking(args, cwd=None, **_):
+            os.chmod(os.path.join(cwd, "docs", "standards", "STD-01"), 0o300)
+            raise ToolError("canon_commit_unpublished", "unpublished")
+
+        self.ctx.canon.call.side_effect = fail_after_locking
+        with self.assertRaises(ToolError) as caught:
+            sync.run({}, self.ctx)
+        self.assertEqual(caught.exception.code, "canon_commit_unpublished")
+        self.assertEqual(self.staging_left(), [])
+        assert_intact()
+
+        record = sync.run({"preflight": True, "canon_commit": self.COMMIT}, self.ctx)
+        self.assertEqual(record["preflight"]["hold"]["code"], "canon_commit_unpublished")
+        self.assertEqual(self.staging_left(), [])
+        assert_intact()
+
     def test_a_staging_error_leaves_the_adapter_with_its_credentials_removed(self):
         """Guards the envelope of a sync and the hold of a preflight (STD-04 §R25): a path and the
         system's error text can hold a credential, and a sync's error goes out as it was built."""

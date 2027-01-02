@@ -186,7 +186,7 @@ def staged_sync(ctx, root, canon_root, to, apply, timeout=None):
             staging, root, instruction.folder(ctx.state, root), apply=apply)
         warnings = [warning.replace(staging, root) for warning in warnings]
     finally:
-        shutil.rmtree(os.path.dirname(staging), ignore_errors=True)
+        _remove_staging(os.path.dirname(staging))
     return payload, warnings, changed, removed
 
 
@@ -320,17 +320,95 @@ def _stage(ctx, root):
                 with open(path, "xb"):
                     pass
     except shutil.Error as error:
-        shutil.rmtree(holder, ignore_errors=True)
+        _remove_staging(holder)
         raise _copytree_error(action, parent, error, holder=holder) from error
     except OSError as error:
-        shutil.rmtree(holder, ignore_errors=True)
+        _remove_staging(holder)
         raise io_error(action, parent, error, holder=holder) from error
     except BaseException:
         # Nothing has been handed to staged_sync's try yet, so a failure here removes the
         # partly filled copy itself; non-I/O exceptions are raised again unchanged.
-        shutil.rmtree(holder, ignore_errors=True)
+        _remove_staging(holder)
         raise
     return staging
+
+
+def _remove_staging(holder):
+    """Remove one attempt's private staging directory, restoring owner permissions on it first.
+
+    Copied vendored directories keep their original modes, so a read-only directory such as
+    `0o555` must gain owner `rwx` before `rmtree` can unlink its contents. Only real directories
+    under `holder` are adjusted; symlinks are never followed.
+    """
+    root = _open_dir_writable(None, holder)
+    if root is None:
+        return
+    try:
+        stack = [(root, iter(os.listdir(root)))]
+    except OSError:
+        os.close(root)
+        shutil.rmtree(holder, ignore_errors=True)
+        return
+    try:
+        while stack:
+            current, names = stack[-1]
+            try:
+                name = next(names)
+            except StopIteration:
+                stack.pop()
+                os.close(current)
+                continue
+            child = _open_dir_writable(current, name)
+            if child is None:
+                continue
+            try:
+                stack.append((child, iter(os.listdir(child))))
+            except OSError:
+                os.close(child)
+    finally:
+        while stack:
+            os.close(stack.pop()[0])
+    shutil.rmtree(holder, ignore_errors=True)
+
+
+def _open_dir_writable(parent_fd, name):
+    """Open real directory `name` (relative to `parent_fd` when given) with owner `rwx`.
+
+    Returns the open directory descriptor, or `None` if `name` is missing, unreadable, or not a
+    real directory. Never follows symlinks.
+    """
+    try:
+        st = (os.lstat(name) if parent_fd is None
+              else os.stat(name, dir_fd=parent_fd, follow_symlinks=False))
+    except OSError:
+        return None
+    if not stat.S_ISDIR(st.st_mode):
+        return None
+    mode = stat.S_IMODE(st.st_mode)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        fd = os.open(name, flags) if parent_fd is None else os.open(name, flags, dir_fd=parent_fd)
+    except OSError as error:
+        if error.errno not in (errno.EACCES, errno.EPERM) or (mode & 0o700) == 0o700:
+            return None
+        try:
+            if parent_fd is None:
+                os.chmod(name, mode | 0o700)
+                fd = os.open(name, flags)
+            else:
+                os.chmod(name, mode | 0o700, dir_fd=parent_fd)
+                fd = os.open(name, flags, dir_fd=parent_fd)
+        except OSError:
+            return None
+    try:
+        opened = os.fstat(fd)
+        opened_mode = stat.S_IMODE(opened.st_mode)
+        if (opened_mode & 0o700) != 0o700:
+            os.fchmod(fd, opened_mode | 0o700)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
 
 
 def _copytree_error(action, fallback_path, error, holder=None):
