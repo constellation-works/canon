@@ -6,6 +6,7 @@ remote, so `canon status --clones` reads it at origin/agent-main.
 """
 
 import datetime
+import errno
 import json
 import os
 import shutil
@@ -823,6 +824,33 @@ exec '%s' "$@"
         self.assertIn("§R2 (review)", self.task(task_id)["comments"][-1]["message"])
         self.assertEqual(self.refused(self.app, "gap", request)["code"], "already_recorded")
         self.assertEqual(len(self.load_db()["frictions"]), 1)
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes through permissions")
+    def test_a_lock_file_that_cannot_be_opened_is_a_typed_refusal_in_every_tool(self):
+        """Guards the shared lock's answer (STD-04 §R25): the state path can hold a credential."""
+        token = "ghp_" + "A" * 20
+        self.state = self.mkdir("state-" + token)
+        task_id = self.add_task(status="review", context_files=["file:src/main.rs"])
+        miss = {"rule": "STD-01@1 §R2", "text": "x", "miss": {"task_id": task_id}}
+        locks = self.mkdir("state-" + token, "locks")
+        os.chmod(locks, 0o500)
+        self.addCleanup(os.chmod, locks, 0o700)
+        for tool, name, workspace, request in (
+                ("sync", "sync", self.app, {}), ("drift", "drift", self.app, {}),
+                ("misses", "misses", self.app, {}), ("gap", "bind", self.app, miss),
+                ("intake", "intake", self.canon_dir, {})):
+            with self.subTest(tool):
+                error = self.refused(workspace, tool, request)
+                self.assertEqual((error["code"], error["retryable"]), ("io_failed", False))
+                self.assertEqual((error["detail"]["errno"], error["detail"]["code"]),
+                                 (errno.EACCES, "EACCES"))
+                self.assertIn("state-***/locks/%s-" % name, error["message"])
+                self.assertNotIn(token, json.dumps(error))
+        record = self.ok(self.app, "sync", {"preflight": True})["preflight"]
+        self.assertEqual((record["ready"], record["hold"]["code"]), (False, "io_failed"))
+        self.assertIn("check ownership and permissions", record["hold"]["route"])
+        self.assertNotIn(token, json.dumps(record))
+        self.assertEqual(self.load_db()["frictions"], [])
 
     def test_misses_files_each_not_cited_finding(self):
         task_id = self.add_task(status="review", context_files=["file:src/main.rs"])

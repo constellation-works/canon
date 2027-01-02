@@ -5,6 +5,7 @@ import copy
 import errno
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -1229,6 +1230,181 @@ class SyncStaging(unittest.TestCase):
             "error": {"code": "sync_locked", "message": locked.message, "retryable": True},
         })
 
+    SECRET_TEXT = "https://reader:hunter2@host.example/c.git token=abc123"
+
+    def respond(self, preflight=False, before_write_back=lambda staged: None):
+        """`cli.respond` for a sync to a canon that rewrites the vendored file and AGENTS.md.
+        `before_write_back` gets the staging copy once canon is done with it."""
+        def canon(_, args, cwd=None, **__):
+            if args[0] == "sync":
+                for name, text in ((self.VENDORED_FILE, "new\n"), ("AGENTS.md", "# A, longer\n")):
+                    with open(os.path.join(cwd, name), "w") as handle:
+                        handle.write(text)
+                before_write_back(cwd)
+            return ({"path": "docs/standards", "instruction_file": "AGENTS.md", "exit": 0,
+                     "commit": self.COMMIT}, [], None)[:3 if args[0] == "check" else 2]
+
+        with mock.patch.dict(os.environ, {"ORBIT_PLUGIN_STATE": self.state}), \
+                mock.patch.object(context.Canon, "call", canon):
+            return cli.respond("sync", {"preflight": preflight, "canon_commit": self.COMMIT},
+                               {"canon_root": self.root, "canon_ref": self.COMMIT},
+                               {"workspace_root": self.root})
+
+    def failing_open(self, fails):
+        """Patches `open` in sync.py: `fails(path, mode)` is an error to raise, or None."""
+        def opened(path, mode="r", *args, **kwargs):
+            error = fails(path, mode)
+            if error is not None:
+                raise error
+            return open(path, mode, *args, **kwargs)
+        return mock.patch.object(sync, "open", opened, create=True)
+
+    def test_a_comparison_that_fails_holds_a_preflight_and_writes_nothing(self):
+        vendored = os.path.join(self.root, self.VENDORED_FILE)
+        with self.failing_open(lambda path, _: OSError(
+                errno.EIO, self.SECRET_TEXT, path) if path == vendored else None):
+            held, refused = self.respond(preflight=True), self.respond()
+        hold = held["output"]["preflight"]["hold"]
+        self.assertEqual(schema.validate(schema.load("sync.response"), held["output"]), [])
+        self.assertEqual((hold["code"], hold["route"]),
+                         ("io_failed", sync.ROUTES["io_failed"] + sync.NEVER))
+        self.assertIn(vendored, hold["reason"])
+        self.assertNotIn("partly changed", hold["reason"])
+        self.assertEqual(refused["error"]["code"], "io_failed")
+        self.assertIn("partly changed", refused["error"]["message"])
+        for secret in ("hunter2", "abc123"):
+            self.assertNotIn(secret, json.dumps([held, refused]))
+        self.assertEqual((self.read(self.VENDORED_FILE), self.read("AGENTS.md")),
+                         ("std\n", "# A\n"))
+        self.assertEqual(self.staging_left(), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes through permissions")
+    def test_a_write_back_that_stops_says_so_and_the_next_sync_finishes_it(self):
+        """Nothing here is half written: each stops before a file's own bytes change."""
+        os.remove(os.path.join(self.root, "AGENTS.md"))
+        os.symlink("docs/agents.md", os.path.join(self.root, "AGENTS.md"))
+        standards = os.path.join(self.root, "docs", "standards")
+
+        def reshape(staged):
+            """canon drops the folder `old` and makes the file `shape` a folder."""
+            top = os.path.join(staged, "docs", "standards")
+            shutil.rmtree(os.path.join(top, "old"), ignore_errors=True)
+            if os.path.isfile(os.path.join(top, "shape")):
+                os.remove(os.path.join(top, "shape"))
+                os.mkdir(os.path.join(top, "shape"))
+                with open(os.path.join(top, "shape", "new.md"), "w") as handle:
+                    handle.write("new\n")
+
+        for name, locked, mode, path in (
+                ("replace", os.path.dirname(self.VENDORED_FILE), 0o500, self.VENDORED_FILE),
+                ("remove", "docs/standards/old", 0o500, "docs/standards/old/old.md"),
+                ("file to folder", "docs/standards", 0o500, "docs/standards/shape/new.md"),
+                ("instruction file", "docs/agents.md", 0o400, "docs/agents.md")):
+            with self.subTest(name):
+                shutil.rmtree(standards)
+                for directory in ("STD-01", "old"):
+                    os.makedirs(os.path.join(standards, directory))
+                for file, text in ((self.VENDORED_FILE, "std\n"), ("docs/agents.md", "# A\n"),
+                                   ("docs/standards/old/old.md", "old\n"),
+                                   ("docs/standards/shape", "a file\n")):
+                    with open(os.path.join(self.root, file), "w") as handle:
+                        handle.write(text)
+                locked = os.path.join(self.root, locked)
+                usual = os.stat(locked).st_mode & 0o777
+
+                def stop(staged, locked=locked, mode=mode):
+                    reshape(staged)
+                    os.chmod(locked, mode)
+
+                try:
+                    error = self.respond(before_write_back=stop)["error"]
+                finally:
+                    os.chmod(locked, usual)
+                self.assertEqual((error["code"], error["retryable"]), ("io_failed", False))
+                self.assertEqual(error["detail"], {"path": os.path.join(self.root, path),
+                                                   "errno": errno.EACCES, "code": "EACCES"})
+                self.assertIn(os.path.join(self.root, path), error["message"])
+                self.assertIn("may be partly changed", error["message"])
+                self.assertIn("run canon.sync again", error["message"])
+                self.assertNotIn("damaged", error["message"])
+                self.assertEqual(self.staging_left(), [])
+                self.assertTrue(self.respond(before_write_back=reshape)["ok"])
+                self.assertEqual((self.read(self.VENDORED_FILE), self.read("docs/agents.md"),
+                                  self.read("docs/standards/shape/new.md")),
+                                 ("new\n", "# A, longer\n", "new\n"))
+                self.assertEqual(sorted(os.listdir(standards)), ["STD-01", "shape"])
+
+    def test_empty_folders_that_cannot_be_listed_are_a_failed_write_back(self):
+        """The third walk, after the two listings, looks for folders to remove."""
+        walked, walk = [], os.walk
+
+        def third_fails(top, onerror=None, **options):
+            walked.append(top)
+            if len(walked) == 3 and onerror is not None:
+                onerror(OSError(errno.EACCES, "Permission denied", top))
+            return walk(top, onerror=onerror, **options)
+
+        with mock.patch.object(sync.os, "walk", third_fails):
+            out = self.respond()
+        self.assertEqual(walked[1:], [os.path.join(self.root, "docs", "standards")] * 2)
+        self.assertEqual(out.get("error", {}).get("code"), "io_failed", out)
+        self.assertIn("may be partly changed", out["error"]["message"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads through permissions")
+    def test_a_folder_that_cannot_be_read_stops_a_sync_before_it_writes_or_removes(self):
+        """Left out of a list, a staged folder's files would be removed from the workspace, and a
+        workspace folder's stale files would stay. `0o300` cannot be listed, `0o400` cannot be
+        looked into."""
+        folder = os.path.dirname(self.VENDORED_FILE)
+        for side, mode in (("workspace", 0o300), ("workspace", 0o400), ("staged", 0o300)):
+            for preflight in (True, False):
+                with self.subTest(side, mode=oct(mode), preflight=preflight):
+                    locked = []
+
+                    def lock(staged, side=side, mode=mode, locked=locked):
+                        locked.append(os.path.join(staged if side == "staged" else self.root,
+                                                   folder))
+                        os.chmod(locked[0], mode)
+
+                    try:
+                        out = self.respond(preflight=preflight, before_write_back=lock)
+                    finally:
+                        if os.path.isdir(locked[0]):
+                            os.chmod(locked[0], 0o755)
+                    if preflight:
+                        self.assertFalse(out["output"]["preflight"]["ready"], out)
+                        error = out["output"]["preflight"]["hold"]
+                        self.assertIn("check ownership and permissions", error["route"])
+                    else:
+                        error = out["error"]
+                        self.assertIn("may be partly changed", error["message"])
+                    self.assertEqual(error["code"], "io_failed")
+                    self.assertEqual((self.read(self.VENDORED_FILE), self.read("AGENTS.md")),
+                                     ("std\n", "# A\n"))
+
+    def test_an_instruction_file_that_stops_half_written_is_reported_as_damaged(self):
+        """canon keeps what stands outside its block, so the next sync would keep the damage."""
+        os.rename(os.path.join(self.root, "AGENTS.md"), os.path.join(self.root, "docs/agents.md"))
+        os.symlink("docs/agents.md", os.path.join(self.root, "AGENTS.md"))
+        target = os.path.join(self.root, "docs", "agents.md")
+
+        class Full(io.FileIO):
+            def truncate(self, size=None):
+                raise OSError(errno.ENOSPC, SyncStaging.SECRET_TEXT)
+
+        def opened(path, mode="r", *args, **kwargs):
+            return Full(path, mode) if mode == "r+b" else open(path, mode, *args, **kwargs)
+
+        with mock.patch.object(sync, "open", opened, create=True):
+            error = self.respond()["error"]
+        self.assertEqual((error["code"], error["detail"]), (
+            "io_failed", {"path": target, "errno": errno.ENOSPC, "code": "ENOSPC"}))
+        for words in (target, "may be damaged", "not committed can be lost", "block_malformed"):
+            self.assertIn(words, error["message"])
+        for secret in ("hunter2", "abc123"):
+            self.assertNotIn(secret, json.dumps(error))
+        self.assertEqual(self.staging_left(), [])
+
     def test_a_successful_sync_and_preflight_write_what_changed_and_leave_no_directory(self):
         payload = {"path": "docs/standards", "instruction_file": "AGENTS.md",
                    "commit": self.COMMIT, "url": "https://example.invalid/canon",
@@ -1277,6 +1453,21 @@ class DurableWrite(unittest.TestCase):
             with open(path, "rb") as handle:
                 self.assertEqual(handle.read(), b"new")
             self.assertEqual(os.listdir(tmp), ["record.json"])
+
+
+class Lock(unittest.TestCase):
+    def test_a_lock_another_call_holds_keeps_its_code_and_retry(self):
+        with tempfile.TemporaryDirectory() as state, \
+                mock.patch.dict(os.environ, {"ORBIT_PLUGIN_STATE": state}), \
+                mock.patch.object(context, "LOCK_WAIT_SECONDS", 0):
+            ctx = context.Context({"inbox_scope": "x"}, "/srv/app", canon=mock.Mock(),
+                                  orbit=mock.Mock())
+            for name in ("sync", "drift", "bind", "intake", "misses"):
+                with self.subTest(name), ctx.lock(name):
+                    with self.assertRaises(ToolError) as caught, ctx.lock(name):
+                        self.fail("the lock was taken twice")
+                    self.assertEqual((caught.exception.code, caught.exception.retryable),
+                                     (name + "_locked", True))
 
 
 class SyncWriteBack(unittest.TestCase):

@@ -34,7 +34,7 @@ import tempfile
 import unicodedata
 
 from .. import durable
-from ..errors import ToolError
+from ..errors import ToolError, inside, io_error, io_failed, redact
 
 VENDORED = "docs/standards"
 INSTRUCTION = "AGENTS.md"
@@ -100,6 +100,15 @@ IO_ROUTES = {
     errno.EPERM: IO_PERMISSION,
     errno.EROFS: IO_READ_ONLY,
 }
+# What a real sync's write-back error adds. Each file is compared again by the next sync, so it
+# finishes the job, except in an instruction file that stopped half written: canon keeps every
+# byte outside its block, so the next sync would keep the damage there.
+PARTLY_CHANGED = (". The workspace may be partly changed. Clear the cause, then run canon.sync "
+                  "again to finish it.")
+DAMAGED = (". This file may be damaged, also outside canon's block, and other files may be "
+           "changed. Another sync may not repair it: it can answer ok and keep the damage, or "
+           "refuse block_malformed. First compare the file with its last commit and restore it; edits "
+           "that were not committed can be lost. Then clear the cause and run canon.sync again.")
 # A shallow clone when `canon_mirrors` is set: the commit is confirmed in the mirror there, never
 # from canon_root's refs, so a shallow clone that refuses is that mirror. `canon fetch` clones
 # whole, so the source is usually the shallow one, and a fresh fetch helps once it is complete.
@@ -109,17 +118,6 @@ SHALLOW_MIRROR = (
     "there first with `git fetch --unshallow`. Then remove that mirror's directory, the one the "
     "reason names, and run `canon fetch` as the account whose data directory [plugins.canon] "
     "canon_mirrors names. Then run canon.drift again.")
-# What a reason must not carry: a URL's user information, a credential-looking assignment and
-# the shapes of GitHub tokens.
-_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s]+@")
-# A header value ends at the first line break without a continuation.
-_AUTHORIZATION = re.compile(
-    r"(?i)\b(authorization[ \t]*[:=][ \t]*)[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*")
-_ASSIGNED = re.compile(
-    r"(?i)\b(token|password|passwd|secret|authorization|bearer|access_token|private_token)"
-    r"(\s*[:=]\s*|\s+)(?:(?:bearer|basic|token)\s+)?\S+")
-_TOKEN = re.compile(r"\b(gh[opsur]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})\b")
-
 
 def run(request, ctx):
     canon_root = ctx.canon_root()
@@ -257,14 +255,6 @@ def owner_route(code, mirrors, detail=None):
     return ROUTES.get(code, DEFAULT_ROUTE)
 
 
-def redact(text):
-    """`text` with a URL's user information, credential assignments and tokens replaced."""
-    text = _USERINFO.sub(r"\1***@", text)
-    text = _AUTHORIZATION.sub(r"\1***", text)
-    text = _ASSIGNED.sub(lambda match: match.group(1) + match.group(2) + "***", text)
-    return _TOKEN.sub("***", text)
-
-
 def _utc(seconds):
     moment = datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc)
     return moment.replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -288,14 +278,14 @@ def _stage(ctx, root):
         with open(config, "rb") as handle:
             names = file_names(root) if b"profile" in handle.read() else []
     except OSError as error:
-        raise _io_error("read canon.toml", config, error) from error
+        raise io_error("read canon.toml", config, error) from error
     parent = os.path.join(ctx.state, "sync")
     try:
         os.makedirs(parent, mode=0o700, exist_ok=True)
         holder = tempfile.mkdtemp(prefix="stage-", dir=parent)
     except OSError as error:
         # mkdtemp's error names the directory it could not make, so the owner gets its parent.
-        raise _io_error("create staging directory", parent, error, holder=parent) from error
+        raise io_error("create staging directory", parent, error, holder=parent) from error
     action = "create staging directory"
     try:
         staging = os.path.join(holder, "repo")
@@ -320,49 +310,13 @@ def _stage(ctx, root):
         raise _copytree_error(action, parent, error, holder=holder) from error
     except OSError as error:
         shutil.rmtree(holder, ignore_errors=True)
-        raise _io_error(action, parent, error, holder=holder) from error
+        raise io_error(action, parent, error, holder=holder) from error
     except BaseException:
         # Nothing has been handed to staged_sync's try yet, so a failure here removes the
         # partly filled copy itself; non-I/O exceptions are raised again unchanged.
         shutil.rmtree(holder, ignore_errors=True)
         raise
     return staging
-
-
-def _inside(path, top):
-    return top is not None and isinstance(path, str) and (
-        path == top or path.startswith(top + os.sep))
-
-
-def _io_failed(message, detail):
-    """A typed `io_failed` `ToolError` with credentials removed from its message and detail.
-
-    A path and the system's error text can hold one. A sync answers with this error as it is,
-    while a preflight's hold redacts again, which changes nothing. Lines stay apart here: `redact`
-    reads an Authorization continuation by them.
-    """
-    return ToolError("io_failed", redact(message), detail={
-        key: redact(value) if isinstance(value, str) else value for key, value in detail.items()})
-
-
-def _io_error(action, fallback_path, error, holder=None):
-    """Wrap an `OSError` as a typed `io_failed` `ToolError` with resolved path and errno."""
-    raw_name = error.filename
-    path = os.fsdecode(raw_name) if isinstance(raw_name, (str, bytes, os.PathLike)) else fallback_path
-    if _inside(path, holder):
-        # `holder` is removed on cleanup, so point the owner at its surviving parent directory.
-        path = fallback_path
-    if error.errno is not None and error.strerror:
-        reason = "[Errno %d] %s" % (error.errno, error.strerror)
-    else:
-        reason = str(error) if holder is None else str(error).replace(holder, fallback_path)
-    detail = {"path": str(path)}
-    if error.errno is not None:
-        detail["errno"] = error.errno
-        name = errno.errorcode.get(error.errno)
-        if name:
-            detail["code"] = name
-    return _io_failed("cannot %s (%s): %s" % (action, path, reason), detail)
 
 
 def _copytree_error(action, fallback_path, error, holder=None):
@@ -373,13 +327,13 @@ def _copytree_error(action, fallback_path, error, holder=None):
         if holder is not None and isinstance(reason, str):
             reason = reason.replace(holder, fallback_path)
         path = ("%s -> %s" % (src, fallback_path)
-                if isinstance(src, str) and not _inside(src, holder) else fallback_path)
-        return _io_failed("cannot %s (%s): %s" % (action, path, reason),
+                if isinstance(src, str) and not inside(src, holder) else fallback_path)
+        return io_failed("cannot %s (%s): %s" % (action, path, reason),
                           {"path": str(fallback_path), "count": len(errors)})
     detail_text = str(error)
     if holder is not None:
         detail_text = detail_text.replace(holder, fallback_path)
-    return _io_failed("cannot %s (%s): %s" % (action, fallback_path, detail_text),
+    return io_failed("cannot %s (%s): %s" % (action, fallback_path, detail_text),
                       {"path": str(fallback_path)})
 
 
@@ -390,7 +344,7 @@ def file_names(root):
     a control character. A link is never followed and nothing is opened but directories.
     """
     def failed(error):
-        raise _io_error("list the workspace's files", root, error)
+        raise io_error("list the workspace's files", root, error)
 
     def listed(name):
         return (name.lower() != ".git" and name != ".DS_Store" and "\\" not in name
@@ -433,52 +387,84 @@ def write_back(staging, root, apply=True):
     """Make the workspace's vendored directory and instruction file equal the staging copy's.
 
     Returns the changed and removed paths, relative to the workspace. Without `apply` it only
-    compares, and writes nothing.
+    compares, and writes nothing. A filesystem error is `io_failed` and names the workspace's file,
+    never a staged one. With `apply` it also says how the owner gets a whole sync.
     """
     changed, removed = [], []
     source_dir, target_dir = os.path.join(staging, VENDORED), os.path.join(root, VENDORED)
-    wanted = _files(source_dir)
-    present = _files(target_dir)
-    for relative in sorted(wanted):
-        source, target = os.path.join(source_dir, relative), os.path.join(target_dir, relative)
-        if relative in present and _same(source, target):
-            continue
+    at = target_dir
+    try:
+        wanted = _files(source_dir)
+        present = _files(target_dir)
+        for relative in sorted(wanted):
+            source, at = os.path.join(source_dir, relative), os.path.join(target_dir, relative)
+            if relative in present and _same(source, at):
+                continue
+            if apply:
+                _replace(source, at, target_dir)
+            changed.append(VENDORED + "/" + relative)
+        for relative in sorted(set(present) - set(wanted), reverse=True):
+            at = os.path.join(target_dir, relative)
+            if apply and _is_file(at):
+                os.remove(at)
+            removed.append(VENDORED + "/" + relative)
+        at = target_dir
         if apply:
-            _replace(source, target, target_dir)
-        changed.append(VENDORED + "/" + relative)
-    for relative in sorted(set(present) - set(wanted), reverse=True):
-        path = os.path.join(target_dir, relative)
-        if apply and os.path.isfile(path):
-            os.remove(path)
-        removed.append(VENDORED + "/" + relative)
-    if apply:
-        _prune(target_dir)
-    source = os.path.join(staging, INSTRUCTION)
-    target = instruction_target(root)
-    if not _same(source, target):
+            _prune(target_dir)
+        source = os.path.join(staging, INSTRUCTION)
+        at = instruction_target(root)
+        if not _same(source, at):
+            if apply:
+                _write_in_place(source, at)
+            changed.append(os.path.relpath(at, root).replace(os.sep, "/"))
+    except OSError as error:
+        refused = io_error("write this file back" if apply else "compare this file", at, error,
+                           holder=os.path.dirname(staging), named=False)
         if apply:
-            _write_in_place(source, target)
-        changed.append(os.path.relpath(target, root).replace(os.sep, "/"))
+            refused.message += PARTLY_CHANGED
+        raise refused from error
     return changed, removed
 
 
 def _write_in_place(source, target):
-    """Rewrite `target` with `source`'s bytes through its single-file grant: no rename."""
+    """Rewrite `target` with `source`'s bytes through its single-file grant: no rename. An error
+    once it is open can leave it half written, which the `io_failed` then says."""
     with open(source, "rb") as handle:
         data = handle.read()
-    with open(target, "r+b") as handle:
-        handle.write(data)
-        handle.truncate()
-        handle.flush()
-        os.fsync(handle.fileno())
+    handle = open(target, "r+b")
+    try:
+        with handle:
+            handle.write(data)
+            handle.truncate()
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError as error:
+        refused = io_error("finish writing this file", target, error, named=False)
+        refused.message += DAMAGED
+        raise refused from error
+
+
+def _raise(error):
+    """`os.walk` leaves out a directory it cannot list; here that is an error."""
+    raise error
+
+
+def _is_file(path):
+    """Whether a regular file, not a link, stands at `path`. Unlike `os.path.isfile`, a path that
+    cannot be looked at is an error, never a missing file."""
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def _files(top):
+    """Every file under `top`, complete or an error: a file that is not listed here is removed."""
     found = {}
-    for directory, dirs, names in os.walk(top):
+    for directory, dirs, names in os.walk(top, onerror=_raise):
         for name in dirs + names:
             path = os.path.join(directory, name)
-            if os.path.islink(path):
+            if stat.S_ISLNK(os.lstat(path).st_mode):
                 raise ToolError("vendored_link", "%s is a link; a vendored copy holds none" % path)
         for name in names:
             path = os.path.join(directory, name)
@@ -487,7 +473,7 @@ def _files(top):
 
 
 def _same(left, right):
-    if not os.path.isfile(right) or os.path.islink(right):
+    if not _is_file(right):
         return False
     if (os.stat(left).st_mode & 0o777) != (os.stat(right).st_mode & 0o777):
         return False
@@ -519,7 +505,7 @@ def _make_dirs(parent, top):
 
 
 def _prune(top):
-    for directory, _, _ in sorted(os.walk(top), key=lambda item: -len(item[0])):
+    for directory, _, _ in sorted(os.walk(top, onerror=_raise), key=lambda item: -len(item[0])):
         if directory != top and not os.listdir(directory):
             os.rmdir(directory)
 
