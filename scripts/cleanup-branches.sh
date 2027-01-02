@@ -2181,7 +2181,6 @@ keep_damaged_worktree() {
   local wt_git_dir held
   local reported_submodule=0
 
-  keep_missing_worktrees=1
   kept_damaged_paths+=("$wt_path")
 
   if ! find_worktree_git_dir "$wt_path"; then
@@ -2231,14 +2230,12 @@ prune_missing_worktree() {
   local changed wt_git_dir held wt_base pin_name pin_what
 
   if ! changed=$(selection_unchanged "$wt_path" "$branch"); then
-    keep_missing_worktrees=1
     record_kept_item worktree "$wt_path" \
       "selected worktree changed since discovery ($changed); keeping: $wt_path"
     return 0
   fi
 
   if ! find_worktree_git_dir "$wt_path"; then
-    keep_missing_worktrees=1
     record_kept_item worktree "$wt_path" \
       "failed to locate missing worktree git directory; keeping: $wt_path"
     return 0
@@ -2246,7 +2243,6 @@ prune_missing_worktree() {
   wt_git_dir=$found_wt_git_dir
 
   if ! missing_index_is_clean "$wt_git_dir"; then
-    keep_missing_worktrees=1
     record_kept_item worktree "$wt_path" \
       "missing worktree index has staged or unreadable state; keeping: $wt_path"
     return 0
@@ -2256,7 +2252,6 @@ prune_missing_worktree() {
     checked_module_gitdirs=()
     held_submodules=()
     if ! add_held_module_gitdirs "$wt_git_dir/modules" "$wt_path" ""; then
-      keep_missing_worktrees=1
       record_kept_item worktree "$wt_path" "failed to read submodules; keeping: $wt_path"
       return 0
     fi
@@ -2264,7 +2259,6 @@ prune_missing_worktree() {
       for held in "${held_submodules[@]}"; do
         warn "keeping worktree for unsaved work in submodule: $wt_path/$held"
       done
-      keep_missing_worktrees=1
       record_kept_item worktree "$wt_path"
       return 0
     fi
@@ -2289,33 +2283,28 @@ prune_missing_worktree() {
       pin_what="detached HEAD, worktree: $wt_path"
     fi
     if ! preserve_unmerged_tip "$pin_name" "$wt_base" "$pin_what"; then
-      keep_missing_worktrees=1
       record_kept_item worktree "$wt_path"
       return 0
     fi
   elif head_is_unborn "$wt_git_dir"; then
     wt_base="" # unborn branch: no commit to lose
   else
-    keep_missing_worktrees=1
     record_kept_item worktree "$wt_path" "failed to read worktree HEAD; keeping: $wt_path"
     return 0
   fi
 
   if ! changed=$(selection_unchanged "$wt_path" "$branch" "$wt_base"); then
-    keep_missing_worktrees=1
     record_kept_item worktree "$wt_path" \
       "selected worktree changed since discovery ($changed); keeping: $wt_path"
     return 0
   fi
   if [[ -e "$wt_path" ]]; then
-    keep_missing_worktrees=1
     record_kept_item worktree "$wt_path" \
       "missing worktree reappeared before pruning; keeping: $wt_path"
     return 0
   fi
 
   if ! missing_index_is_clean "$wt_git_dir"; then
-    keep_missing_worktrees=1
     record_kept_item worktree "$wt_path" \
       "missing worktree index changed or is unreadable; keeping: $wt_path"
     return 0
@@ -2323,7 +2312,6 @@ prune_missing_worktree() {
 
   echo "Pruning missing worktree: $wt_path (branch: ${branch:-detached})"
   if ! git worktree remove --force "$wt_path" </dev/null; then
-    keep_missing_worktrees=1
     record_kept_item worktree "$wt_path" "failed to prune missing worktree: $wt_path"
   fi
 }
@@ -2426,13 +2414,10 @@ wt_prunable=(${wt_rec_prunable[@]+"${wt_rec_prunable[@]}"})
 # Branches checked out in the trees that are kept; git refuses to delete them.
 kept_branches=()
 selected_wt_indices=()
-has_unselected_missing=0
 
 for ((wt_idx = 0; wt_idx < ${#wt_paths[@]}; wt_idx++)); do
   wt_path=${wt_paths[wt_idx]}
   branch=${wt_branches[wt_idx]}
-  locked=${wt_locked[wt_idx]}
-  prunable=${wt_prunable[wt_idx]}
   # Skip the invoking tree and the primary worktree, and keep their branches
   if resolve_canonical_dir "$wt_path"; then
     resolved_path=$canonical_dir_path
@@ -2443,21 +2428,11 @@ for ((wt_idx = 0; wt_idx < ${#wt_paths[@]}; wt_idx++)); do
     if [[ -n "$branch" ]]; then
       kept_branches+=("$branch")
     fi
-    if [[ "$wt_path" != "$primary_path" && "$locked" -eq 0 ]] &&
-      [[ "$prunable" -eq 1 || ! -e "$wt_path" ||
-        (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
-      has_unselected_missing=1
-    fi
     continue
   fi
 
   # Skip if branch is main or agent-main (detached worktrees have no branch)
   if [[ "$branch" == "main" || "$branch" == "agent-main" ]]; then
-    if [[ "$locked" -eq 0 ]] &&
-      [[ "$prunable" -eq 1 || ! -e "$wt_path" ||
-        (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
-      has_unselected_missing=1
-    fi
     continue
   fi
 
@@ -2736,7 +2711,6 @@ detached_idx=0
 patch_dir=""
 patch_idx=0
 saved_files=0
-keep_missing_worktrees=$has_unselected_missing
 kept_damaged_paths=()
 simulated_removed_paths=()
 remaining_wt_indices=()
