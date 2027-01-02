@@ -4,7 +4,7 @@ summary: Command reference for canon lint, checking a canon, adopter declaration
 reader: "Someone writing a canon, or keeping an adopter's canon.toml in order"
 question: "How do I check that a canon or an adopter's declaration follows the format, and what does each row of the report mean?"
 created_date: 2026-12-10
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 ---
 
 # Lint
@@ -118,11 +118,12 @@ directory, with the access of the user running it.
 
 ## A canon `lint` cannot read
 
-Some problems stop `lint` from reading the canon. One is a failure, and the rest are rows:
+Some problems stop `lint` from reading the canon. The first two are failures, and the rest are rows:
 
 | Case | Result |
 |---|---|
 | DIR holds no `canon.toml` | Fails with `canon_not_found` |
+| DIR is a file, without `--rev` | Fails with `path_not_directory` |
 | A well-formed `path` names no directory beneath DIR | A `layout_missing` row |
 | An unsafe `path`: empty, absolute, with a `.`, `..` or `.git` segment, or with a control character | A `config_invalid` row |
 | A `canon.toml` that is not UTF-8 | A `config_invalid` row; the standards are not read |

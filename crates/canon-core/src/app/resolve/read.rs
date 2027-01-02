@@ -182,7 +182,8 @@ pub(super) fn load(root: &Path) -> Result<Loaded, Error> {
         .adopt;
     let tree = match worktree.tree(&adopt.path) {
         Ok(tree) => tree,
-        Err(WorktreeError::NotFound { .. } | WorktreeError::NotDirectory { .. }) => {
+        // A file there is refused as one: a sync would not replace it.
+        Err(WorktreeError::NotFound { .. }) => {
             return Err(refused(Refusal::NotSynced { path: adopt.path }));
         }
         Err(err) => return Err(err.into()),

@@ -4,7 +4,7 @@ summary: Command reference for canon resolve, finding which adopted standards, s
 reader: "Someone checking which adopted standards, subgroups and rules bind a change, task or citation"
 question: "How does canon resolve determine which adopted standards and rules bind your paths, tags, text or topic?"
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2027-01-01
 ---
 
 # Resolve
@@ -137,5 +137,6 @@ Each problem below adds an entry to `errors` and prints a warning on stderr whil
 |---|---|---|
 | Lint code (`adopt_not_declared`, `config_invalid`, etc.) | 1 | `[adopt]` declaration is missing or rejected by `canon lint` |
 | `not_synced` | 1 | Nothing is vendored at `[adopt] path` |
+| `path_not_directory` | 1 | DIR, `[adopt] path` or a directory above it is a file; the message names that file |
 | `format_unsupported` | 1 | Vendored `canon.lock` uses a format this tool does not read |
 | `as_of_invalid` | 2 | `--as-of` is not a valid `YYYY-MM-DD` date |

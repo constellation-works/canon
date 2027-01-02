@@ -107,7 +107,7 @@ other than Linux and macOS, and triggers the undo described there.
 |---|---|
 | `canon_exists` | A target such as `canon.toml` or `_template/` already exists when `init` checks or publishes it, or the staging directory's name holds a file or directory that is not a link |
 | `config_invalid` | The name or the path is not one the format accepts ([above](#names-and-paths-init-accepts)) |
-| `path_not_directory` | DIR is a file |
+| `path_not_directory` | DIR, or a directory on the way to a target, is a file; the message names that file |
 | `path_link` | DIR, the template directory or a directory on the way to a target is a link, a dangling link included, or the staging directory's name is a link, a dangling link included |
 | `io_failed` | A write failed, or the filesystem cannot rename the template into place without the risk of replacing something ([above](#how-init-writes)) |
 | `rollback_failed` | A write failed, and `init` could not check, remove or sync everything it had created ([above](#how-init-writes)) |

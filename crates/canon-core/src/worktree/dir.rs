@@ -135,9 +135,9 @@ impl Worktree {
     ///
     /// [`Error::Io`] when the removal fails.
     pub fn remove_root(&self) -> Result<(), Error> {
-        std::fs::remove_dir_all(&self.root).map_err(|source| Error::Io {
+        std::fs::remove_dir_all(&self.root).map_err(|cause| Error::Io {
             path: self.root.display().to_string(),
-            source,
+            cause,
         })
     }
 
@@ -150,9 +150,9 @@ impl Worktree {
     ///
     /// [`Error`] when the removal fails for another reason.
     pub fn remove_empty_root(&self) -> Result<bool, Error> {
-        prune_empty(&self.root).map_err(|source| Error::Io {
+        prune_empty(&self.root).map_err(|cause| Error::Io {
             path: self.root.display().to_string(),
-            source,
+            cause,
         })
     }
 
@@ -269,7 +269,7 @@ impl Worktree {
                 RenameError::Occupied { .. } => self.occupied(to),
                 RenameError::Unsupported { source, .. } => Error::Io {
                     path: to.to_owned(),
-                    source: std::io::Error::new(
+                    cause: std::io::Error::new(
                         source.kind(),
                         format!(
                             "this filesystem cannot rename a directory without the risk of \
@@ -283,7 +283,7 @@ impl Worktree {
                     to.clone_into(&mut dir.path);
                     Error::Io {
                         path: to.to_owned(),
-                        source: kit_cause(err),
+                        cause: kit_cause(err),
                     }
                 }
             })
@@ -365,7 +365,10 @@ impl Worktree {
         let root = self.root.display().to_string();
         match std::fs::symlink_metadata(self.normalized_root()) {
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(source) => Err(Error::Io { path: root, source }),
+            Err(source) => Err(Error::Io {
+                path: root,
+                cause: source,
+            }),
             Ok(meta) if meta.file_type().is_symlink() => Err(Error::Link {
                 component: root.clone(),
                 path: root,
@@ -383,7 +386,7 @@ impl Worktree {
         } else {
             match self.contained(&dir.path) {
                 Ok(full) => full,
-                Err(Error::Link { .. } | Error::NotRegular { .. }) => return Ok(None),
+                Err(Error::Link { .. } | Error::NotDirectory { .. }) => return Ok(None),
                 Err(err) => return Err(err),
             }
         };
@@ -414,7 +417,10 @@ impl Worktree {
         } else {
             dir.path.clone()
         };
-        Error::Io { path, source }
+        Error::Io {
+            path,
+            cause: source,
+        }
     }
 
     /// Why `to` refused a rename: the link there, or whatever else is. The
@@ -443,9 +449,9 @@ impl Worktree {
         let parent = target.parent().ok_or_else(|| Error::OutsideRoot {
             path: to.to_owned(),
         })?;
-        sync_dir(parent).map_err(|source| Error::Io {
+        sync_dir(parent).map_err(|cause| Error::Io {
             path: to.to_owned(),
-            source,
+            cause,
         })
     }
 
@@ -461,9 +467,9 @@ impl Worktree {
                 {
                     builder(access, true)
                         .create(parent)
-                        .map_err(|source| Error::Io {
+                        .map_err(|cause| Error::Io {
                             path: root.clone(),
-                            source,
+                            cause,
                         })?;
                 }
                 match builder(access, false).create(&normalized) {
@@ -471,13 +477,21 @@ impl Worktree {
                     Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {
                         std::fs::symlink_metadata(&normalized)
                     }
-                    Err(source) => return Err(Error::Io { path: root, source }),
+                    Err(source) => {
+                        return Err(Error::Io {
+                            path: root,
+                            cause: source,
+                        });
+                    }
                 }
             }
             metadata => metadata,
         };
         match metadata {
-            Err(source) => Err(Error::Io { path: root, source }),
+            Err(source) => Err(Error::Io {
+                path: root,
+                cause: source,
+            }),
             Ok(meta) if meta.file_type().is_symlink() => Err(Error::Link {
                 component: normalized
                     .file_name()
@@ -605,7 +619,7 @@ pub(crate) fn link_chain(root: &Path) -> Result<Option<LinkChain>, Error> {
     use std::path::Component;
     let io = |path: &Path, source: std::io::Error| Error::Io {
         path: path.display().to_string(),
-        source,
+        cause: source,
     };
     let missing = |source: &std::io::Error| source.kind() == std::io::ErrorKind::NotFound;
     if !root.is_absolute() || root.components().any(|part| part == Component::ParentDir) {

@@ -67,7 +67,10 @@ impl Worktree {
                 path,
                 holder: lock_holder(&dir),
             }),
-            Err(std::fs::TryLockError::Error(source)) => Err(Error::Io { path, source }),
+            Err(std::fs::TryLockError::Error(source)) => Err(Error::Io {
+                path,
+                cause: source,
+            }),
         }
     }
 }

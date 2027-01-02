@@ -212,6 +212,7 @@ fn found(worktree: &Worktree, path: &str) -> Result<Found, Error> {
         Err(
             err @ (WorktreeError::Link { .. }
             | WorktreeError::NotRegular { .. }
+            | WorktreeError::NotDirectory { .. }
             | WorktreeError::TooLarge { .. }),
         ) => Ok(Found::Other(err.to_string())),
         Err(other) => Err(other.into()),

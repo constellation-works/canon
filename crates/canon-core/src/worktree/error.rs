@@ -24,7 +24,8 @@ pub enum Error {
         /// The component that is a link.
         component: String,
     },
-    /// The path names a directory, a device or anything but a regular file.
+    /// The path names a directory, a device or anything but a regular file,
+    /// where a file is needed.
     #[error("{path}: not a regular file")]
     NotRegular {
         /// The path as given.
@@ -40,7 +41,8 @@ pub enum Error {
     /// directory is needed.
     #[error("{path}: not a directory")]
     NotDirectory {
-        /// The path as given.
+        /// What is not a directory: the path as given, the component of it
+        /// that is a file, or the root.
         path: String,
     },
     /// Something is already at the path a rename would create.
@@ -62,12 +64,14 @@ pub enum Error {
         path: String,
     },
     /// The operating system refused or failed.
-    #[error("{path}: {source}")]
+    #[error("{path}: {cause}")]
     Io {
         /// The path as given.
         path: String,
-        /// The underlying error.
-        source: std::io::Error,
+        /// The underlying error. The message holds it, so that text built
+        /// from the message alone names it; it is not named `source`, which
+        /// would also put it in the source chain and print it twice.
+        cause: std::io::Error,
     },
     /// The file changed since the caller read it, so the write was refused.
     #[error("{path}: changed since it was read; nothing was written, so run the command again")]
@@ -145,17 +149,24 @@ impl From<Error> for cw_base::Error {
     }
 }
 
-/// An OS error on `path`, named by what it means for the caller.
+/// An OS error on `path`, named by what it means for the caller. For a file
+/// where a directory is needed, `path` is what is not a directory; a caller
+/// whose path only passes through that file has it named by
+/// [`super::Worktree::contained`].
 pub(super) fn classify(path: &str, source: std::io::Error) -> Error {
     let kind = source.kind();
     let path = path.to_owned();
     if kind == std::io::ErrorKind::NotFound {
         Error::NotFound { path }
-    } else if kind == std::io::ErrorKind::NotADirectory || kind == std::io::ErrorKind::IsADirectory
-    {
+    } else if kind == std::io::ErrorKind::NotADirectory {
+        Error::NotDirectory { path }
+    } else if kind == std::io::ErrorKind::IsADirectory {
         Error::NotRegular { path }
     } else {
-        Error::Io { path, source }
+        Error::Io {
+            path,
+            cause: source,
+        }
     }
 }
 

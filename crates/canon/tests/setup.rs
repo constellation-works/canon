@@ -490,6 +490,64 @@ fn a_symlinked_file_or_directory_is_preserved() {
 }
 
 #[test]
+fn a_file_where_a_directory_belongs_is_preserved_and_named() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    let skill = claude.join("skills/canon");
+    std::fs::create_dir_all(&skill).unwrap();
+    set_mode(skill.parent().unwrap(), 0o755);
+    set_mode(&skill, 0o755);
+    std::fs::write(skill.join("references"), "mine\n").unwrap();
+    let (code, payload) = setup(&fx, &[]);
+    assert_eq!(code, Some(0), "{payload}");
+    let status = statuses(&payload, "claude");
+    assert_eq!(status["skills/canon/SKILL.md"], "created");
+    assert_eq!(status["skills/canon/references/amend.md"], "preserved");
+    let said = "skills/canon/references: not a directory";
+    assert!(payload.to_string().contains(said), "{payload}");
+    assert!(!payload.to_string().contains("not a regular file"));
+    assert_eq!(
+        std::fs::read_to_string(skill.join("references")).unwrap(),
+        "mine\n"
+    );
+}
+
+/// The shell leaves staged files under its own process id, then becomes
+/// `canon`, which so runs as the process that seems to have left them.
+#[cfg(unix)]
+#[test]
+fn staged_files_left_under_the_same_process_id_are_passed_over() {
+    use support::CommandDeadline as _;
+
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    let skill = claude.join("skills/canon");
+    std::fs::create_dir_all(&skill).unwrap();
+    set_mode(skill.parent().unwrap(), 0o755);
+    set_mode(&skill, 0o755);
+    let out = fx
+        .command("sh")
+        .args([
+            "-c",
+            "for n in 0 1 2 3 4 5; do echo left >\"$1/.canon-$$-$n.tmp\" || exit 9; done; \
+             exec \"$2\" setup --json",
+            "sh",
+        ])
+        .arg(&skill)
+        .arg(support::BIN)
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", support::text(&out.stderr));
+    assert!(skill.join("SKILL.md").is_file());
+    let left: Vec<_> = files(&skill)
+        .into_iter()
+        .filter(|(name, _)| name.starts_with(".canon-"))
+        .collect();
+    assert_eq!(left.len(), 6, "{left:?}");
+    assert!(left.iter().all(|(_, bytes)| bytes == b"left\n"), "{left:?}");
+}
+
+#[test]
 fn remove_leaves_a_file_setup_did_not_install() {
     let fx = Fixture::new();
     let claude = home(&fx, ".claude");

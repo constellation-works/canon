@@ -2685,6 +2685,52 @@ fn check_by_rule_reports_unrunnable_or_tampered_copy_as_typed_error() {
     assert_eq!(tampered_error["code"], "check_failed");
 }
 
+/// A stray vendored file whose name holds a backslash or a control character
+/// is refused for what plain `check` reports: nobody listed it.
+#[test]
+fn check_by_rule_reports_a_stray_name_that_is_not_plain_as_plain_check_does() {
+    for name in ["back\\slash.md", "tab\tname.md"] {
+        let fx = Fixture::new();
+        let dir = adopter_for_by_rule(&fx, false);
+        std::fs::write(dir.join("docs/standards").join(name), "stray\n").unwrap();
+
+        let (plain, report, _) = check(&fx, &dir, &[]);
+        let (code, payload, error) = check_by_rule(&fx, &dir);
+
+        assert_eq!(plain, Some(1), "{report}");
+        assert!(
+            report.to_string().contains("is not listed in SHA256SUMS"),
+            "{report}"
+        );
+        assert_eq!(code, Some(1), "{payload} {error}");
+        assert_eq!(error["code"], "check_failed", "{error}");
+        let message = error["error"].as_str().unwrap();
+        assert!(message.contains("is not listed in SHA256SUMS"), "{message}");
+    }
+}
+
+/// A file where the vendored directory belongs is named as what it is not.
+#[test]
+fn check_names_a_vendored_path_that_is_a_file_as_no_directory() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    let vendored = dir.join("docs/standards");
+    std::fs::remove_dir_all(&vendored).unwrap();
+    std::fs::write(&vendored, "a file\n").unwrap();
+
+    for args in [&["check", "--json"][..], &["check", "--by-rule", "--json"]] {
+        let out = run_in_deadline(&fx, &dir, args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "path_not_directory", "{args:?}: {error}");
+        assert_eq!(
+            error["error"], "docs/standards: not a directory",
+            "{args:?}"
+        );
+    }
+}
+
 /// How each mode reports one ending of `check.sh`. Ordinary `check` and its
 /// MCP tool keep the payload, and `check` names how an abnormal ending came
 /// about without the script's own words; `--by-rule`, its MCP tool and

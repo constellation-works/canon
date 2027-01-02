@@ -1013,3 +1013,21 @@ fn baseline_refuses_non_regular_inputs_without_visiting_descendants() {
         assert!(!error.to_string().contains("closed"), "{error}");
     }
 }
+
+#[test]
+fn baseline_refuses_a_stray_name_that_is_not_plain_as_check_reports_it() {
+    let fx = Fixture::new();
+    let source = canon(&fx);
+    let dir = adopter(&fx, &source, false);
+    for name in ["back\\slash.md", "tab\tname.md"] {
+        let stray = dir.join("docs/standards").join(name);
+        std::fs::write(&stray, "stray\n").unwrap();
+        let (code, payload, error) = json_in(&fx, &dir, &["baseline"]);
+        std::fs::remove_file(&stray).unwrap();
+        assert_eq!(code, Some(1), "{name:?}: {error}");
+        assert_eq!(payload, Value::Null);
+        assert_eq!(error["code"], "check_failed", "{name:?}: {error}");
+        let message = error["error"].as_str().unwrap();
+        assert!(message.contains("is not listed in SHA256SUMS"), "{message}");
+    }
+}

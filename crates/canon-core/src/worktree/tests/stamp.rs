@@ -87,6 +87,46 @@ fn a_captured_stamp_detects_a_rewritten_nested_file() {
     );
 }
 
+/// A listing gives names that a caller may not ask for; each is compared like
+/// any other, at the end of a path and above it.
+#[test]
+fn a_captured_stamp_compares_a_recorded_name_that_is_not_plain() {
+    for name in ["back\\slash.md", "tab\tname.md", "back\\dir/a.md"] {
+        let temp = TempRoot::new("CANON").unwrap();
+        let worktree = fixture(&temp);
+        let path = format!("docs/standards/{name}");
+        let full = worktree.root().join(&path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(&full, "one\n").unwrap();
+        let before = worktree.stamp(&PATHS).unwrap();
+        assert_eq!(worktree.changed_since(&before).unwrap(), None, "{name:?}");
+
+        std::fs::write(&full, "longer\n").unwrap();
+        let rewritten = worktree.changed_since(&before).unwrap();
+        assert_eq!(rewritten.as_ref(), Some(&path), "{name:?}");
+
+        std::fs::remove_file(&full).unwrap();
+        let removed = worktree.changed_since(&before).unwrap();
+        assert_eq!(removed.as_ref(), Some(&path), "{name:?}");
+    }
+}
+
+#[test]
+fn a_captured_stamp_detects_a_directory_replaced_by_a_file() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let worktree = fixture(&temp);
+    let path = "docs/standards/STD-01/STD-01.md";
+    let before = worktree.stamp(&[path]).unwrap();
+    let above = worktree.root().join("docs/standards/STD-01");
+    std::fs::remove_dir_all(&above).unwrap();
+    std::fs::write(&above, "a file\n").unwrap();
+
+    assert_eq!(
+        worktree.changed_since(&before).unwrap(),
+        Some(path.to_owned())
+    );
+}
+
 #[test]
 fn a_rewrite_with_the_same_bytes_still_changes_the_stamp() {
     let temp = TempRoot::new("CANON").unwrap();

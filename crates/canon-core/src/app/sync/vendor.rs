@@ -319,10 +319,7 @@ pub(super) fn vendor(
     let shadowing = shadowing(&old, &vendored);
     let mut on_disk = BTreeSet::new();
     for rel in vendored.files.files.keys() {
-        let below_a_file = shadowing
-            .iter()
-            .any(|file| rel.starts_with(&format!("{file}/")));
-        if !below_a_file && worktree.is_dir(&format!("{}/{rel}", adopt.path))? {
+        if worktree.is_dir(&format!("{}/{rel}", adopt.path))? {
             on_disk.insert(rel.clone());
         }
     }

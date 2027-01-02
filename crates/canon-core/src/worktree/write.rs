@@ -112,7 +112,7 @@ impl Worktree {
             Err(source) => {
                 return Err(Error::Io {
                     path: aside.to_owned(),
-                    source,
+                    cause: source,
                 });
             }
         };
@@ -121,45 +121,45 @@ impl Worktree {
                 path: aside.to_owned(),
             });
         }
-        let aside_bytes = std::fs::read(&aside_full).map_err(|source| Error::Io {
+        let aside_bytes = std::fs::read(&aside_full).map_err(|cause| Error::Io {
             path: aside.to_owned(),
-            source,
+            cause,
         })?;
         let actual_digest = digest(&aside_bytes);
         if actual_digest == expected_digest {
-            std::fs::remove_file(&aside_full).map_err(|source| Error::Io {
+            std::fs::remove_file(&aside_full).map_err(|cause| Error::Io {
                 path: aside.to_owned(),
-                source,
+                cause,
             })?;
-            return sync_dir(parent).map_err(|source| Error::Io {
+            return sync_dir(parent).map_err(|cause| Error::Io {
                 path: aside.to_owned(),
-                source,
+                cause,
             });
         }
 
         match std::fs::symlink_metadata(&full) {
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-                std::fs::hard_link(&aside_full, &full).map_err(|source| Error::Io {
+                std::fs::hard_link(&aside_full, &full).map_err(|cause| Error::Io {
                     path: path.to_owned(),
-                    source,
+                    cause,
                 })?;
-                std::fs::remove_file(&aside_full).map_err(|source| Error::Io {
+                std::fs::remove_file(&aside_full).map_err(|cause| Error::Io {
                     path: aside.to_owned(),
-                    source,
+                    cause,
                 })?;
-                sync_dir(parent).map_err(|source| Error::Io {
+                sync_dir(parent).map_err(|cause| Error::Io {
                     path: path.to_owned(),
-                    source,
+                    cause,
                 })
             }
             Ok(current) if same_file(&meta, &current) => {
-                std::fs::remove_file(&aside_full).map_err(|source| Error::Io {
+                std::fs::remove_file(&aside_full).map_err(|cause| Error::Io {
                     path: aside.to_owned(),
-                    source,
+                    cause,
                 })?;
-                sync_dir(parent).map_err(|source| Error::Io {
+                sync_dir(parent).map_err(|cause| Error::Io {
                     path: aside.to_owned(),
-                    source,
+                    cause,
                 })
             }
             Ok(_) => Err(Error::Exists {
@@ -167,7 +167,7 @@ impl Worktree {
             }),
             Err(source) => Err(Error::Io {
                 path: path.to_owned(),
-                source,
+                cause: source,
             }),
         }
     }
@@ -194,9 +194,9 @@ impl Worktree {
     /// something other than a regular file, or the write fails.
     pub fn write(&self, path: &str, bytes: &[u8], mode: Mode) -> Result<(), Error> {
         let full = self.contained(path)?;
-        let io = |source| Error::Io {
+        let io = |cause| Error::Io {
             path: path.to_owned(),
-            source,
+            cause,
         };
         let permissions = match std::fs::symlink_metadata(&full) {
             Ok(meta) if meta.file_type().is_file() => Some(kept_permissions(&meta)),
@@ -235,9 +235,9 @@ impl Worktree {
         bytes: &[u8],
     ) -> Result<(), Error> {
         let full = self.contained(path)?;
-        let io = |source| Error::Io {
+        let io = |cause| Error::Io {
             path: path.to_owned(),
-            source,
+            cause,
         };
         let meta = std::fs::symlink_metadata(&full).map_err(|source| classify(path, source))?;
         if !meta.file_type().is_file() {
@@ -300,7 +300,7 @@ impl Worktree {
                 let _ignored = std::fs::remove_file(&temp);
                 return Err(Error::Io {
                     path: path.to_owned(),
-                    source,
+                    cause: source,
                 });
             }
         };
@@ -367,9 +367,9 @@ impl Worktree {
         let changed = || Error::Changed {
             path: path.to_owned(),
         };
-        let io = |source| Error::Io {
+        let io = |cause| Error::Io {
             path: path.to_owned(),
-            source,
+            cause,
         };
         let meta = match std::fs::symlink_metadata(&full) {
             Ok(meta) => meta,
@@ -431,7 +431,7 @@ impl Worktree {
             Ok(()) => Err(changed()),
             Err(source) => Err(Error::Io {
                 path: format!("{path} (kept as {})", aside_full.display()),
-                source,
+                cause: source,
             }),
         }
     }
@@ -493,6 +493,10 @@ impl CreatedFile<'_> {
 /// `permissions` when given, its parent directory, and the open file. A
 /// failure removes the temporary file.
 ///
+/// A name already taken is passed over, never removed or reused: an earlier
+/// process with this process id may have stopped before its rename. Each
+/// name is tried once, so the files in the directory bound the tries.
+///
 /// Holding the open file keeps its inode allocated after every name for it
 /// is gone, so an identity taken from it cannot be reused by a later file.
 fn staged<'full>(
@@ -504,14 +508,20 @@ fn staged<'full>(
     let parent = full.parent().ok_or_else(|| Error::OutsideRoot {
         path: path.to_owned(),
     })?;
-    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temp = parent.join(format!(".canon-{}-{counter}.tmp", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .map_err(|source| classify(path, source))?;
+    let (temp, mut file) = loop {
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let temp = parent.join(format!(".canon-{}-{counter}.tmp", std::process::id()));
+        let opened = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&temp);
+        match opened {
+            Ok(file) => break (temp, file),
+            Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(source) => return Err(classify(path, source)),
+        }
+    };
     let result = (|| {
         if let Some(permissions) = permissions {
             file.set_permissions(permissions)?;
@@ -525,7 +535,7 @@ fn staged<'full>(
             let _ignored = std::fs::remove_file(&temp);
             Err(Error::Io {
                 path: path.to_owned(),
-                source,
+                cause: source,
             })
         }
     }
@@ -571,7 +581,7 @@ fn undo_create(
     if let Err(source) = target_cleanup {
         cleanup.push(Error::Io {
             path: path.to_owned(),
-            source,
+            cause: source,
         });
         remaining.push(path.to_owned());
     }
@@ -583,19 +593,19 @@ fn undo_create(
         let staged = staged_label(path, temp);
         cleanup.push(Error::Io {
             path: staged.clone(),
-            source,
+            cause: source,
         });
         remaining.push(staged);
     }
     if let Err(source) = sync_dir(parent) {
         cleanup.push(Error::Io {
             path: parent_label(path),
-            source,
+            cause: source,
         });
     }
     let cause = Error::Io {
         path: path.to_owned(),
-        source: cause,
+        cause,
     };
     if cleanup.is_empty() {
         return cause;

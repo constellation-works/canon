@@ -123,7 +123,8 @@ impl Undo<'_> {
                         | Err(
                             WorktreeError::Changed { .. }
                             | WorktreeError::Link { .. }
-                            | WorktreeError::NotRegular { .. },
+                            | WorktreeError::NotRegular { .. }
+                            | WorktreeError::NotDirectory { .. },
                         ) => {}
                         Err(err) => cleanup.push(err),
                     }

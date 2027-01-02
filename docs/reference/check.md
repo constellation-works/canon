@@ -4,7 +4,7 @@ summary: Command reference for canon check (including --by-rule) and canon basel
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
 question: "How does canon check verify your vendored standards, count findings per rule, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
 created_date: 2026-12-10
-updated_date: 2026-12-31
+updated_date: 2027-01-01
 ---
 
 # Check
@@ -402,6 +402,7 @@ With `--json`, `check` returns one object:
 | 2 | `canon_url_invalid` | no | An explicit `--to` or `--canon` with an invalid declared URL, which is checked before the clone is read |
 | 1 | `path_link` | no | `check.sh` (or a directory on its path), `canon.lock`, `canon.toml`, `<path>/vocabulary.toml` (with a readable format 2 lock) or, with `--base`, `canon.baseline` is a symbolic link |
 | 1 | `path_not_regular`, `file_too_large`, `io_failed` | no | A file `check` reads before `check.sh` runs is not a regular file, is over 4 MiB or cannot be read ([the reads](#reads-that-refuse-the-run); an oversized `canon.lock` is [handled separately](#how-canonlock-is-read-for-pin-distances)) |
+| 1 | `path_not_directory` | no | DIR, `[adopt] path` or a directory above it is a file; the message names that file |
 | 1 | `file_not_found` | no | `<path>/vocabulary.toml` is missing, with a readable format 2 `canon.lock` |
 | 1 | `io_failed`, `path_name_invalid` | no | With a readable format 2 `canon.lock` and a declared `profile`, the repository listing for profile detection, which runs before `check.sh`, cannot be read (`io_failed`), or a name outside `.git` is not UTF-8 (`path_name_invalid`) |
 | 1 | `adopt_not_declared` | no | `canon.toml` is missing or has no `[adopt]` table |
