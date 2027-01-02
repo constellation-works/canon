@@ -34,33 +34,14 @@ ROOT = Path(__file__).resolve().parent.parent
 UNIT_TEST = re.compile(r"^crates/[^/]+/src/(?:.+/)?tests/.+\.rs$")
 MARKER = re.compile(r"^//!\s*STD-04 R23:(.*)$")
 MIN_WORDS = 6
-def _git_timeout():
-    """The Git bound in seconds; a misconfigured override fails before Git runs."""
-    raw = os.environ.get("CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT", "60")
-    try:
-        value = int(raw)
-        if value <= 0:
-            raise ValueError(f"not a positive integer: {raw!r}")
-    except (TypeError, ValueError):
-        print(
-            "error: CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT must be a positive"
-            f" integer number of seconds (got {raw!r})",
-            file=sys.stderr,
-        )
-        raise SystemExit(1)
-    try:
-        float(value)
-    except OverflowError:
-        print(
-            "error: CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT is too large to use as"
-            f" a Git deadline in seconds (got {raw!r})",
-            file=sys.stderr,
-        )
-        raise SystemExit(1)
-    return value
 
-
-GIT_TIMEOUT = _git_timeout()
+try:
+    GIT_TIMEOUT = bounded_run.positive_int_env(
+        "CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT", 60, "seconds", deadline=True
+    )
+except ValueError as error:
+    print(f"error: {error}", file=sys.stderr)
+    sys.exit(1)
 
 
 def _git_run(*args):

@@ -93,40 +93,19 @@ from bounded_run import Cancelled, GitError  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def _positive_int_env(name, default, unit, *, deadline=False):
-    """Validate the positive integer environment variable `name` at load (STD-02 R28).
-
-    A `deadline` value is added to a float clock, so it must also convert to a
-    float here; a larger one fails at load rather than after Git has started.
-    """
-    raw = os.environ.get(name, str(default))
+def _limit(name, default, unit, *, deadline=False):
     try:
-        value = int(raw)
-    except (TypeError, ValueError):
-        value = 0
-    if value <= 0:
-        print(
-            f"doc-frontmatter: {name} must be a positive integer number of {unit}, got {raw!r}",
-            file=sys.stderr,
-        )
+        return bounded_run.positive_int_env(name, default, unit, deadline=deadline)
+    except ValueError as err:
+        print(f"doc-frontmatter: {err}", file=sys.stderr)
         sys.exit(1)
-    if deadline:
-        try:
-            float(value)
-        except OverflowError:
-            print(
-                f"doc-frontmatter: {name} is too large to count {unit} in a deadline, got {raw!r}",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-    return value
 
 
-GIT_TIMEOUT = _positive_int_env("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", 60, "seconds", deadline=True)
+GIT_TIMEOUT = _limit("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", 60, "seconds", deadline=True)
 # Captured Git output is bounded (STD-03 R15): a stdout past the limit fails
 # closed rather than yielding a partial blob; stderr, which only feeds
 # diagnostics, has a small fixed limit.
-GIT_STDOUT_LIMIT = _positive_int_env("CHECK_DOC_FRONTMATTER_GIT_OUTPUT_LIMIT", 16 * 1024 * 1024, "bytes")
+GIT_STDOUT_LIMIT = _limit("CHECK_DOC_FRONTMATTER_GIT_OUTPUT_LIMIT", 16 * 1024 * 1024, "bytes")
 GIT_STDERR_LIMIT = 8 * 1024
 EXEMPT_ROOT = {"README.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
 EXEMPT_DOCS = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
