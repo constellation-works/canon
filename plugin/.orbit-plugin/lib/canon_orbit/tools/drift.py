@@ -210,11 +210,15 @@ def reconcile(ctx, commit, behind, preflight, current=None):
     - Several, or one in another form: they name no single commit to protect, so the task is
       rewritten and the comment says so.
 
-    The preflight can take a minute. When a task was open before it, the open tasks are listed again
-    after it and that listing decides: a write sends the tag list Orbit holds then, so a tag written
-    during the preflight is kept, and a task started meanwhile is left alone. With no task open
-    before it, nothing is listed again. The gap between the second listing and the update is still
-    open; it is far shorter than the preflight.
+    The preflight can take a minute, and git up to 20 seconds more. When a task was open before
+    them, the open tasks are listed again after both and that listing decides: a write sends the tag
+    list Orbit holds then, so a tag written meanwhile is kept, and a task started meanwhile is left
+    alone. An order holds only for the proof and targets it was read for. If the second listing has
+    others and a rewrite would need an order for them, the call writes nothing and answers `none`;
+    the next call compares again. With no task open before the preflight, nothing is listed again.
+
+    The gap between the second listing and the update is still open. Nothing slow runs in it, and
+    Orbit cannot close it: its update guarded by `expected_revision` takes no tags.
     """
     open_tasks = _open_sync_tasks(ctx)
     if not behind:
@@ -222,8 +226,14 @@ def reconcile(ctx, commit, behind, preflight, current=None):
     started = _started(open_tasks)
     if started:
         return "in_flight", started[0], None
+    target = {item["id"]: item["canon"] for item in behind}
+    current = current if current is not None else target
     check = preflight()
+    compared = order = None
     if open_tasks:
+        if check["ready"] and _needs_order(open_tasks[0], commit, target, current):
+            compared = _record(open_tasks[0])
+            order = read_order(ctx.canon_root(), commit, proof_of(open_tasks[0]))
         open_tasks = _open_sync_tasks(ctx)
         started = _started(open_tasks)
         if started:
@@ -235,18 +245,12 @@ def reconcile(ctx, commit, behind, preflight, current=None):
     task = open_tasks[0]
     if not check["ready"]:
         return "held", _hold(ctx, task, check), check
-    target = {item["id"]: item["canon"] for item in behind}
-    held = target_of(task)
-    current = current if current is not None else target
-    superseded = any(std_id in current and version > current[std_id]
-                     for std_id, version in held.items())
-    moved = held != target and not superseded
-    rewrite = moved or (held == target and not _current(task, commit))
-    tags = list(task.get("tags") or ())
-    proof, unordered = proof_of(task), False
-    if rewrite and proof and proof != commit:
-        order = read_order(ctx.canon_root(), commit, proof)
+    rewrite, unordered = _outdated(task, commit, target, current), False
+    if _needs_order(task, commit, target, current):
+        if _record(task) != compared:
+            return "none", task, check
         rewrite, unordered = order == NEWER, order is None
+    tags = list(task.get("tags") or ())
     wanted = tags
     changes, notes = {}, []
     if rewrite:
@@ -254,19 +258,19 @@ def reconcile(ctx, commit, behind, preflight, current=None):
         changes.update(title=title, description=description)
         wanted = [tag for tag in tags if not tag.startswith((TARGET_TAG, PROOF_TAG))]
         wanted += record_tags(commit, behind)
-        if moved:
+        if target_of(task) != target:
             notes.append("canon.drift moved this task's target to %s (canon %s)."
                          % (_target_text(behind), commit))
         else:
             notes.append("canon.drift refreshed this task's instructions and proof at canon %s."
                          % commit)
-        if not proof and any(tag.startswith(PROOF_TAG) for tag in tags):
+        if not proof_of(task) and any(tag.startswith(PROOF_TAG) for tag in tags):
             notes.append("Its proof tags named no single commit, so there was nothing to compare.")
     if unordered and ORDER_TAG not in tags:
         wanted = wanted + [ORDER_TAG]
         notes.append("canon.drift kept this task as it is: it could not tell whether canon %s is "
                      "newer than %s, which the task was written for. To have the task rewritten, "
-                     "remove its `%s` tag." % (commit, proof, PROOF_TAG))
+                     "remove its `%s` tag." % (commit, proof_of(task), PROOF_TAG))
     elif not unordered and ORDER_TAG in tags:
         wanted = [tag for tag in wanted if tag != ORDER_TAG]
         if not rewrite:
@@ -286,6 +290,25 @@ def reconcile(ctx, commit, behind, preflight, current=None):
     task = dict(task, **{key: value for key, value in updated.items()
                          if key in ("id", "title", "status")})
     return "unordered" if unordered else "refreshed", task, check
+
+
+def _outdated(task, commit, target, current):
+    """Whether the task's targets or proof are not this read's, and no target is ahead of it."""
+    held = target_of(task)
+    if held == target:
+        return not _current(task, commit)
+    return not any(std_id in current and version > current[std_id]
+                   for std_id, version in held.items())
+
+
+def _needs_order(task, commit, target, current):
+    """Whether a rewrite would replace the record of one other commit."""
+    return proof_of(task) not in (None, commit) and _outdated(task, commit, target, current)
+
+
+def _record(task):
+    """What an order is read for: the task, the commit it was written for and its targets."""
+    return task["id"], proof_of(task), target_of(task)
 
 
 def _file(ctx, commit, behind, check):

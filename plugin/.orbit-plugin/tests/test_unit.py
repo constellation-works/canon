@@ -437,6 +437,49 @@ class DriftPreflight(unittest.TestCase):
         self.assertEqual(update["tags"], [drift.TAG_SYNC, *self.record(), "operator-note"])
         self.assertNotIn("description", update)
 
+    def test_a_task_changed_while_git_compares_is_not_written_from_the_old_record(self):
+        """An interleaving that needs a seam (STD-04 §R23). Guards: an owner's tag is kept, and a
+        record the order was not read for is left to the next call, by the mark and by a rewrite."""
+        newer, more = self.record(commit="b" * 40), ["canon-target:std-02@1"]
+        for name, change, action in (
+                ("an owner's tag", {"tags": [drift.TAG_SYNC, *self.record(), "operator-note"]},
+                 None),
+                ("a newer proof", {"tags": [drift.TAG_SYNC, *newer]}, "none"),
+                ("another target", {"tags": [drift.TAG_SYNC, *more, *self.record()]}, "none"),
+                ("another task", {"id": "T-2"}, "none"),
+                ("started", {"status": "in-progress"}, "in_flight")):
+            for order, written in ((None, "unordered"), (drift.NEWER, "refreshed")):
+                with self.subTest(name, order=order):
+                    ctx = self.ctx([self.task(tags=[drift.HOLD_TAG, drift.NO_DRAIN]
+                                              if name == "a newer proof" else [])])
+
+                    def compare(*_, ctx=ctx, change=change, order=order):
+                        ctx.orbit.tasks[0].update(change)
+                        return order
+                    self.read_order.side_effect = compare
+                    result = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+                    self.assertEqual(result[0], action or written)
+                    self.assertEqual(ctx.orbit.calls[:2], ["orbit.task.list"] * 2)
+                    if action:
+                        self.assertEqual(ctx.orbit.updates(), [])
+                        continue
+                    [update] = ctx.orbit.updates()
+                    self.assertEqual(update["tags"], [
+                        drift.TAG_SYNC, *self.record(), "operator-note", drift.ORDER_TAG]
+                        if order is None else
+                        [drift.TAG_SYNC, "operator-note", *self.record(commit=self.COMMIT)])
+
+    def test_a_proof_recorded_during_the_preflight_is_left_to_the_next_call(self):
+        """The task needed no order before the preflight, so none was read for what it holds now."""
+        ctx = self.ctx([self.task(record=self.record(commit=self.COMMIT))])
+
+        def preflight():
+            ctx.orbit.tasks[0]["tags"] = [drift.TAG_SYNC, *self.record(commit="b" * 40)]
+            return self.READY
+        action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, preflight)
+        self.assertEqual((action, ctx.orbit.updates()), ("none", []))
+        self.read_order.assert_not_called()
+
     def test_git_that_gives_no_order_is_an_unknown_order(self):
         """A drift call cannot reach this: `canon status` needs git first (STD-04 §R23). Guards the
         sealed call too: the program sees the fixed settings and nothing of this process's own

@@ -183,7 +183,7 @@ the other:
 | This read is | The task | `action` |
 |---|---|---|
 | Newer | Is rewritten | `refreshed` |
-| Older | Keeps its description, targets and proof | `none`, or `refreshed` when the call only released this tool's hold or removed its mark |
+| Older | Keeps its description, targets and proof | `none`; `refreshed` when the call only released this tool's hold or removed its mark |
 | Neither, or git cannot say | Keeps its description, targets and proof, and is marked | `unordered` |
 
 git cannot say when a commit is not in the clone, a shallow clone cuts off the history between
@@ -197,6 +197,11 @@ start it. `canon.drift` removes the tag when it rewrites the task or no longer n
 When the order will never be known, as after the canon's history was rewritten, the owner removes
 the `canon-proof:` tag from the task, and the next ready call rewrites it. Or the owner closes the
 task, and the next ready call files a new one.
+
+The task can change while git compares. `canon.drift` reads it again before it writes, and keeps
+tags that were added. If its targets or proof are then others and would need their own comparison,
+the call writes nothing and answers `none`; the next call compares again. The time between that
+last reading and the write stays open, as Orbit has no guarded update that takes tags.
 
 A task without one usable proof tag has no commit to compare, so git is not asked:
 
@@ -354,7 +359,8 @@ it imports or files anything.
   tests (`NativeChild` in `tests/test_unit.py`) start real child processes and read the process
   table through `tests/support.py`, which runs `ps -A -o pid=,ppid=,pgid=,stat=,lstart=`. Without a
   compatible `ps` the tests that read the process table fail; none of them skips. The shipped adapter in this directory
-  runs on Python 3.9 or later and starts only `canon` and `orbit`, so it needs no `ps`.
+  runs on Python 3.9 or later. It starts `canon` and `orbit`, and `canon.drift` starts `git` for
+  [the order of two reads](#order-of-two-reads), so it needs no `ps`.
 - `make orbit-plugin-test` builds canon and runs every tool against fixture repositories, with a
   fake `orbit` that keeps tasks, frictions and artifacts in a file. It runs in `make ci`.
 - `make orbit-plugin-conformance` runs `orbit plugin validate` and `orbit plugin test` on the
